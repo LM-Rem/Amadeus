@@ -1,6 +1,8 @@
 # Amadeus
 
-面向 Windows 与 Android 的个人数字陪伴与研究助手。**P0 研究与设计阶段**。当前可运行离线实验，尚无客户端安装包。
+面向 Windows 与 Android 的个人数字陪伴与研究助手。**P2 人格与双语文字原型**，暂无图形客户端和安装包。
+
+在仓库根目录用 Python 3.13 执行 `python -m amadeus`。默认离线规则模拟，试试「你好」「怎么验证我的假设」「上一句说了什么？」。输入 /persona 查看角色，/lang zh 切换中文，/lang dual 恢复日中双语。回复时按 Ctrl+C 打断，输入 /quit 退出。普通对话保存在本机明文 SQLite。见[使用手册](doc/P1使用手册.md)和[人格实现](doc/人格与认知系统设计.md)。
 
 从[项目方案](doc/项目方案.md)开始，或直接查看[六轮访谈的 66 项决策](doc/需求规格说明书.md)、[路线图](doc/项目开发路线图.md)与[验收标准](doc/测试与验收标准.md)。
 
@@ -11,6 +13,7 @@
 ```powershell
 python -m unittest discover -s tests -v
 python tools/check_docs.py
+python -m research.personality.scenarios
 python research/budget/estimate.py
 python research/memory/probe.py
 python research/clients/playback_probe.py
