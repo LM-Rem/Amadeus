@@ -15,6 +15,9 @@ from .playback import Speaker
 from .providers import Mock
 from .session import Session
 from .review import PERIODS
+from .episodes import PAGE as EXPERIENCE_PAGE
+from .self_view import PAGE as SELF_PAGE
+from .reflection import can_generate, format_diary
 from .speech import JapaneseVoice, VOICES
 from .extraction import event_parts
 from .capture import HoldRecorder
@@ -362,6 +365,14 @@ class Window:
             self.show_memory(value)
         elif kind == "review":
             self.show_review(value)
+        elif kind == "diary":
+            self.show_diary(value)
+        elif kind == "reflection_draft" and not self.stopped and not self.private:
+            self.show_reflection(value)
+        elif kind == "self_view":
+            self.show_self_view(*value)
+        elif kind == "experiences":
+            self.show_experiences(*value)
         elif kind == "matches":
             self.show_matches(*value)
         elif kind == "picture_data" and not self.private:
@@ -483,12 +494,136 @@ class Window:
             box.insert("end", topic.summary + "\n\n")
         box.configure(state="disabled")
 
+    def show_experiences(self, label, rows, links):
+        win = self.dialog("经历时间线 · " + label)
+        win.geometry("660x480")
+        tk.Label(win, text="按记录时间 · 更正与此前原文并列 · 不代表已核实的事实",
+                 fg=MUTED, bg=BG).pack(pady=6)
+        page = rows[:EXPERIENCE_PAGE]
+        if len(rows) > EXPERIENCE_PAGE:
+            def older():
+                win.destroy()
+                self.start("experiences", (label, page[-1].original.seq))
+            self.button(win, "更早的来源", older).pack(side="bottom", pady=6)
+        box = tk.Text(win, bg=PANEL, fg=FG, relief="flat", wrap="char", padx=12, pady=8)
+        bar = tk.Scrollbar(win, command=box.yview)
+        bar.pack(side="right", fill="y")
+        box.configure(yscrollcommand=bar.set)
+        box.pack(fill="both", expand=True)
+        box.tag_configure("source", foreground=GOLD, spacing1=7)
+        if not page:
+            box.insert("end", "此标签暂无可回顾的来源。")
+        for row in page:
+            original = row.original
+            action = "更正记录" if row.note.correction else "经历记录"
+            box.insert("end", f"#{original.seq}  {original.when()}  ·  {action}\n", "source")
+            box.insert("end", row.note.body + "\n\n")
+        if links:
+            box.insert("end", "关联经历 · 依用户原文，不自动推断因果\n", "source")
+        def follow(other):
+            win.destroy()
+            self.start("experiences", (other, None))
+        for i, link in enumerate(links):
+            tag = f"link{i}"
+            box.tag_configure(tag, foreground=GOLD, underline=True, spacing1=6)
+            box.tag_bind(tag, "<Button-1>", lambda event, other=link.other: follow(other))
+            box.insert("end", f"打开「{link.other}」", tag)
+            box.insert("end", f"  ·  #{link.original.seq}  {link.original.when()}\n"
+                              f"「{link.left}」↔「{link.right}」 · {link.body}\n\n")
+        box.configure(state="disabled")
+
+    def show_diary(self, result):
+        win = self.dialog("本机日记预览")
+        win.geometry("660x490")
+        nav = tk.Frame(win, bg=BG)
+        nav.pack(pady=6)
+        def navigate(day):
+            win.destroy()
+            self.start("diary", day.isoformat() if day else None)
+        self.button(nav, "前一天", lambda: navigate(result.day - timedelta(days=1))).pack(side="left")
+        self.button(nav, "后一天", lambda: navigate(result.day + timedelta(days=1))).pack(side="left", padx=4)
+        self.button(nav, "今天", lambda: navigate(None)).pack(side="left")
+        if result.sources and can_generate(self.session.provider):
+            def draft():
+                win.destroy()
+                self.start("draft_reflection", result.day.isoformat())
+            self.button(nav, "生成本机反思草稿", draft).pack(side="left", padx=8)
+        box = tk.Text(win, bg=PANEL, fg=FG, relief="flat", wrap="char", padx=12, pady=8)
+        bar = tk.Scrollbar(win, command=box.yview)
+        bar.pack(side="right", fill="y")
+        box.configure(yscrollcommand=bar.set)
+        box.pack(fill="both", expand=True)
+        box.insert("end", format_diary(result))
+        box.configure(state="disabled")
+
+    def show_reflection(self, draft):
+        win = self.dialog("反思草稿 · " + draft.day.isoformat())
+        win.geometry("660x485")
+        tk.Label(win, text="仅供核对 · 只核对编号是否存在，不保证模型理解正确 · 未保存、未安排",
+                 fg=MUTED, bg=BG).pack(pady=6)
+        box = tk.Text(win, bg=PANEL, fg=FG, relief="flat", wrap="char", padx=12, pady=8)
+        bar = tk.Scrollbar(win, command=box.yview)
+        bar.pack(side="right", fill="y")
+        box.configure(yscrollcommand=bar.set)
+        box.pack(fill="both", expand=True)
+        box.insert("end", draft.ja + "\n\n" + draft.zh + "\n\n原文节选\n")
+        for item in draft.sources:
+            box.insert("end", f"#{item.seq} · {item.kind}「{item.label}」：{item.excerpt}\n")
+        box.configure(state="disabled")
+
+    def show_self_view(self, label, rows):
+        win = self.dialog("Amadeus 自我记录 · " + label)
+        win.geometry("660x480")
+        tk.Label(win, text=f"{self.session.persona} · 仅已完成的发言 · 承诺不是定时任务",
+                 fg=MUTED, bg=BG).pack(pady=6)
+        page = rows[:SELF_PAGE]
+        if len(rows) > SELF_PAGE:
+            def older():
+                win.destroy()
+                self.start("self_view", (label, page[-1].source.seq))
+            self.button(win, "更早的发言", older).pack(side="bottom", pady=6)
+        box = tk.Text(win, bg=PANEL, fg=FG, relief="flat", wrap="char", padx=12, pady=8)
+        bar = tk.Scrollbar(win, command=box.yview)
+        bar.pack(side="right", fill="y")
+        box.configure(yscrollcommand=bar.set)
+        box.pack(fill="both", expand=True)
+        box.tag_configure("source", foreground=GOLD, spacing1=8)
+        if not page:
+            box.insert("end", "此标签暂无当前角色版的可核对发言。")
+        for row in page:
+            src = row.source
+            kind = "承诺提案（未安排）" if row.inquiry.kind == "承诺" else row.inquiry.kind
+            box.insert("end", f"#{src.seq}  {src.when()}  ·  {kind}\n", "source")
+            box.insert("end", f"你 · {row.inquiry.question}\n")
+            for line in src.answer.splitlines():
+                box.insert("end", line.replace("｜", "\n", 1) + "\n" if row.lang == "dual" else line + "\n")
+            box.insert("end", "\n")
+        box.configure(state="disabled")
+
     def show_memory(self, facts):
         win = self.dialog("当前记忆")
         def open_review():
             win.destroy()
             self.start("review", ("week", None))
         self.button(win, "记忆回顾", open_review).pack(pady=4)
+        def open_experiences():
+            label = simpledialog.askstring(
+                "经历时间线", "输入经历标签。可在聊天框输入「经历「标签」：正文」记录新经历。", parent=win)
+            if label and label.strip():
+                win.destroy()
+                self.start("experiences", (label, None))
+        self.button(win, "经历时间线", open_experiences).pack(pady=4)
+        def open_self():
+            label = simpledialog.askstring(
+                "Amadeus 自我记录", "输入标签。可先发送：问观点「构图」：你会选哪一种？", parent=win)
+            if label and label.strip():
+                win.destroy()
+                self.start("self_view", (label, None))
+        self.button(win, "自我记录", open_self).pack(pady=4)
+        def open_diary():
+            win.destroy()
+            self.start("diary")
+        self.button(win, "日记预览", open_diary).pack(pady=4)
         tk.Label(win, text="选择一条查看修订和来源" if facts else "暂无记录", fg=MUTED, bg=BG).pack(pady=10)
         rows = tk.Listbox(win, bg=PANEL, fg=FG, selectbackground=RED, relief="flat", width=52, height=14)
         rows.pack(expand=True, fill="both")

@@ -285,7 +285,8 @@ class Memory:
 
     def context(self, scope):
         return self.db.execute("""SELECT id,question,answer FROM visible_context
-            WHERE provider=? AND NOT EXISTS(SELECT 1 FROM pictures WHERE turn=visible_context.id)
+            WHERE provider=? AND NOT reserved_notebook(question)
+              AND NOT EXISTS(SELECT 1 FROM pictures WHERE turn=visible_context.id)
             ORDER BY seq DESC LIMIT 12""", (scope,)).fetchall()
 
     def compatible(self, turn, revisions):

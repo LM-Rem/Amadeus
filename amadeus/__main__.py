@@ -8,6 +8,9 @@ from datetime import datetime
 from .core import Chat, Refused, cli_store, TEXT_LIMIT
 from .extraction import day_at
 from .review import review
+from .episodes import PAGE as EXPERIENCE_PAGE, connections, entries as experience_entries
+from .self_view import PAGE as SELF_PAGE, statements
+from .reflection import diary, format_diary
 from .providers import Mock, DeepSeek
 from .local import Ollama, MODELS
 from .playback import Speaker
@@ -16,6 +19,9 @@ from .persona import CARDS
 
 HELP = ("/history 最近记录   /private 私密切换   /budget 额度   /clear 清空   /quit 退出\n"
         "/review [day|week|month|year] [YYYY-MM-DD] 查看记忆变化，默认本周\n"
+        "/episode 标签 查看经历来源；记录用 经历「标签」：正文\n"
+        "/self 标签 查看当前人格已交付的观点、兴趣、承诺提案\n"
+        "/diary [YYYY-MM-DD] 查看本机日记预览，默认今天\n"
         "/lang dual|zh|ja 切换语言   /persona 角色版本   /pending 待核请求   /settle ID 微元\n"
         "/remember 键 值   /memory [键] 查看当前或修订史   /forget 键 删除相关记录\n"
         "/auto on|off 自动提取   /agenda 查看近期安排   /source 编号 查来源\n"
@@ -37,6 +43,35 @@ def memory_command(chat, line):
         for topic in result.topics:
             print(f"{topic.key} · {topic.summary}")
         print("用 /memory 键 查看各版，/source 编号 查来源。" if result.topics else "这段时间没有可回顾的修订。")
+    elif parts[0] == "/diary" and len(parts) <= 2:
+        print(format_diary(diary(chat.store.db, scope, chat.card["version"], int(chat.clock()), *parts[1:])))
+    elif parts[0] == "/self" and len(parts)==2:
+        before = None
+        while True:
+            rows = statements(chat.store.db, scope, chat.card["version"], parts[1], before)
+            for row in rows[:SELF_PAGE]:
+                kind = "承诺提案（未安排）" if row.inquiry.kind == "承诺" else row.inquiry.kind
+                print(f"#{row.source.seq} {row.source.when()} · {kind}\n{row.inquiry.question}\n{row.source.answer}")
+            if not rows:
+                print("此标签暂无当前角色版的可核对发言。")
+            if len(rows) <= SELF_PAGE or input("输入 NEXT 查看更早发言 > ") != "NEXT":
+                break
+            before = rows[SELF_PAGE - 1].source.seq
+    elif parts[0] == "/episode" and len(parts)==2:
+        label, before = parts[1], None
+        for link in connections(chat.store.db, scope, label):
+            print(f"#{link.original.seq} 关联「{link.left}」↔「{link.right}」 · {link.body}")
+        while True:
+            rows = experience_entries(chat.store.db, scope, label, before)
+            page = rows[:EXPERIENCE_PAGE]
+            for row in page:
+                action = "更正记录" if row.note.correction else "经历记录"
+                print(f"#{row.original.seq} {row.original.when()} 北京时间 · {action}\n{row.note.body}")
+            if not page:
+                print("此标签暂无可回顾的来源。")
+            if len(rows) <= EXPERIENCE_PAGE or input("输入 NEXT 查看更早来源 > ") != "NEXT":
+                break
+            before = page[-1].original.seq
     elif parts[0] == "/find" and len(parts)>1:
         text = line.split(maxsplit=1)[1]
         before = None
@@ -223,7 +258,7 @@ def interact(store, regular, online, speak=False, *, persona=CARDS[0], voice="F1
                 chat.provider = regular if private else Mock()
                 print("私密上下文已丢弃，回到 " + regular.name if private else
                       "进入隔离模拟，不联网、不写对话库。终端滚动记录仍可见。")
-            elif line.split()[0] in ("/remember", "/memory", "/review", "/forget", "/auto", "/agenda", "/source",
+            elif line.split()[0] in ("/remember", "/memory", "/review", "/episode", "/self", "/diary", "/forget", "/auto", "/agenda", "/source",
                                     "/search", "/semantic", "/pin", "/unpin", "/mute", "/unmute", "/find", "/reindex", "/erase"):
                 try:
                     memory_command(chat,line)

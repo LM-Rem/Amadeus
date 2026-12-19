@@ -9,8 +9,11 @@ from .extraction import event_parts
 from .capture import recognize
 from .cognition import project
 from .review import review
+from .episodes import connections, entries as experience_entries
 from .persona import CARDS
 from .pictures import ask
+from .self_view import statements
+from .reflection import diary, generate
 
 
 class Session:
@@ -95,6 +98,35 @@ class Session:
                     except ValueError as exc:
                         raise Refused(str(exc)) from exc
                     self.events.put(("review", result))
+                elif action == "experiences":
+                    label, before = value
+                    try:
+                        rows = experience_entries(store.db, scope, label, before)
+                        links = connections(store.db, scope, label) if before is None else []
+                    except ValueError as exc:
+                        raise Refused(str(exc)) from exc
+                    self.events.put(("experiences", (label, rows, links)))
+                elif action == "diary":
+                    try:
+                        result = diary(store.db, scope, chat.card["version"], int(chat.clock()), value)
+                    except ValueError as exc:
+                        raise Refused(str(exc)) from exc
+                    self.events.put(("diary", result))
+                elif action == "draft_reflection":
+                    try:
+                        result = diary(store.db, scope, chat.card["version"], int(chat.clock()), value)
+                        draft = generate(result, self.provider, stop)
+                    except ValueError as exc:
+                        raise Refused(str(exc)) from exc
+                    if draft and not stop.is_set():
+                        self.events.put(("reflection_draft", draft))
+                elif action == "self_view":
+                    label, before = value
+                    try:
+                        rows = statements(store.db, scope, chat.card["version"], label, before)
+                    except ValueError as exc:
+                        raise Refused(str(exc)) from exc
+                    self.events.put(("self_view", (label, rows)))
                 elif action == "find":
                     fragment, before = value
                     try:

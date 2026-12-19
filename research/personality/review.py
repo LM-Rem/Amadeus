@@ -25,7 +25,7 @@ audio{vertical-align:middle;width:min(82%,420px);height:38px;margin-left:16px}
 选择只留在当前页面，不自动发送。看完请在对话中回复题号和选项，如「1A 2B 3都不喜欢」。</header>"""
 
 
-def render(cases):
+def render(cases, *, include_voice=True):
     parts = [HEAD]
     for i, case in enumerate(cases, 1):
         parts.append(f'<section><small>QUESTION　{i:02}</small><h2>{escape(case["question"])}</h2><article>')
@@ -40,7 +40,7 @@ def render(cases):
             parts.append(f'<label><input type="radio" name="q{i}" value="{name}"> {name}</label>')
         parts.append("</section>")
     voices = ROOT.parents[1] / "voice" / "private"
-    if all((voices / f"F{i}.wav").is_file() for i in range(1,6)):
+    if include_voice and all((voices / f"F{i}.wav").is_file() for i in range(1,6)):
         parts.append("<h2>日语固定声试听</h2><p>同一句「こんにちは。今日は何を調べますか。」请选择喜欢的编号，或回复都不选。音量请从低开始。</p>")
         for i in range(1,6):
             data = b64encode((voices / f"F{i}.wav").read_bytes()).decode("ascii")

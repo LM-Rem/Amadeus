@@ -50,6 +50,7 @@ class Timeline:
         self.db = db
         db.execute("""CREATE TABLE IF NOT EXISTS episode_time(
                     turn TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE, recorded INTEGER NOT NULL)""")
+        db.execute("CREATE INDEX IF NOT EXISTS episode_by_recorded ON episode_time(recorded)")
         db.execute("""CREATE TABLE IF NOT EXISTS pictures(
                     turn TEXT PRIMARY KEY REFERENCES turns(id) ON DELETE CASCADE, png TEXT NOT NULL)""")
         db.execute("""CREATE TABLE IF NOT EXISTS quote_links(

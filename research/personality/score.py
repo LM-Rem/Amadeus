@@ -9,7 +9,7 @@ from .compare import ROOT
 from .review import render
 
 
-def score(data, votes):
+def score(data, votes, *, versions=("kurisu-v1", "kurisu-v2")):
     cases, order = data["cases"], data["order"]
     if len(cases) != 8 or sorted(order) != [0]*4 + [1]*4:
         raise ValueError("题序不完整或左右分配失衡，请核对本轮样本。")
@@ -28,7 +28,7 @@ def score(data, votes):
             counts["无效"] += 1
         elif choice in ("A", "B"):
             version = order[index] if choice == "A" else 1 - order[index]
-            counts[f"kurisu-v{version+1}"] += 1
+            counts[versions[version]] += 1
         else:
             counts["相当" if choice == "平局" else choice] += 1
     counts["未评"] = len(cases) - len(seen)

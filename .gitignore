@@ -47,6 +47,7 @@ node_modules/
 build/
 dist/
 target/
+assets/
 .cache/
 *.exe
 *.dll

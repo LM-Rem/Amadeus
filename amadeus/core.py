@@ -7,10 +7,14 @@ from .cognition import Memory, STYLES, project, reference, signal
 from .extraction import extract, day_at, PREVIOUS, split_reason
 from contextlib import closing, contextmanager
 from uuid import uuid4
-from .persona import CARDS, compose, load_card, pair, grounded_reply
+from .persona import CARDS, compose, load_card, pair, grounded_reply, repair_dialogue_japanese
 from .calendar_reply import history_reply, render
 from .archive import Archive, ArchiveError
 from .timeline import Timeline
+from .episodes import (ACK as EXPERIENCE_ACK, LINK_ACK, Relation, entries as experience_entries,
+                       parse as parse_experience, tag as experience_tag, related as experience_other,
+                       reserved as reserved_experience)
+from . import self_view
 
 BEIJING = timezone(timedelta(hours=8))
 # Integer micro-CNY. Reserve the other planned costs even before cloud deployment.
@@ -67,6 +71,11 @@ class Store:
             if "lang" not in fields:
                 self.db.execute("ALTER TABLE turns ADD COLUMN lang TEXT NOT NULL DEFAULT 'zh'")
             self.db.execute("CREATE INDEX IF NOT EXISTS recent_turns ON turns(provider,seq)")
+        self.db.create_function("experience_tag", 2, experience_tag, deterministic=True)
+        self.db.create_function("experience_other", 2, experience_other, deterministic=True)
+        self.db.create_function("reserved_notebook", 1,
+                                lambda q: reserved_experience(q) or self_view.reserved(q), deterministic=True)
+        self.db.create_function("self_topic", 1, self_view.safe_tag, deterministic=True)
         self.memory = Memory(self.db)
         self.timeline = Timeline(self.db)
         try:
@@ -162,6 +171,27 @@ class Chat:
             return self.private[-12:]
         return self.store.recent(self.provider.name)
 
+    def _save_experience(self, note, question, emit, now, cancelled):
+        if self.private is not None:
+            raise Refused("私密会话不会记录或读取经历。")
+        if cancelled is not None and cancelled.is_set():
+            return "stopped"
+        scope = self.provider.name
+        if isinstance(note, Relation):
+            for label in (note.left, note.right):
+                if not experience_entries(self.store.db, scope, label, limit=1, base=True):
+                    raise Refused(f"当前模式没有「{label}」的原始经历。请先分别记录，未创建关联。")
+            answer = LINK_ACK[self.lang]
+        else:
+            if note.correction and not experience_entries(self.store.db, scope, note.label, limit=1, base=True):
+                raise Refused("同模式下没有这个标签的经历，不能记为更正。")
+            answer = EXPERIENCE_ACK[self.lang]
+        key = uuid4().hex
+        self.store.begin(key, scope, question, self.card["version"], self.lang, billable=False, recorded=now)
+        self.store.finish(key, answer, "done", None)
+        emit(answer)
+        return "done"
+
     def send(self, question, emit, *, cancelled=None):
         prior_plan, self.last_plan = self.last_plan, None
         self.saved = None
@@ -172,19 +202,31 @@ class Chat:
         if ephemeral and provider.name != "mock":
             raise Refused("私密会话只支持本地模拟。")
         now = int(self.clock())
+        try:
+            note = parse_experience(question)
+            inquiry = self_view.parse(question)
+        except ValueError as exc:
+            raise Refused(str(exc)) from exc
+        if note:
+            return self._save_experience(note, question, emit, now, cancelled)
+        if inquiry and (ephemeral or provider.name not in self_view.ALLOWED):
+            raise Refused("自我记录只支持普通本机模式；不会使用私密内容或联网生成。")
+        prompt_question = inquiry.question if inquiry else question
         memory = self.store.memory
         facts, revisions = [], set()
-        direct, evidence = history_reply(question, None if ephemeral else memory,
-                                         provider.name, now, self.lang)
+        direct, evidence = (None, ()) if inquiry else history_reply(
+            question, None if ephemeral else memory, provider.name, now, self.lang)
         revisions.update(evidence)
         change = None
-        if ephemeral:
+        if inquiry:
+            events, history = (), []
+        elif ephemeral:
             events = self.transient
             history = [(None,q,a) for q,a,s in reversed(self.history()) if s == "done"]
         else:
             events = memory.events(provider.name, now)
             history = memory.context(provider.name)
-            if not direct and memory.automatic(provider.name):
+            if not inquiry and not direct and memory.automatic(provider.name):
                 previous = None
                 if prior_plan:
                     scope, name, rev, when = prior_plan
@@ -199,15 +241,15 @@ class Chat:
                         previous == change.key and split_reason(question)[0].startswith(("改","取消","推迟")))
                 except ValueError as exc:
                     raise Refused(str(exc)) from exc
-            elif not direct:
+            elif not direct and not inquiry:
                 facts = memory.recall(provider.name, question, now)
-            if history and any(t in question for t in PREVIOUS):
+            if not inquiry and history and any(t in question for t in PREVIOUS):
                 refs = memory.dependencies(history[0][0])
                 if all(not due or due >= day_at(now).isoformat() for _, due in refs):
                     revisions.update(rev for rev,_ in refs)
             revisions.update(f.revision for f in facts)
         mood = project(events, now)
-        messages = [{"role": "user", "content": question}]
+        messages = [{"role": "user", "content": prompt_question}]
         size = len(question.encode())
         quoted = None
         for prior, q, a in history:
@@ -221,18 +263,21 @@ class Chat:
             messages[:0] = [{"role": "user", "content": q},
                             {"role": "assistant", "content": a}]
         hints = [mood.hint()]
+        if inquiry:
+            hints.append(self_view.HINTS[inquiry.kind])
         if change:
             hints.append("用户正在明确陈述或更新资料。简短回应当前说法，不声称已设置提醒或完成保存。")
         for fact in facts:
             if fact.key == "交流偏好":
                 hints.append(STYLES[fact.value])
-        prompt = compose(self.card, self.lang, question, len(messages) > 1, hints)
+        prompt = compose(self.card, self.lang, prompt_question, len(messages) > 1, hints)
         if facts:
             messages.insert(-1, {"role":"user", "content":reference(facts)})
         messages.insert(0, {"role": "system", "content": prompt})
-        direct = direct or render(question, change, facts, self.lang)
+        if not inquiry:
+            direct = direct or render(question, change, facts, self.lang)
         if not direct and not change:
-            direct = grounded_reply(question, self.lang, len(messages) > 2, self.card["version"])
+            direct = grounded_reply(prompt_question, self.lang, len(messages) > 2, self.card["version"])
         request = provider.prepare(messages) if not direct else None
         key = uuid4().hex
         if not ephemeral:
@@ -268,6 +313,7 @@ class Chat:
                         # Drain the rest without displaying it so that usage can settle.
                         invalid = True
                         return
+                    ja = repair_dialogue_japanese(self.card, prompt_question, ja)
                     deliver(("\n" if parts else "") + ja + "｜" + zh)
 
             if cancelled is not None and cancelled.is_set():
@@ -289,7 +335,7 @@ class Chat:
             status = "stopped"
         finally:
             answer = "".join(parts)
-            kind = signal(question)
+            kind = signal(question) if not inquiry else ""
             impulse = (now, kind) if kind and status == "done" else None
             if ephemeral:
                 if impulse:
