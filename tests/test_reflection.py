@@ -73,6 +73,26 @@ class DiaryTests(unittest.TestCase):
         self.store.timeline.erase("mock", self.store.timeline.preview("mock", 2))
         self.assertEqual([r.sources for r in self.view().candidates], [(5,)])
 
+    def test_cross_day_same_question_only(self):
+        q = "问观点「布局」：标题放哪里？"
+        self.send(q, "左かな。｜旧建议靠左。")
+        self.send("问观点「布局」：正文呢？", "右かな。｜正文靠右。")
+        self.now += 86400
+        self.send(q, "真ん中かな。｜居中。")
+        self.assertFalse(self.view("2026-12-19").comparisons)
+        result = self.view()
+        self.assertEqual(result.comparisons[0].sources, (3, 1))
+        self.assertIn("旧建议靠左", format_diary(result))
+        self.assertNotIn("正文靠右", format_diary(result))
+        self.assertEqual([s.seq for s in result.sources], [3])
+        self.assertFalse(self.view(card="kurisu-v3").comparisons)
+        self.now += 86400
+        self.send(q, "真ん中かな。｜居中。")
+        self.assertFalse(self.view().comparisons)
+        self.store.timeline.erase("mock", self.store.timeline.preview("mock", 1))
+        self.store.timeline.build()
+        self.assertFalse(self.view("2026-12-20").comparisons)
+
     def test_local_draft_is_source_limited_and_not_stored(self):
         self.send("经历「北辰」：画完草稿")
         self.send("经历「北辰」：增加标注")

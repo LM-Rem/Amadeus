@@ -11,6 +11,8 @@ from .review import review
 from .episodes import PAGE as EXPERIENCE_PAGE, connections, entries as experience_entries
 from .self_view import PAGE as SELF_PAGE, statements
 from .reflection import diary, format_diary
+from .threads import format_threads, review_threads
+from .followup import describe, preview
 from .providers import Mock, DeepSeek
 from .local import Ollama, MODELS
 from .playback import Speaker
@@ -21,7 +23,10 @@ HELP = ("/history 最近记录   /private 私密切换   /budget 额度   /clear
         "/review [day|week|month|year] [YYYY-MM-DD] 查看记忆变化，默认本周\n"
         "/episode 标签 查看经历来源；记录用 经历「标签」：正文\n"
         "/self 标签 查看当前人格已交付的观点、兴趣、承诺提案\n"
+        "复议观点「标签」#原文编号：新情况   用此前的判断作对照\n"
         "/diary [YYYY-MM-DD] 查看本机日记预览，默认今天\n"
+        "/threads 查看自然经历和可跟进主题\n"
+        "/followup 预览近期跟进依据，不生成或发送消息\n"
         "/lang dual|zh|ja 切换语言   /persona 角色版本   /pending 待核请求   /settle ID 微元\n"
         "/remember 键 值   /memory [键] 查看当前或修订史   /forget 键 删除相关记录\n"
         "/auto on|off 自动提取   /agenda 查看近期安排   /source 编号 查来源\n"
@@ -32,6 +37,7 @@ HELP = ("/history 最近记录   /private 私密切换   /budget 额度   /clear
 
 
 def memory_command(chat, line):
+    chat.project_focus = None
     if chat.private is not None:
         print("私密会话不读取或修改持久记忆。")
         return
@@ -40,9 +46,18 @@ def memory_command(chat, line):
     if parts[0] == "/review":
         result = review(mem, scope, int(chat.clock()), *parts[1:])
         print(result.title)
+        if result.projects:
+            print("本期项目 · 仅描述当期记录")
+            for project in result.projects:
+                print(f"{project.key} · {project.summary}")
+            print("结构化记忆")
         for topic in result.topics:
             print(f"{topic.key} · {topic.summary}")
         print("用 /memory 键 查看各版，/source 编号 查来源。" if result.topics else "这段时间没有可回顾的修订。")
+    elif parts == ["/followup"]:
+        print(describe(preview(chat.store, scope, int(chat.clock()))))
+    elif parts == ["/threads"]:
+        print(format_threads(review_threads(chat.store.db, scope, int(chat.clock()))))
     elif parts[0] == "/diary" and len(parts) <= 2:
         print(format_diary(diary(chat.store.db, scope, chat.card["version"], int(chat.clock()), *parts[1:])))
     elif parts[0] == "/self" and len(parts)==2:
@@ -50,7 +65,7 @@ def memory_command(chat, line):
         while True:
             rows = statements(chat.store.db, scope, chat.card["version"], parts[1], before)
             for row in rows[:SELF_PAGE]:
-                kind = "承诺提案（未安排）" if row.inquiry.kind == "承诺" else row.inquiry.kind
+                kind = row.inquiry.title()
                 print(f"#{row.source.seq} {row.source.when()} · {kind}\n{row.inquiry.question}\n{row.source.answer}")
             if not rows:
                 print("此标签暂无当前角色版的可核对发言。")
@@ -258,7 +273,7 @@ def interact(store, regular, online, speak=False, *, persona=CARDS[0], voice="F1
                 chat.provider = regular if private else Mock()
                 print("私密上下文已丢弃，回到 " + regular.name if private else
                       "进入隔离模拟，不联网、不写对话库。终端滚动记录仍可见。")
-            elif line.split()[0] in ("/remember", "/memory", "/review", "/episode", "/self", "/diary", "/forget", "/auto", "/agenda", "/source",
+            elif line.split()[0] in ("/remember", "/memory", "/review", "/episode", "/self", "/diary", "/threads", "/followup", "/forget", "/auto", "/agenda", "/source",
                                     "/search", "/semantic", "/pin", "/unpin", "/mute", "/unmute", "/find", "/reindex", "/erase"):
                 try:
                     memory_command(chat,line)
@@ -286,6 +301,7 @@ def interact(store, regular, online, speak=False, *, persona=CARDS[0], voice="F1
                 for q, a, status in chat.history():
                     print(f"你 · {q}\nAmadeus [{status}] · {a}")
             elif line == "/clear":
+                chat.project_focus = None
                 if private:
                     chat.private.clear()
                     chat.transient.clear()
@@ -315,6 +331,9 @@ def interact(store, regular, online, speak=False, *, persona=CARDS[0], voice="F1
                     elif pieces and chat.lang == "ja":
                         speaker.submit(ticket, 1, "".join(pieces))
                     print(" [已打断]" if state == "stopped" else "")
+                    if chat.recollection:
+                        print(chat.recollection.notes())
+                        chat.recollection = None
                     if not private and store.memory.warning:
                         print(store.memory.warning)
                         store.memory.warning = ""

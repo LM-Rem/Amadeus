@@ -8,6 +8,14 @@
 
 |记录|分支|执行方|范围|
 |---|---|---|---|
+|[2026-12-19 · Kurisu 0.6B 本机训练](2026-12-19-11-kurisu-pilot.md)|feat/plan-history|Dot 子代理|Base 小模型、日语语料及可回退微调试验|
+|[2026-12-19 · Kurisu 本地语音与显存](2026-12-19-10-kurisu-tts.md)|feat/plan-history|Dot 子代理|Qwen3-TTS 本机运行与可选集成|
+|[2026-12-19 · Live2D、语音与本机对话](2026-12-19-09-live2d.md)|feat/plan-history|Dot 子代理|Windows 角色、F1、Gemma 集成|
+|[2026-12-19 · 经历回忆](2026-12-19-08-recall.md)|feat/plan-history|Codex|P3 对话回忆和证据验证|
+|[2026-12-19 · 自然开场与接话](2026-12-19-07-openers.md)|feat/plan-history|Codex|P8 隔天开场和多轮演练|
+|[2026-12-19 · 跟进盲评复核](2026-12-19-06-followup-review.md)|feat/plan-history|Codex|P8 计分与开场时机|
+|[2026-12-19 · 话题跟进](2026-12-19-05-followup.md)|feat/plan-history|Codex|P3、P8 跟进预览与评测|
+|[2026-12-19 · 多轮经历回放](2026-12-19-04-narrative.md)|feat/plan-history|Codex|P3 自然表达与合成测试|
 |[2026-12-19 · 自然经历与本地资源](2026-12-19-03-natural.md)|feat/plan-history|Codex|P3、P8 与资源核对|
 |[2026-12-19 · 交接机制](2026-12-19-02-handoff.md)|feat/plan-history|Codex|交接流程、盲评复核、文档检查|
 |[2026-12-19 · Dot 工作回填](2026-12-19-01-dot.md)|feat/plan-history|Dot 开发，Codex 回填|P2 V4/V5、P3 经历与角色发言、P8 反思草稿|

@@ -1,6 +1,22 @@
 # Live2D 表现系统设计
 
-目标为听、想、说、停顿四种状态连续自然。已接入 P5 共享控制器和原创机器人测试载体。没有目标角色模型、贴图、绑定工程或参考录音，实际表现上限待素材检查。技术依据与许可见[端侧选型](../research/clients/渲染与端侧选型.md)。
+目标为听、想、说、停顿四种状态连续自然。保留 P5 共享控制器和原创机器人测试载体；Windows 另有本机真模型体验。技术依据与许可见[端侧选型](../research/clients/渲染与端侧选型.md)。
+
+## Windows 一键体验
+
+关闭其他 Amadeus 客户端，双击 [Amadeus-Live2D.cmd](../Amadeus-Live2D.cmd)。聊天窗与角色窗独立，较宽屏幕会尝试并排；关闭角色窗之后，聊天窗的「打开角色」能重新打开。关掉聊天窗会关闭它启动的角色窗。旧入口继续使用原设置。只有新入口会为 F1 静默预热，预热不播放、不保存音频。较长回复按日语句读有界分段朗读（最多 1200 字），Esc 会停止本组未播段落，旧入口长度规则不变。新入口默认本机 Gemma、V3、日语固定声 F1；不采集麦克风，只有主动「按住说话」才录音，转写后需手动发送。Esc 可打断生成和播放，关闭朗读可静音；进入私密模式关掉持久历史、朗读和姿态投影，回到普通模式后需手动再勾选朗读。
+
+新入口会复用已运行的 Ollama；若未就绪且 PATH 有已安装的 Ollama，则临时启动 127.0.0.1 服务并禁用云功能，不下载模型。预装模型应为 gemma4:12b-it-q4_K_M。缺模型、权重、DLL、角色包或浏览器时给本机提示，不切换任何云服务；角色失败不拦普通聊天。没有本机原生 DLL 时按下节构建，可随时改用 [Amadeus-Gemma.cmd](../Amadeus-Gemma.cmd)。
+
+本机角色候选为 [Amadeus2026 的 Kurisu 目录（固定来源）](https://github.com/Lx1228/Amadeus2026/tree/8d64502b167bda47fd67d625523f43f3ada2f1ee/amadeus/public/live2d/kurisu)。现有六文件放在 assets/live2d/kurisu，启动按 [摘要清单](../amadeus/avatar.py) 核对，不执行素材目录里的页面或脚本。模型来源公开不等于角色素材获得分发许可；不随 Git 或安装包分发。已有原始本机依赖时运行：
+
+```powershell
+.\.venv\Scripts\python.exe tools/prepare_live2d.py <现有 Amadeus2026 的 amadeus 目录>
+```
+
+此脚本仅复制与固定摘要一致的 [PixiJS](https://github.com/pixijs/pixijs) 7.4.3（MIT）、[pixi-live2d-display](https://github.com/guansss/pixi-live2d-display) 0.5.0-beta（MIT）及 [Cubism Core](https://www.live2d.com/en/sdk/license/) 5.1.0（遵循 Live2D 许可）到忽略目录 assets/live2d/runtime；不下载、不执行另一项目。浏览器使用临时配置并只向随机回环端口加载静态文件、读取有限姿态数值；网页没有对话正文、音频、麦克风、摄像头、账号或云接口。V3/V5 与可替换的 F1 不变；F1 是已有的日语合成固定声，不是红莉栖克隆音色。
+
+实时参数以 Cubism 实际索引为准。本模型实测支持嘴部开合、嘴角、右眼、眼球双轴、呼吸；没有发现独立左眼、头部或躯干轴绑定。应用使用音频输出设备的预测游标驱动嘴型，并在音频中断、窗口失联或私密模式时回中。不承诺音素级口型、帧率指标或本人听感验收。
 
 ## 当前可运行的部分
 

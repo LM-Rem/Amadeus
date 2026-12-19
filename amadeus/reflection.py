@@ -35,11 +35,41 @@ class Diary:
     truncated: bool
     observations: tuple[Insight, ...]
     candidates: tuple[Insight, ...]
+    comparisons: tuple[Insight, ...] = ()
 
 
 def excerpt(body):
     text = " ".join(body.split())
     return text if len(text) <= 160 else text[:160] + "…"
+
+
+def translated(answer, lang):
+    if lang != "dual":
+        return answer
+    return "\n".join(line.partition("｜")[2] or line for line in answer.splitlines())
+
+
+def compare_days(db, scope, version, start, opinions):
+    """Only pair identical questions with their most recent earlier-day reply."""
+    if not opinions:
+        return ()
+    previous = db.execute("""
+        SELECT t.seq, et.recorded, t.question, t.answer, t.lang
+        FROM turns t JOIN episode_time et ON et.turn=t.id
+        WHERE t.provider=? AND t.card=? AND t.status='done' AND t.answer<>''
+          AND et.recorded<? AND t.question LIKE '问观点「%'
+          AND NOT EXISTS (SELECT 1 FROM pictures p WHERE p.turn=t.id)
+        ORDER BY et.recorded DESC, t.seq DESC LIMIT 500""", (scope, version, start))
+    pairs = {}
+    for seq, stamp, question, answer, lang in previous:
+        if question not in opinions or question in pairs:
+            continue
+        current, body = opinions[question]
+        prior = translated(answer, lang)
+        pairs[question] = None if body == prior else Insight(
+            f"{excerpt(question)}\n{day_at(stamp)} · #{seq}  {excerpt(prior)}\n"
+            f"当日 · #{current}  {excerpt(body)}", (current, seq))
+    return tuple(pairs[q] for q in opinions if pairs.get(q))[:4]
 
 
 def diary(db, scope, version, now, anchor=None):
@@ -63,6 +93,7 @@ def diary(db, scope, version, now, anchor=None):
                OR (t.card=? AND t.answer<>'' AND self_topic(t.question) IS NOT NULL))
         ORDER BY t.seq DESC LIMIT ?""", (*ACK.values(), start, end, now, scope, *ACK.values(), version, LIMIT + 1)).fetchall()
     sources, observations, candidates, opinions, corrected, commitments = [], [], [], {}, set(), set()
+    questions = {}
     for seq, question, answer, lang, experience in rows[:LIMIT]:
         if experience:
             note = parse_note(question)
@@ -73,9 +104,11 @@ def diary(db, scope, version, now, anchor=None):
                                           (seq,)))
             continue
         inquiry = parse_statement(question)
-        body = "\n".join(line.partition("｜")[2] or line for line in answer.splitlines()) if lang == "dual" else answer
-        sources.append(Source(seq, "承诺提案" if inquiry.kind == "承诺" else inquiry.kind, inquiry.label, excerpt(body)))
+        body = translated(answer, lang)
+        kind = "承诺提案" if inquiry.kind == "承诺" else inquiry.title()
+        sources.append(Source(seq, kind, inquiry.label, excerpt(body)))
         if inquiry.kind == "观点":
+            questions.setdefault(question, (seq, body))
             current = opinions.setdefault(inquiry.label, (seq, answer))
             if current[1] != answer and not any(o.sources[0] == current[0] for o in observations):
                 observations.append(Insight(f"「{inquiry.label}」有两条措辞不同的已完成发言，不能仅凭措辞断定立场变了。",
@@ -84,7 +117,8 @@ def diary(db, scope, version, now, anchor=None):
             commitments.add(inquiry.label)
             candidates.append(Insight(f"「{inquiry.label}」有一条对话提案，可决定是否另行处理；未创建任务。",
                                       (seq,)))
-    return Diary(day, tuple(sources), len(rows) > LIMIT, tuple(observations[:4]), tuple(candidates[:4]))
+    return Diary(day, tuple(sources), len(rows) > LIMIT, tuple(observations[:4]), tuple(candidates[:4]),
+                 compare_days(db, scope, version, start, questions))
 
 
 def format_diary(result):
@@ -101,6 +135,9 @@ def format_diary(result):
             lines.extend(("", title))
             for item in items:
                 lines.append("、".join(f"#{i}" for i in item.sources) + " · " + item.text)
+    if result.comparisons:
+        lines.extend(("", "跨日同题对照 · 回答措辞有别，立场是否变化待核对"))
+        lines.extend(item.text for item in result.comparisons)
     return "\n".join(lines)
 
 

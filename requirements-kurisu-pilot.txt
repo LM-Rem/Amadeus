@@ -1,0 +1,10 @@
+# Separate pilot environment; combined with existing requirements-kurisu-tts.txt.
+peft==0.18.1
+numba==0.63.1
+llvmlite==0.46.0
+numpy==2.3.5
+decorator==5.2.1
+pooch==1.8.2
+platformdirs==4.5.1
+msgpack==1.1.2
+audioread==3.0.1

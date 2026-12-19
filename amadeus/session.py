@@ -14,6 +14,8 @@ from .persona import CARDS
 from .pictures import ask
 from .self_view import statements
 from .reflection import diary, generate
+from .threads import review_threads
+from . import followup
 
 
 class Session:
@@ -51,8 +53,12 @@ class Session:
         reflect()
         self.events.put(("history", chat.history()))
         self.events.put(("ready", None))
+        last_opening = None
         while True:
             action, value, stop = self.commands.get()
+            if action != "send":
+                chat.project_focus = None
+            previous, last_opening = last_opening, None
             if action == "exit":
                 return
             try:
@@ -63,6 +69,9 @@ class Session:
                         self.events.put(("line", piece))
                     if not stop.is_set():
                         state = chat.send(value, display, cancelled=stop)
+                        if state == "done" and chat.recollection and not stop.is_set():
+                            self.events.put(("recall_sources", chat.recollection.notes()))
+                            chat.recollection = None
                         if state == "done" and chat.saved:
                             self.events.put(("saved", chat.saved[1].key))
                 elif action == "private":
@@ -106,6 +115,38 @@ class Session:
                     except ValueError as exc:
                         raise Refused(str(exc)) from exc
                     self.events.put(("experiences", (label, rows, links)))
+                elif action in ("followup", "draft_followup", "rehearse_followup"):
+                    def current():
+                        try:
+                            return followup.preview(store, scope, int(chat.clock()))
+                        except ValueError as exc:
+                            raise Refused(str(exc)) from exc
+                    result = current()
+                    wording = None
+                    if action != "followup":
+                        expected, argument = value
+                        if not result.candidate or result.candidate != expected:
+                            raise Refused("跟进来源已变化，请重新预览。")
+                        if action == "draft_followup":
+                            wording = followup.draft(self.provider, result.candidate, argument, stop)
+                        else:
+                            if not previous or previous[0] != expected:
+                                raise Refused("开场已失效，请重新起草。")
+                            wording = followup.rehearse(self.provider, expected, previous[1], argument, stop)
+                        if wording and not stop.is_set():
+                            result = current()
+                            if result.candidate != expected:
+                                raise Refused("跟进来源已变化，已丢弃草稿。")
+                    if not stop.is_set() and (action == "followup" or wording):
+                        if action == "draft_followup":
+                            last_opening = (result.candidate, wording)
+                        self.events.put(("followup", (result, wording)))
+                elif action == "threads":
+                    try:
+                        result = review_threads(store.db, scope, int(chat.clock()))
+                    except ValueError as exc:
+                        raise Refused(str(exc)) from exc
+                    self.events.put(("threads", result))
                 elif action == "diary":
                     try:
                         result = diary(store.db, scope, chat.card["version"], int(chat.clock()), value)
@@ -179,6 +220,9 @@ class Session:
             except Exception:
                 self.events.put(("error", "操作失败，请检查本地文件、模型或依赖。"))
             finally:
+                if action in ("followup", "draft_followup", "rehearse_followup"):
+                    value = argument = wording = expected = result = None
+                previous = None
                 if action == "pcm" and isinstance(value, bytearray):
                     value.clear()
                 if action == "picture":

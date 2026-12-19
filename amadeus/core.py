@@ -8,7 +8,8 @@ from .extraction import extract, day_at, PREVIOUS, split_reason
 from contextlib import closing, contextmanager
 from uuid import uuid4
 from .persona import CARDS, compose, load_card, pair, grounded_reply, repair_dialogue_japanese
-from .calendar_reply import history_reply, render
+from .calendar_reply import history_reply, localized, render
+from .recall import Recall, followup_intent, parse_query, recall
 from .archive import Archive, ArchiveError
 from .timeline import Timeline
 from .episodes import (ACK as EXPERIENCE_ACK, LINK_ACK, Relation, entries as experience_entries,
@@ -157,10 +158,14 @@ class Chat:
         self.card = load_card(persona)
         self.clock = clock
         self.transient = []
+        self.recollection = None
+        self.project_focus = None
         self.last_plan = None
         self.saved = None
 
     def toggle_private(self):
+        self.recollection = None
+        self.project_focus = None
         self.last_plan = None
         self.saved = None
         self.transient.clear()
@@ -193,6 +198,8 @@ class Chat:
         return "done"
 
     def send(self, question, emit, *, cancelled=None):
+        self.recollection = None
+        focus, self.project_focus = self.project_focus, None
         prior_plan, self.last_plan = self.last_plan, None
         self.saved = None
         if not question.strip() or len(question.encode()) > MAX_BYTES:
@@ -202,6 +209,27 @@ class Chat:
         if ephemeral and provider.name != "mock":
             raise Refused("私密会话只支持本地模拟。")
         now = int(self.clock())
+        follow = followup_intent(question) if focus else None
+        query = (follow, focus.topic) if follow else parse_query(question)
+        if query:
+            if ephemeral or provider.name not in self_view.ALLOWED:
+                raise Refused("经历回忆只在普通本机模式下可用。")
+            if cancelled is not None and cancelled.is_set():
+                return "stopped"
+            first = query[0] == "first" or bool(follow and follow != "status" and focus.first)
+            if follow and not focus.valid(self.store, provider.name, now):
+                result = Recall(localized("どの話か、もう一度教えて。", "请再说一下你指的是哪个项目。", self.lang), ())
+            else:
+                result = recall(self.store, provider.name, now, query, self.lang, first=first)
+            if cancelled is not None and cancelled.is_set():
+                return "stopped"
+            try:
+                emit(result.text)
+            except KeyboardInterrupt:
+                return "stopped"
+            self.recollection = result
+            self.project_focus = result.focus(self.store, provider.name, query[1], first, now)
+            return "done"
         try:
             note = parse_experience(question)
             inquiry = self_view.parse(question)
@@ -252,6 +280,12 @@ class Chat:
         messages = [{"role": "user", "content": prompt_question}]
         size = len(question.encode())
         quoted = None
+        if inquiry and inquiry.parent:
+            try:
+                quoted, messages[-1]["content"] = self_view.reconsider(
+                    self.store, provider.name, self.card["version"], inquiry, now, MAX_BYTES)
+            except ValueError as exc:
+                raise Refused(str(exc)) from exc
         for prior, q, a in history:
             if prior and not memory.compatible(prior, revisions):
                 continue
@@ -270,7 +304,7 @@ class Chat:
         for fact in facts:
             if fact.key == "交流偏好":
                 hints.append(STYLES[fact.value])
-        prompt = compose(self.card, self.lang, prompt_question, len(messages) > 1, hints)
+        prompt = compose(self.card, self.lang, prompt_question, bool(quoted) or len(messages) > 1, hints)
         if facts:
             messages.insert(-1, {"role":"user", "content":reference(facts)})
         messages.insert(0, {"role": "system", "content": prompt})

@@ -18,24 +18,31 @@ from .review import PERIODS
 from .episodes import PAGE as EXPERIENCE_PAGE
 from .self_view import PAGE as SELF_PAGE
 from .reflection import can_generate, format_diary
+from .threads import format_threads
+from .followup import Exchange, describe as describe_followup
 from .speech import JapaneseVoice, VOICES
 from .extraction import event_parts
 from .capture import HoldRecorder
 from .motion import Controller, Output, LISTEN, THINK, IDLE
 from .preview import Preview
+from .avatar import Avatar
+from .ollama_service import LocalOllama
+from .kurisu_tts import KurisuOrFixed, STYLES as QWEN_VOICES
 
 BG, PANEL, FG, MUTED, GOLD, RED = "#101317", "#1D232A", "#F3EEE8", "#BAC3CC", "#FFB36B", "#782838"
 FONT = "Microsoft YaHei UI"
 
 
 class Window:
-    def __init__(self, root, session, style="F1"):
+    def __init__(self, root, session, style="F1", *, live2d=False, qwen_voice=None):
         self.root, self.session = root, session
+        self.qwen_voice = qwen_voice
         self.label = getattr(session.provider, "model", "离线模拟")
         self.busy, self.private, self.stopped = True, False, False
         self.stop_event, self.ticket = None, None
         self.recorder = None
-        self.preview = None
+        self.preview = self.avatar = None
+        self.avatar_problem = None
         self.action = None
         output = None
         if session.motion:
@@ -43,13 +50,29 @@ class Window:
                 output = Output(Controller())
             except (OSError, AttributeError, ValueError):
                 session.motion = False
+        if live2d:
+            if output is None:
+                self.avatar_problem = "表现控制器未加载，请运行 python tools/build_motion.py。"
+            else:
+                try:
+                    self.avatar = Avatar(root, output, self.activity, lambda: self.private)
+                except (OSError, ValueError):
+                    self.avatar_problem = "角色资源或浏览器未就绪，仍可对话和朗读。参见 Live2D 使用说明。"
         options = {"sink":output} if output else {}
-        self.speaker = Speaker(self.receipt, lambda: JapaneseVoice(style), **options)
-        self.voiced = tk.BooleanVar(value=False)
+        def fixed():
+            return JapaneseVoice(style)
+        def fallback_notice():
+            session.events.put(("voice_fallback", style))
+        def voice_factory():
+            return KurisuOrFixed(qwen_voice, fixed, fallback_notice) if qwen_voice else fixed()
+        self.speaker = Speaker(self.receipt, voice_factory, warmup=live2d, segment=live2d,
+                               chunk_size=40 if qwen_voice else 240, **options)
+        self.voiced = tk.BooleanVar(value=live2d)
         self.status = tk.StringVar(value="正在打开本机记录…")
         self.mode = tk.StringVar(value=self.label + "   /   本机明文记录")
         root.title("Amadeus   ·   对话实验室   ·   " + session.persona)
-        root.geometry("1060x690" if output else "920x690")
+        side_by_side = live2d and self.avatar and root.winfo_screenwidth() >= 1490
+        root.geometry("910x690+22+50" if side_by_side else ("1060x690" if output and not live2d else "920x690"))
         root.minsize(670, 480)
         root.configure(bg=BG, padx=22, pady=18)
         root.option_add("*Font", (FONT, 11))
@@ -63,13 +86,19 @@ class Window:
         self.library.pack(side="right", padx=6)
         self.search = self.button(top, "查原文", self.find)
         self.search.pack(side="right")
-        if output:
+        if self.avatar:
+            self.button(top, "打开角色", self.show_avatar).pack(side="right", padx=6)
+        elif self.avatar_problem:
+            tk.Label(top, text="角色未就绪", fg=GOLD, bg=BG).pack(side="right", padx=6)
+        if output and not live2d:
             self.toggle_btn = self.button(top, "隐藏预览", self.toggle_preview)
             self.toggle_btn.pack(side="right", padx=6)
             root.minsize(850,520)
         bar = tk.Frame(root, bg=BG)
         bar.pack(side="bottom", fill="x", pady=(9,0))
-        self.voice = tk.Checkbutton(bar, text="日语朗读 " + style, variable=self.voiced, bg=BG,
+        voice_name = "Kurisu 0.6B 试验" if qwen_voice == "pilot" else qwen_voice
+        voice_label = f"{voice_name} · CPU 试听（备用 {style}）" if qwen_voice else style
+        self.voice = tk.Checkbutton(bar, text="日语朗读 " + voice_label, variable=self.voiced, bg=BG,
                                     activebackground=BG, activeforeground=GOLD, fg=FG,
                                     selectcolor=BG, command=self.mute)
         self.voice.pack(side="left")
@@ -100,7 +129,7 @@ class Window:
         scroll = tk.Scrollbar(root, command=self.log.yview)
         scroll.pack(side="right", fill="y")
         self.log.configure(yscrollcommand=scroll.set)
-        if output:
+        if output and not live2d:
             self.preview = Preview(root, output, self.activity)
             self.preview.pack(side="left", fill="y", padx=(0,14))
         self.log.pack(expand=True, fill="both")
@@ -111,6 +140,17 @@ class Window:
         root.protocol("WM_DELETE_WINDOW", self.close)
         self.entry.focus_set()
         self.poll()
+        if self.avatar:
+            root.after_idle(self.show_avatar)
+        elif self.avatar_problem:
+            self.write(self.avatar_problem, "note")
+
+    def show_avatar(self):
+        if self.avatar:
+            try:
+                self.avatar.show()
+            except OSError:
+                self.write("无法打开角色窗；仍可使用本机对话和日语朗读。", "note")
 
     def activity(self):
         if self.recorder and not self.recorder.release.is_set():
@@ -155,6 +195,8 @@ class Window:
         self.ticket = self.speaker.cancel()
         self.busy, self.stopped, self.index = True, False, 0
         self.action = action
+        if self.qwen_voice and action in ("send", "picture") and self.voiced.get() and not self.private:
+            self.speaker.prepare_next(self.ticket)
         self.status.set("正在生成…" if action == "send" else "处理中…")
         if action == "picture":
             self.status.set("Gemma 正在本机看图…")
@@ -299,8 +341,11 @@ class Window:
             messagebox.showerror("本机会话", value)
             self.close()
             return
-        if kind == "affect" and self.preview:
-            self.preview.reflect(value)
+        if kind == "affect":
+            if self.preview:
+                self.preview.reflect(value)
+            if self.avatar and not self.private:
+                self.avatar.reflect(value)
         elif kind == "listening" and self.recorder is value and not value.release.is_set():
             self.status.set("● 录音中  ·  最长 60 秒")
         elif kind == "recorded":
@@ -345,8 +390,13 @@ class Window:
                 self.index += 1
                 if not self.speaker.submit(self.ticket, self.index, pair(value)[0]):
                     self.status.set("本句仅显示文字")
+        elif kind == "recall_sources" and not self.private and not self.stopped:
+            self.write(value, "note")
         elif kind == "private":
             self.private = value
+            if self.avatar:
+                self.avatar.host.reset()
+                self.avatar.reflect(None)
             self.voiced.set(False)
             self.entry.delete(0, "end")
             self.mode.set("私密模拟   /   仅内存" if value else self.label + "   /   本机明文记录")
@@ -365,6 +415,16 @@ class Window:
             self.show_memory(value)
         elif kind == "review":
             self.show_review(value)
+        elif kind == "threads" and not self.private:
+            win = self.dialog("自然经历 · 待核对")
+            win.geometry("660x490")
+            def preview_followup():
+                win.destroy()
+                self.start("followup")
+            self.button(win, "跟进预览", preview_followup).pack(pady=5)
+            self.show_report(win, format_threads(value))
+        elif kind == "followup" and not self.private and not self.stopped:
+            self.show_followup(*value)
         elif kind == "diary":
             self.show_diary(value)
         elif kind == "reflection_draft" and not self.stopped and not self.private:
@@ -395,6 +455,9 @@ class Window:
         elif kind == "error":
             self.speaker.cancel()
             self.write(value, "note")
+        elif kind == "voice_fallback":
+            self.voice.configure(text="日语朗读 " + value)
+            self.write("本机角色声暂不可用，本次已回退固定声 " + value + "。", "note")
         elif kind == "audio_error" and value is self.ticket:
             self.status.set("朗读不可用，请检查语音环境")
         elif kind == "saved":
@@ -484,7 +547,26 @@ class Window:
         bar.pack(side="right", fill="y")
         box.configure(yscrollcommand=bar.set)
         box.pack(fill="both", expand=True, pady=6)
-        if not result.topics:
+        if result.projects:
+            box.insert("end", "本期项目 · 仅描述当期记录\n\n")
+            def show_project(project):
+                win.destroy()
+                detail = self.dialog(project.key + " · 回顾来源")
+                detail.geometry("660x460")
+                def back():
+                    detail.destroy()
+                    self.start("review", (result.period, result.anchor.isoformat()))
+                self.button(detail, "返回本期", back).pack(side="bottom", pady=5)
+                self.show_report(detail, project.details())
+            for i, project in enumerate(result.projects):
+                tag = f"project{i}"
+                box.tag_configure(tag, foreground=GOLD, underline=True, spacing1=8)
+                box.tag_bind(tag, "<Button-1>", lambda event, p=project: show_project(p))
+                box.insert("end", project.key + "\n", tag)
+                box.insert("end", project.summary + "\n\n")
+            if result.topics:
+                box.insert("end", "结构化记忆\n")
+        if not result.topics and not result.projects:
             box.insert("end", "这段时间没有可回顾的修订。")
         for i, topic in enumerate(result.topics):
             tag = f"topic{i}"
@@ -548,12 +630,51 @@ class Window:
                 win.destroy()
                 self.start("draft_reflection", result.day.isoformat())
             self.button(nav, "生成本机反思草稿", draft).pack(side="left", padx=8)
+        self.show_report(win, format_diary(result))
+
+    def show_followup(self, result, wording):
+        win = self.dialog("跟进预览 · 未发送")
+        win.geometry("660x480")
+        text = describe_followup(result)
+        if isinstance(wording, Exchange):
+            text += "\n\n开场\n" + wording.opening.replace("｜", "\n")
+            text += "\n\n模拟回应 · " + (wording.reply or "未回应")
+            if wording.response:
+                text += "\n\n接话\n" + wording.response.replace("｜", "\n")
+            else:
+                text += "\n\n到这里停下，不再追问。"
+        elif wording:
+            text += "\n\n开场草稿\n" + wording.replace("｜", "\n")
+        if result.candidate and can_generate(self.session.provider):
+            buttons = tk.Frame(win, bg=BG)
+            buttons.pack(side="bottom", pady=6)
+            def generate(style):
+                win.destroy()
+                self.start("draft_followup", (result.candidate, style))
+            self.button(buttons, "说句感想", lambda: generate("share")).pack(side="left")
+            self.button(buttons, "邀请聊聊", lambda: generate("invite")).pack(side="left", padx=6)
+            self.button(buttons, "保持安静", win.destroy).pack(side="left")
+            if isinstance(wording, str):
+                tk.Label(win, text="模拟回应（可留空） · 演练只将开场和此行交给本机 Gemma，不写入对话",
+                         bg=BG, fg=MUTED).pack(side="bottom")
+                row = tk.Frame(win, bg=BG)
+                row.pack(side="bottom", fill="x", pady=5)
+                reply = tk.Entry(row, bg=PANEL, fg=FG, insertbackground=FG)
+                reply.pack(side="left", fill="x", expand=True)
+                def rehearse():
+                    line = reply.get()
+                    win.destroy()
+                    self.start("rehearse_followup", (result.candidate, line))
+                self.button(row, "演练接话", rehearse).pack(side="left", padx=6)
+        self.show_report(win, text)
+
+    def show_report(self, win, text):
         box = tk.Text(win, bg=PANEL, fg=FG, relief="flat", wrap="char", padx=12, pady=8)
         bar = tk.Scrollbar(win, command=box.yview)
         bar.pack(side="right", fill="y")
         box.configure(yscrollcommand=bar.set)
         box.pack(fill="both", expand=True)
-        box.insert("end", format_diary(result))
+        box.insert("end", text)
         box.configure(state="disabled")
 
     def show_reflection(self, draft):
@@ -577,6 +698,25 @@ class Window:
         tk.Label(win, text=f"{self.session.persona} · 仅已完成的发言 · 承诺不是定时任务",
                  fg=MUTED, bg=BG).pack(pady=6)
         page = rows[:SELF_PAGE]
+        eligible = {r.source.seq: r.inquiry.label for r in page if r.inquiry.kind in ("观点", "复议")}
+        if eligible:
+            def prepare_reply():
+                if self.entry.get():
+                    messagebox.showinfo("保留草稿", "聊天框已有内容，请先处理后再复议。", parent=win)
+                    return
+                seq = simpledialog.askinteger("复议观点", "选择本页原文编号。发送时仅引用所选观点链。\n"
+                                               + "　".join(f"#{n}" for n in eligible), parent=win)
+                if seq is None:
+                    return
+                if seq not in eligible:
+                    messagebox.showinfo("编号不可用", "请选择本页的观点或复议。", parent=win)
+                    return
+                win.destroy()
+                self.entry.insert(0, f"复议观点「{eligible[seq]}」#{seq}：")
+                self.entry.icursor("end")
+                self.entry.focus_set()
+                self.status.set("补充新情况后发送 · 本机将读取所选观点链")
+            self.button(win, "复议观点 · 填入聊天框", prepare_reply).pack(side="bottom", pady=4)
         if len(rows) > SELF_PAGE:
             def older():
                 win.destroy()
@@ -592,7 +732,7 @@ class Window:
             box.insert("end", "此标签暂无当前角色版的可核对发言。")
         for row in page:
             src = row.source
-            kind = "承诺提案（未安排）" if row.inquiry.kind == "承诺" else row.inquiry.kind
+            kind = row.inquiry.title()
             box.insert("end", f"#{src.seq}  {src.when()}  ·  {kind}\n", "source")
             box.insert("end", f"你 · {row.inquiry.question}\n")
             for line in src.answer.splitlines():
@@ -623,7 +763,13 @@ class Window:
         def open_diary():
             win.destroy()
             self.start("diary")
-        self.button(win, "日记预览", open_diary).pack(pady=4)
+        def open_threads():
+            win.destroy()
+            self.start("threads")
+        previews = tk.Frame(win, bg=BG)
+        previews.pack(pady=4)
+        self.button(previews, "日记预览", open_diary).pack(side="left")
+        self.button(previews, "自然经历", open_threads).pack(side="left", padx=4)
         tk.Label(win, text="选择一条查看修订和来源" if facts else "暂无记录", fg=MUTED, bg=BG).pack(pady=10)
         rows = tk.Listbox(win, bg=PANEL, fg=FG, selectbackground=RED, relief="flat", width=52, height=14)
         rows.pack(expand=True, fill="both")
@@ -692,6 +838,8 @@ class Window:
             if not self.recorder.worker.is_alive():
                 self.recorder.data.clear()
         self.session.request("exit")
+        if self.avatar:
+            self.avatar.close()
         self.root.destroy()
 
 
@@ -699,24 +847,43 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--local", action="store_true", help="使用本机 Ollama")
     parser.add_argument("--model", choices=MODELS, help="选择已安装的本机模型")
-    parser.add_argument("--preview", action="store_true", help="启用原创表现测试载体，需要先编译控制器")
+    presentation = parser.add_mutually_exclusive_group()
+    presentation.add_argument("--preview", action="store_true", help="启用原创表现测试载体，需要先编译控制器")
+    presentation.add_argument("--live2d", action="store_true", help="打开本机 Live2D 角色窗并启用固定声朗读")
     parser.add_argument("--voice", choices=VOICES, default="F1", help="选择固定声，仍需勾选朗读")
+    parser.add_argument("--qwen-voice", choices=QWEN_VOICES, help="可选 CPU 角色声，仅限 Live2D；默认仍是固定声 F1")
     parser.add_argument("--persona", choices=CARDS, default=CARDS[0], help="本次启动使用的角色卡")
     args = parser.parse_args()
     if args.model and not args.local:
         parser.error("--model 仅与 --local 配合使用")
+    if args.live2d and not args.local:
+        parser.error("--live2d 仅与 --local 配合使用")
+    if args.qwen_voice and not args.live2d:
+        parser.error("--qwen-voice 仅与 --live2d 配合使用")
     base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share")
-    root = tk.Tk()
-    session = Session(base / "Amadeus" / "p1.sqlite3", Ollama(args.model or MODELS[0]) if args.local else Mock(),
-                      motion=args.preview, persona=args.persona)
-    window = Window(root, session, args.voice)
-    if args.preview and not window.preview:
-        window.write("未加载表现组件。请运行 python tools/build_motion.py 后重启。","note")
+    service = LocalOllama() if args.live2d else None
+    session = window = None
     try:
+        connected = service.start() if service else True
+        root = tk.Tk()
+        session = Session(base / "Amadeus" / "p1.sqlite3", Ollama(args.model or MODELS[0]) if args.local else Mock(),
+                          motion=args.preview or args.live2d, persona=args.persona)
+        options = {"live2d": True} if args.live2d else {}
+        if args.qwen_voice:
+            options["qwen_voice"] = args.qwen_voice
+        window = Window(root, session, args.voice, **options)
+        if args.preview and not window.preview:
+            window.write("未加载表现组件。请运行 python tools/build_motion.py 后重启。","note")
+        if not connected:
+            window.write("本机 Ollama 未就绪。请检查安装和已存在的 Gemma 模型；不会自动下载。", "note")
         root.mainloop()
     finally:
-        window.speaker.close()
-        session.worker.join(timeout=1)
+        if window:
+            window.speaker.close()
+        if session:
+            session.worker.join(timeout=1)
+        if service:
+            service.close()
 
 
 if __name__ == "__main__":
