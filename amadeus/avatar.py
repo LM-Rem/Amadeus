@@ -39,9 +39,13 @@ NEUTRAL = (0, 0, 1, 0, 0, 0)
 
 
 def verified(path, expected):
-    if path.stat().st_size > 15 * 1024 * 1024:
+    limit = 15 * 1024 * 1024
+    if path.stat().st_size > limit:
         raise ValueError(f"角色资源过大：{path.name}")
-    raw = path.read_bytes()
+    with path.open("rb") as source:
+        raw = source.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError(f"角色资源过大：{path.name}")
     if sha256(raw).hexdigest() != expected:
         raise ValueError(f"角色资源校验不符：{path.name}")
     return raw

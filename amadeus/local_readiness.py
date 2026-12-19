@@ -96,6 +96,8 @@ def model_lines(state):
                 None:"是否驻留未知"}
     if state.installed is False and state.resident is True:
         return ("本机 Ollama 已响应。", "登记与驻留结果不一致；重新检查再判断。")
+    if state.installed is False:
+        return ("本机 Ollama 已响应。", "未在登记清单中找到目标模型；按安装说明核对目标模型，再手动重新检查。")
     return ("本机 Ollama 已响应。", installed[state.installed]+"；"+resident[state.resident]+"。")
 
 
@@ -111,7 +113,7 @@ class ReadinessJobs:
         self.generation += 1
         self.take()
 
-    def start(self, model):
+    def start(self, model, dependencies=None):
         if self.worker and self.worker.is_alive():
             return False
         self.invalidate()
@@ -122,6 +124,12 @@ class ReadinessJobs:
                 value = self.inspect_model(model)
             except Exception:
                 value = LocalReadiness("unverified")
+            if dependencies is not None:
+                try:
+                    report = dependencies()
+                except Exception:
+                    report = None
+                value = value, report
             self.results.put_nowait((generation,value))
 
         self.worker = Thread(target=run,name="local-readiness",daemon=True)

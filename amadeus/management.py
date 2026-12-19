@@ -2,7 +2,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 
-from .episodes import ACK, LINK_ACK, parse, Relation
+from .episodes import ACK, LINK_ACK, parse, Relation, catalog
 from .extraction import ZONE
 from .timeline import Episode
 
@@ -101,6 +101,17 @@ def graph(db, scope, query, before):
                   "edge",(link.left,link.right),seq)
 
 
+def experiential_directory(store, scope, query, before):
+    for item in catalog(store.db,scope,query,before,limit=PAGE+1):
+        when = datetime.fromtimestamp(item.recorded,ZONE).strftime("%Y-%m-%d %H:%M")
+        detail = (f"经历「{item.label}」\n\n"
+                  f"最早保留的原始经历 #{item.first_seq} · 最新保留记录 #{item.latest_seq}\n"
+                  f"最新记录时间 {when}（北京时间）\n"
+                  f"从这条原始记录起，现保留 {item.records} 条经历或更正。\n\n"
+                  "点击「打开经历时间线」核对原文和更正。标签相同并不证明是同一事件。")
+        yield Row(f"{item.label}   ·   #{item.latest_seq}",detail,"experience",item.label,item.latest_seq)
+
+
 def page(store, scope, persona, section="timeline", query="", before=None):
     from itertools import islice
     query = query.strip()
@@ -116,6 +127,8 @@ def page(store, scope, persona, section="timeline", query="", before=None):
         items = revisions(store,scope,query,before)
     elif section == "graph":
         items = graph(store.db,scope,query,before)
+    elif section == "episodes":
+        items = experiential_directory(store,scope,query,before)
     elif section == "system":
         items = ()
     else:

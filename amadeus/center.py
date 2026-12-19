@@ -5,7 +5,8 @@ from datetime import datetime
 from .extraction import ZONE
 from .desktop import BG, PANEL, RED, FG, GOLD, MUTED, FONT
 
-SECTIONS = {"timeline":"时间线","facts":"记忆与修订","graph":"经历图谱","pocket":"手机原文","system":"版本与恢复"}
+SECTIONS = {"timeline":"时间线","facts":"记忆与修订","episodes":"经历目录",
+            "graph":"经历图谱","pocket":"手机原文","system":"版本与恢复"}
 
 
 class Center:
@@ -68,6 +69,8 @@ class Center:
         if p.section=="system":
             self.system(p)
             return
+        if p.section=="episodes":
+            self.notice.set("搜索标签的一部分，再打开原文时间线。仅列仍有原始记录的显式经历，不是自动摘要。")
         if p.section=="graph":
             self.notice.set("仅列有双方原文的明确关联。用「关联经历「甲」「乙」：说明」建立关系。")
         if p.section=="pocket":
@@ -130,6 +133,8 @@ class Center:
                 return
             if item.action=="detail":
                 button("查看来源与管理","detail",item.value)
+            elif item.action=="experience":
+                button("打开经历时间线","experiences",(item.value,None))
             elif item.action=="edge":
                 for key in item.value:
                     button(key[:10],"experiences",(key,None))

@@ -41,6 +41,8 @@ class ReadinessTest(unittest.TestCase):
         self.assertEqual(value,LocalReadiness("responsive",None,True))
         value,_=self.check({"version":"test"},{"models":[]},TimeoutError())
         self.assertEqual(value,LocalReadiness("responsive",False,None))
+        self.assertIn("未在登记清单", " ".join(model_lines(value)))
+        self.assertNotIn("首次请求可能需要加载", " ".join(model_lines(value)))
         value,_=self.check({"version":"test"},{"models":[]},{"models":[{"model":GEMMA}]})
         self.assertIn("不一致"," ".join(model_lines(value)))
 

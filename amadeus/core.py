@@ -34,7 +34,7 @@ def month():
 
 
 @contextmanager
-def cli_store(path, *, recover=False):
+def cli_store(path, *, recover=False, recovery_check=None):
     """Hold a separate SQLite writer lock for the lifetime of one local CLI."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -43,6 +43,8 @@ def cli_store(path, *, recover=False):
             guard.execute("BEGIN IMMEDIATE")
         except sqlite3.OperationalError as exc:
             raise Refused("无法独占会话，请检查是否已有 Amadeus 终端运行。") from exc
+        if recover and recovery_check is not None and not recovery_check(path):
+            raise Refused("恢复目标已变化或不是空库，未打开写入。")
         store = Store(path, recover=recover)
         with closing(store.db):
             with store.db:

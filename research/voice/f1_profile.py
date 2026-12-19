@@ -10,6 +10,7 @@ from time import perf_counter
 
 SHORT = "こんにちは。"
 MEDIUM = "雨が止んでも、地面のくぼみに水が残ることがあるの。"
+FIXED_TURN = "水は低いところに流れて、くぼみにたまるから。"
 LONG = ("鉛筆で紙に字が書けるのは、芯に含まれる黒鉛が細かな粒になって紙の繊維に残るからよ。"
         "よく見ると、紙にも小さな凹凸があるの。")
 PLANS = {"stock": (4, False, SHORT), "nospin": (4, True, SHORT),
@@ -69,6 +70,23 @@ def worker(mode):
                           "graphs_ms":dict(graphs)}), flush=True)
 
 
+def fixed_short():
+    """First/then five identical short blocks, no device and no auto-download."""
+    import numpy as np
+    from amadeus.speech import JapaneseVoice
+    t = perf_counter()
+    voice = JapaneseVoice()
+    setup = round((perf_counter()-t)*1000,1)
+    for i in range(6):
+        np.random.seed(76)
+        t = perf_counter()
+        pcm = voice.generate(FIXED_TURN)
+        print(json.dumps({"case":"fixed_short", "trial":i+1, "chars":len(FIXED_TURN),
+                          "voice_init_ms":setup if i==0 else None,
+                          "tts_ms":round((perf_counter()-t)*1000,1),
+                          "pcm_s":round(len(pcm)/voice.rate,3)}),flush=True)
+
+
 def cancel_native():
     """Cancel a real call during its vector-estimator graph; then synthesize again."""
     from queue import Queue
@@ -112,9 +130,12 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--worker",choices=PLANS)
     p.add_argument("--cancel-native",action="store_true")
+    p.add_argument("--fixed-short",action="store_true", help="measure the identical short sentence six times without output")
     p.add_argument("--cases",nargs="+",choices=PLANS,default=list(PLANS))
     a=p.parse_args()
-    if a.cancel_native:
+    if a.fixed_short:
+        fixed_short()
+    elif a.cancel_native:
         cancel_native()
     elif a.worker:
         worker(a.worker)

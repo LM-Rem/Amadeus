@@ -3,6 +3,8 @@ import argparse
 from contextlib import closing
 from pathlib import Path
 import sqlite3
+import re
+from unittest.mock import patch
 from tempfile import TemporaryDirectory
 from threading import Event
 from time import monotonic, sleep
@@ -29,7 +31,7 @@ class DelayedReply(Mock):
         return super().stream(body,emit)
 
 
-def run(real=False):
+def run(real=False, launcher=False):
     old_released, old_started, answer = Event(), Event(), Event()
     modes = iter(("old","offline","current"))
     def reads(model):
@@ -48,7 +50,31 @@ def run(real=False):
         root=tk.Tk()
         root.withdraw()
         session=Session(path,DelayedReply(answer))
-        window=desktop.Window(root,session)
+        if launcher:
+            from amadeus.playback import Speaker
+            command=Path("Amadeus-Live2D.cmd").read_text(encoding="ascii")
+            flags=re.search(r"-m amadeus.desktop ([^\r\n]+)",command)[1].split()
+            assert flags[:3] == ["--local","--model",GEMMA] and "--live2d" in flags
+            style=flags[flags.index("--voice")+1]
+            session.motion = True
+            # Neither rendering startup nor audio/model warmups belong to the check.
+            def no_warm_speaker(*args, **kwargs):
+                kwargs["warmup"] = False
+                return Speaker(*args, **kwargs)
+            capture_patch = patch.object(session,"prepare_capture")
+            avatar_patch = patch.object(desktop.Window,"show_avatar")
+            capture = capture_patch.start()
+            avatar = avatar_patch.start()
+            try:
+                with patch.object(desktop,"Speaker",side_effect=no_warm_speaker):
+                    window=desktop.Window(root,session,style,live2d=True)
+                window.voiced.set(False)
+            except Exception:
+                capture_patch.stop()
+                avatar_patch.stop()
+                raise
+        else:
+            window=desktop.Window(root,session)
         window.readiness_jobs=ReadinessJobs(reads)
         def wait(pred,timeout=5):
             end=monotonic()+timeout
@@ -87,6 +113,12 @@ def run(real=False):
             wait(lambda:"已登记" in panel.model.get())
             assert "未驻留" in panel.model.get() and "未检查麦克风" in panel.features.get()
             assert rows()==0 and not window.voiced.get()
+            if launcher:
+                report = panel.features.get()
+                assert "固定声 F1" in report and "SenseVoice" in report and "表现控制器" in report
+                assert "角色浏览器" in report and "角色资源：摘要通过" in report, report
+                assert avatar.call_count == 1  # startup idle hook only; refresh didn't reopen
+
             if real:
                 window.close_readiness()
                 window.readiness_jobs=ReadinessJobs(inspect)
@@ -113,10 +145,15 @@ def run(real=False):
             window.close()
             window.speaker.close()
             session.worker.join(2)
+            if launcher:
+                capture_patch.stop()
+                avatar_patch.stop()
 
 
 if __name__ == "__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--real",action="store_true",help="query current local Ollama using GET only")
-    run(parser.parse_args().real)
+    parser.add_argument("--launcher",action="store_true",help="use original Live2D launcher flags with model/audio/startup hooks isolated")
+    args=parser.parse_args()
+    run(args.real,args.launcher)
 

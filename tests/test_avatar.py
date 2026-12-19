@@ -2,13 +2,14 @@ import http.client
 import json
 from pathlib import Path
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
+from hashlib import sha256
 from types import SimpleNamespace
 from threading import Event
 
 from amadeus.playback import Speaker, split_utterance
 
-from amadeus.avatar import AvatarHost, FIELDS, NEUTRAL, command, numeric_pose
+from amadeus.avatar import AvatarHost, FIELDS, NEUTRAL, command, numeric_pose, verified
 from amadeus.ollama_service import LocalOllama
 
 
@@ -39,6 +40,22 @@ class AvatarTests(unittest.TestCase):
         ):
             self.assertEqual(self.request(suffix, prefix=prefix, headers=headers)[0], 404)
         self.assertEqual(self.request("pose.json", method="POST")[0], 501)
+
+    def test_asset_verification_bounds_read_and_checks_exact_bytes(self):
+        fixture=MagicMock()
+        source=fixture.open.return_value.__enter__.return_value
+        source.read.return_value=b"local role fixture"
+        fixture.stat.return_value.st_size=17
+        cap=15*1024*1024
+        self.assertEqual(verified(fixture,sha256(source.read.return_value).hexdigest()),source.read.return_value)
+        source.read.assert_called_once_with(cap+1)
+        with self.assertRaises(ValueError):
+            verified(fixture,"wrong local checksum")
+        fixture.open.reset_mock()
+        fixture.stat.return_value.st_size=cap+1
+        with self.assertRaises(ValueError):
+            verified(fixture,"not reached")
+        fixture.open.assert_not_called()
 
     def test_pose_has_only_finite_numeric_fields(self):
         example = dict(zip(FIELDS, (2, .2, float("nan"), -5, .123456, 0)))

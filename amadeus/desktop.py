@@ -59,8 +59,11 @@ class Window:
         self.document_panel = None
         self.readiness_jobs = ReadinessJobs()
         self.wait_notice = None
+        self.pending_local_draft = None
         self.open_center = False
         self.qwen_voice = qwen_voice
+        self.readiness_voice, self.readiness_live2d = style, live2d
+        self.avatar_launch_failed = False
         self.label = getattr(session.provider, "model", "离线模拟")
         self.warm_capture = live2d and not qwen_voice and self.label == GEMMA
         self.voice_lab = voice_lab and self.warm_capture and style == "F1"
@@ -250,7 +253,9 @@ class Window:
         if self.avatar:
             try:
                 self.avatar.show()
+                self.avatar_launch_failed = False
             except OSError:
+                self.avatar_launch_failed = True
                 self.write("无法打开角色窗；仍可使用本机对话和日语朗读。", "note")
 
     def activity(self):
@@ -483,6 +488,8 @@ class Window:
         self.entry.delete(0, "end")
         self.write(text, "user")
         self.write("AMADEUS", "author")
+        if self.readiness_btn is not None and not self.private and not self.bridge:
+            self.pending_local_draft = text
         self.start("send", text)
 
     def mute(self):
@@ -511,6 +518,7 @@ class Window:
         self.update_resume()
 
     def stop(self, event=None):
+        self.pending_local_draft = None
         self.close_document()
         self._clear_wait_notice()
         self.stopped = True
@@ -676,6 +684,7 @@ class Window:
         elif kind == "speech_complete" and not self.stopped:
             self.resume.finish()
         elif kind == "ready":
+            self.pending_local_draft = None
             self._clear_wait_notice()
             if self.voice_lab and self.index == 0:
                 self.speaker.discard_preview(self.ticket)
@@ -717,6 +726,7 @@ class Window:
                 if state != "done":
                     self.write("未完成 · " + state, "note")
         elif kind == "line" and not self.stopped:
+            self.pending_local_draft = None
             self._clear_wait_notice()
             self.answer(value.strip())
             if self.voiced.get() and not self.private:
@@ -736,6 +746,7 @@ class Window:
         elif kind == "recall_sources" and not self.private and not self.stopped:
             self.write(value, "note")
         elif kind == "private":
+            self.pending_local_draft = None
             self.private = value
             if value:
                 self.close_document()
@@ -866,6 +877,10 @@ class Window:
             self.show_detail(*value)
         elif kind == "error":
             self.speaker.cancel()
+            draft,self.pending_local_draft = self.pending_local_draft,None
+            if draft and not self.private and not self.stopped and not self.bridge and not self.entry.get():
+                self.entry.insert(0,draft)
+                self.status.set("未收到回复 · 草稿已放回，核对后可重发")
             self.write(value, "note")
             if self.center and self.center.win.winfo_exists():
                 self.center.notice.set(value)
@@ -1202,6 +1217,10 @@ class Window:
                 win.destroy()
                 self.start("experiences", (label, None))
         self.button(win, "经历时间线", open_experiences).pack(pady=4)
+        def open_episode_directory():
+            win.destroy()
+            self.start("center",("episodes","",None))
+        self.button(win, "经历目录", open_episode_directory).pack(pady=4)
         def open_self():
             label = simpledialog.askstring(
                 "Amadeus 自我记录", "输入标签。可先发送：问观点「构图」：你会选哪一种？", parent=win)
@@ -1319,18 +1338,33 @@ class Window:
 
 def recover_missing(root, path):
     """Offer the existing verified recovery path before the normal writer opens."""
+    from sqlite3 import Error as DatabaseError
     from .core import cli_store
-    if path.exists() or not Path(str(path)+".recovery.sqlite3").exists():
+    from .recovery import recovery_state
+    state = recovery_state(path)
+    if state == "normal":
         return True
-    confirm = simpledialog.askstring("主库缺失",
+    if state in ("unrecognized","populated"):
+        detail = ("现有主库包含记录，不会覆盖。" if state == "populated"
+                  else "无法只读核实主库，可能存在未知表、损坏或占用。")
+        messagebox.showerror("未恢复本机记录", detail + "已保留原文件和备份。", parent=root)
+        return False
+    reason = "主库缺失" if state == "missing" else "可重试恢复到空主库"
+    confirm = simpledialog.askstring(reason,
         "检测到同机恢复凭据。输入 RESTORE 从最新快照和增量恢复全部普通记录与账本。取消将退出。",parent=root)
     if confirm != "RESTORE":
         return False
     try:
-        with cli_store(path,recover=True) as store:
+        with cli_store(path,recover=True,
+                       recovery_check=lambda p: recovery_state(p) in ("missing","empty")) as store:
             store.archive.verify()
+    except DatabaseError:
+        messagebox.showerror("恢复未完成",
+            "无法读取主库或备份中的数据库。请保留原文件，核对这一组备份，再重开管理入口。",
+            parent=root)
+        return False
     except (OSError,ValueError,Refused) as exc:
-        messagebox.showerror("恢复未完成",str(exc),parent=root)
+        messagebox.showerror("恢复未完成",str(exc) + " 请保留原文件，核对后重开管理入口。",parent=root)
         return False
     return True
 

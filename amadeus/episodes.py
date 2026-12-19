@@ -121,6 +121,40 @@ class Connection:
     right: str
 
 
+@dataclass(frozen=True)
+class CatalogEntry:
+    label: str
+    first_seq: int
+    latest_seq: int
+    recorded: int
+    records: int
+
+
+def catalog(db, scope, query, before=None, *, limit=PAGE + 1):
+    """Group retained explicitly labelled turns before applying the page boundary."""
+    needle = unicodedata.normalize("NFKC",query).casefold()
+    rows = db.execute("""
+        WITH retained AS (
+            SELECT t.seq, et.recorded, experience_tag(t.question,0) AS label,
+                experience_tag(t.question,1) AS original
+            FROM turns t JOIN episode_time et ON et.turn=t.id
+            WHERE t.provider=? AND t.status='done' AND t.answer IN (?,?,?)
+              AND NOT EXISTS(SELECT 1 FROM pictures p WHERE p.turn=t.id)
+        ), anchors AS (
+            SELECT label, min(seq) AS first_seq FROM retained
+            WHERE original IS NOT NULL AND instr(label,?) > 0 GROUP BY label
+        ), episodes AS (
+            SELECT a.label, a.first_seq, max(r.seq) AS latest_seq, count(*) AS records
+            FROM anchors a JOIN retained r ON r.label=a.label AND r.seq>=a.first_seq
+            GROUP BY a.label
+        )
+        SELECT e.label,e.first_seq,e.latest_seq,r.recorded,e.records
+        FROM episodes e JOIN retained r ON r.seq=e.latest_seq
+        WHERE e.latest_seq<? ORDER BY e.latest_seq DESC LIMIT ?
+        """, (scope,*ACK.values(),needle,before or 2**63-1,limit))
+    return tuple(CatalogEntry(*row) for row in rows)
+
+
 def connections(db, scope, label):
     key = label_key(label)
     rows = db.execute("""

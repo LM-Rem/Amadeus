@@ -186,7 +186,14 @@ class FollowupTest(unittest.TestCase):
                     events.append(event)
             try:
                 receive()
-                with patch.object(model, "stream", side_effect=lambda _, emit: emit("そうね。｜是啊。")):
+                def local_fixture(_owner,_request,emit,_preview,cancelled):
+                    if not cancelled.is_set():
+                        emit("そうね。｜是啊。")
+                # Desktop follows the cancellable class method, while the
+                # follow-up draft still uses the instance's legacy stream.
+                with patch.object(Ollama,"stream_with_preview",side_effect=local_fixture), \
+                        patch("amadeus.local.http.client.HTTPConnection",
+                              side_effect=AssertionError("stale-preview fixture must stay offline")):
                     session.request("send", "我准备整理旅行相册")
                     receive()
                     session.request("followup")

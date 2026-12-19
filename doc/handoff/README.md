@@ -8,6 +8,10 @@
 
 |记录|分支|执行方|范围|
 |---|---|---|---|
+|[2026-12-19 · P9 单主同步回环骨架](2026-12-19-28-p9-loopback.md)|feat/plan-history|Dot 子代理|P9 回环开发、合成日程单写与撤销水位|
+|[2026-12-19 · 离线体检入口与经历目录](2026-12-19-27-build-first.md)|feat/plan-history|Dot 子代理|P11 构建预检与 P3/P6 经历目录|
+|[2026-12-19 · 原入口启动诊断与中日多轮恢复](2026-12-19-26-startup-journey.md)|feat/plan-history|Dot 子代理|P6 只读预检、P4 中日多轮与故障恢复|
+|[2026-12-19 · 桌面多轮开口分账与恢复](2026-12-19-25-desktop-turn-budget.md)|feat/plan-history|Dot 子代理|P4/P6 多轮实际分账与可靠性|
 |[2026-12-19 · 主动粘贴截图的临时问答](2026-12-19-24-paste-image.md)|feat/plan-history|Dot 子代理|P7 单次剪贴板图像预览，本机不入历史|
 |[2026-12-19 · 应用内会前待办与草稿复核](2026-12-19-23-work-focus.md)|feat/plan-history|Dot 子代理|P8 本机可见建议、同源会前草稿|
 |[2026-12-19 · 本机短文本临时问答](2026-12-19-22-document-preview.md)|feat/plan-history|Dot 子代理|P7 单份文本预览和本机一次问答|

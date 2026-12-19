@@ -1,0 +1,43 @@
+import http.client
+import json
+import unittest
+
+from amadeus.p9_lab import MAX_BODY, PREFIX, running_lab
+
+
+class P9HTTPTest(unittest.TestCase):
+    def test_transport_only_loopback_credential_and_strict_body(self):
+        with running_lab() as lab:
+            bearer = {"Authorization":"Bearer "+lab.tokens["desktop-fixture"]}
+            def request(method, route, body=None, headers=None):
+                conn=http.client.HTTPConnection("127.0.0.1",lab.port,timeout=3)
+                try:
+                    conn.request(method,PREFIX+route,body,headers or {})
+                    response=conn.getresponse()
+                    self.assertIsNone(response.getheader("Access-Control-Allow-Origin"))
+                    self.assertIsNone(response.getheader("Set-Cookie"))
+                    return response.status,json.loads(response.read())
+                finally:
+                    conn.close()
+            self.assertEqual(request("GET","/health"),(200,{"epoch":lab.epoch,"mode":"synthetic-loopback"}))
+            self.assertEqual(request("GET","/health",headers={"Host":"example.invalid"})[0],403)
+            self.assertEqual(request("GET","/health",headers={"Origin":"http://127.0.0.1"})[0],403)
+            self.assertEqual(request("OPTIONS","/health",headers={"Sec-Fetch-Site":"same-origin"})[0],403)
+            self.assertEqual(request("GET","/unknown",headers=bearer)[0],404)
+            self.assertEqual(request("GET","/events",headers=bearer)[0],405)
+            self.assertEqual(request("GET","/sync")[0],401)
+            self.assertEqual(request("GET","/sync",headers={"Authorization":"Bearer invalid"})[0],401)
+            self.assertEqual(request("GET","/sync?epoch=x&after=0&after=1&limit=1",headers=bearer)[0],400)
+            headers={**bearer,"Content-Type":"application/json"}
+            self.assertEqual(request("POST","/events",b'{"event_id":1,"event_id":2}',headers)[0],400)
+            self.assertEqual(request("POST","/events",b" "*(MAX_BODY+1),headers)[0],413)
+            self.assertEqual(request("POST","/events",b"{}",bearer)[0],415)
+
+    def test_restart_only_returns_fresh_synthetic_epoch_and_credentials(self):
+        with running_lab() as first:
+            tokens, epoch = first.tokens, first.epoch
+            self.assertEqual(len(set(tokens.values())),2)
+        with running_lab() as second:
+            self.assertNotEqual(second.epoch,epoch)
+            self.assertTrue(set(tokens.values()).isdisjoint(second.tokens.values()))
+
