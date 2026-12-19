@@ -23,6 +23,7 @@ TABLES = {
     "extraction": "revision,source,due",
     "evidence": "turn,revision",
     "impulses": "turn,recorded,kind",
+    "pocket_receipts": "identity,digest,removed",
 }
 MAGIC = b"AMADEUS-WIN-1\n"
 LIMIT = 4 * 1024 * 1024

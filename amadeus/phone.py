@@ -9,6 +9,7 @@ from time import monotonic
 
 from .handoff import Coordinator
 from .persona import pair
+from .phone_memory import OPS as POCKET_OPS, PocketChannel
 from .speech import JapaneseVoice
 
 PORT = 38194
@@ -109,6 +110,7 @@ class Link:
         self.voice_lock = Lock()
         self.voice_factory = voice
         self.voice = None
+        self.pocket = PocketChannel()
         self.voice_version = None
         self.pending = None
         self.seen = {}
@@ -117,13 +119,14 @@ class Link:
         self.private = True
         self.closed = False
 
-    def suspend(self):
+    def suspend(self, *, revoke_pocket=True):
         self.disabled.set()
         with self.lock:
             self.private = True
             self.version += 1
             self.snapshot = self.reading = ""
             self.voice_version = None
+            self.pocket.reset(revoke=revoke_pocket)
             if self.pending:
                 self.pending[1].set()
 
@@ -138,6 +141,11 @@ class Link:
             lines.append("你  ·  " + question)
             lines.append("Amadeus  ·  " + (answer if state == "done" else "本轮未完成"))
         plans = chat.store.memory.agenda(chat.provider.name, int(chat.clock()))
+        source_revisions = tuple(p.revision for p in plans[:12])
+        sources = (dict(chat.store.db.execute(
+            "SELECT revision,source FROM extraction WHERE revision IN (" +
+            ",".join("?" for _ in source_revisions) + ")", source_revisions
+        )) if source_revisions else {})
         if plans:
             lines.append("近期安排 · 北京时间\n" + "\n".join(f"{p.due}  {p.key}" for p in plans[:20]))
         reading = ""
@@ -149,6 +157,7 @@ class Link:
         with self.lock:
             self.version += 1
             self.snapshot = "\n\n".join(lines)
+            self.pocket.refresh(chat.store.archive.active,plans,sources)
             self.reading = reading
             self.private = False
 
@@ -175,8 +184,19 @@ class Link:
                 self.seen[key] = self.seen[key][0], result
                 self.pending = None
 
+    def authorize_pocket(self):
+        with self.lock:
+            return self.pocket.gate(not self.disabled.is_set() and not self.closed and not self.private and self.pocket.backup)
+
+    def stop_pocket(self):
+        with self.lock:
+            self.pocket.revoke()
+
     def handle(self, data):
         code, op, raw, key, text = data.decode().split("\t", 4)
+        if op in POCKET_OPS:
+            with self.lock:
+                return self.pocket.receive(self,reply,code,op,int(raw),key,text)
         if not secrets.compare_digest(self.code.encode(), code.encode()):
             return reply("denied")
         version = int(raw)

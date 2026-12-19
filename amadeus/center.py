@@ -1,9 +1,11 @@
 """Independent management window. All database work stays on the Session thread."""
 import tkinter as tk
-from tkinter import simpledialog
+from tkinter import filedialog, messagebox, simpledialog
+from datetime import datetime
+from .extraction import ZONE
 from .desktop import BG, PANEL, RED, FG, GOLD, MUTED, FONT
 
-SECTIONS = {"timeline":"时间线","facts":"记忆与修订","graph":"经历图谱","system":"版本与恢复"}
+SECTIONS = {"timeline":"时间线","facts":"记忆与修订","graph":"经历图谱","pocket":"手机原文","system":"版本与恢复"}
 
 
 class Center:
@@ -68,6 +70,14 @@ class Center:
             return
         if p.section=="graph":
             self.notice.set("仅列有双方原文的明确关联。用「关联经历「甲」「乙」：说明」建立关系。")
+        if p.section=="pocket":
+            self.notice.set("从 Pocket 手动合并的普通原文；显示手机记录时间，按导入编号分页。不会进入模型或推导电脑记忆。")
+            def choose():
+                path = filedialog.askopenfilename(parent=self.win,title="选择复制到本机的 Pocket 历史交接文件",
+                                                  filetypes=(("Pocket JSON","*.json"),))
+                if path:
+                    self.owner.start("pocket_read",path)
+            self.owner.button(self.body,"预览手机交接文件",choose).pack(anchor="w",pady=(0,8))
         bar = tk.Frame(self.body,bg=BG)
         bar.pack(fill="x",pady=(0,10))
         search = tk.Entry(bar,relief="flat",bg=PANEL,fg=FG,insertbackground=FG)
@@ -127,11 +137,42 @@ class Center:
             else:
                 if item.value.picture:
                     button("图片副本","view_picture",item.seq)
-                button("删除原文…","preview",item.seq,True)
+                button("删除原文…","pocket_remove" if p.section=="pocket" else "preview",item.seq,True)
         if p.rows:
             rows.selection_set(0)
         rows.bind("<<ListboxSelect>>",select)
         select()
+
+    def import_preview(self,plan,archived):
+        win = tk.Toplevel(self.win,bg=BG,padx=15,pady=12)
+        win.title("手机交接 · 合并预览")
+        win.geometry("650x500")
+        win.transient(self.win)
+        win.grab_set()
+        win.bind("<Escape>",lambda _:win.destroy())
+        win.bind("<Destroy>",lambda e:self.owner.root.after_idle(self.resume) if e.widget is win else None)
+        states = {"new":"可加入","duplicate":"重复","removed":"曾删除","conflict":"冲突"}
+        lines = [f"{plan.additions} 轮可加入。重复、冲突和曾删除的条目都不写入。"]
+        if not archived:
+            lines.append("未启用同机加密快照。先在「版本与恢复」导出并验证快照，再打开这份文件。")
+        for entry in plan.entries:
+            t = entry.turn
+            label = datetime.fromtimestamp(t.at/1000,ZONE).strftime("%Y-%m-%d %H:%M:%S")
+            body = (f"\n你：{t.q}\nAmadeus：{t.a}" if entry.state in ("new","conflict") else "")
+            lines.append(f"{states[entry.state]} · {label}（北京时间）{body}")
+        actions=tk.Frame(win,bg=BG)
+        actions.pack(side="bottom",fill="x",pady=(8,0))
+        self.owner.button(actions,"取消",win.destroy).pack(side="right",padx=6)
+        def commit():
+            if (not self.owner.private and not self.owner.busy and messagebox.askyesno(
+                    "确认合并手机原文",f"写入预览中的 {plan.additions} 轮普通历史？不会改写电脑对话或手机。",parent=win,default="no")):
+                win.destroy()
+                self.owner.start("pocket_apply",plan)
+        confirm=self.owner.button(actions,"合并可加入的原文",commit)
+        confirm.pack(side="right")
+        if not archived or not plan.additions:
+            confirm.configure(state="disabled")
+        self.owner.show_report(win,"\n\n".join(lines))
 
     def system(self,p):
         self.notice.set("本机备份包含所有普通模式。私密内容不入库。")

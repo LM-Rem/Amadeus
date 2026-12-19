@@ -1,5 +1,6 @@
 """Single-owner local playback. A receipt means output drained, never user consent."""
 from collections import deque
+from dataclasses import dataclass, field
 from threading import Condition, Event, Thread
 import re
 
@@ -41,6 +42,15 @@ def split_utterance(text, limit=240):
     return tuple(parts)
 
 
+@dataclass
+class SilentPreview:
+    ticket: Event
+    text: str
+    quit: Event = field(default_factory=Event)
+    started: bool = False
+    samples: object = None
+
+
 class Speaker:
     """One producer per console. A new turn invalidates every older ticket."""
     def __init__(self, notify, factory=JapaneseVoice, sink=output, *, warmup=False, segment=False, chunk_size=240):
@@ -54,19 +64,50 @@ class Speaker:
         self.condition = Condition()
         self.pending = deque()
         self.prefetch = None
+        self.preview = None
         self.ticket = Event()
+        self.drained = set()
         self.output_active = False
+        self._voice_stage = "starting" if warmup else "idle"
+        self._device_stage = "untested"
         self.closed = False
         self.worker = Thread(target=self._run, name="local-speech", daemon=True)
         self.worker.start()
+
+    def readiness(self):
+        """Snapshot the existing worker without loading a voice or probing devices."""
+        with self.condition:
+            return self._voice_stage, self._device_stage
+
+    def _voice_status(self, stage):
+        with self.condition:
+            self._voice_stage = stage
+
+    def _make_voice(self):
+        self._voice_status("starting")
+        try:
+            voice = self.factory()
+        except Exception:
+            self._voice_status("failed")
+            raise
+        self._voice_status("loaded")
+        return voice
 
     def cancel(self):
         with self.condition:
             self.ticket.set()
             self.pending.clear()
             self.prefetch = None
+            self.discard_preview(self.ticket)
             self.ticket = Event()
+            self.drained.clear()
             return self.ticket
+
+    def cancel_report(self, ticket):
+        """Atomically snapshot completed blocks and cancel; never report old tickets."""
+        with self.condition:
+            receipts = frozenset(self.drained) if ticket is self.ticket and not ticket.is_set() else None
+            return self.cancel(), receipts
 
     def stop_and_wait(self, ticket, timeout):
         """Invalidate this producer and wait for the output sink to return."""
@@ -76,6 +117,7 @@ class Speaker:
             ticket.set()
             self.pending.clear()
             self.prefetch = None
+            self.discard_preview(ticket)
             return self.condition.wait_for(lambda: not self.output_active, timeout) and ticket is self.ticket
 
     def prepare_next(self, ticket):
@@ -85,6 +127,22 @@ class Speaker:
                 self.prefetch = ticket
                 self.condition.notify()
 
+    def prepare_phrase(self, ticket, text):
+        """At most one bounded job; under no conditions is its raw result played."""
+        if not text or len(text) > 68:
+            return
+        with self.condition:
+            if not self.closed and ticket is self.ticket and not ticket.is_set() and self.preview is None and not self.pending:
+                self.preview = SilentPreview(ticket,text)
+                self.condition.notify()
+
+    def discard_preview(self, ticket):
+        with self.condition:
+            if self.preview and self.preview.ticket is ticket:
+                self.preview.quit.set()
+                self.preview.samples = None
+                self.preview = None
+
     def submit(self, ticket, index, text):
         with self.condition:
             if self.closed or ticket is not self.ticket or ticket.is_set() or len(self.pending) >= 8:
@@ -92,6 +150,8 @@ class Speaker:
             parts = split_utterance(text, self.chunk_size) if self.segment else ((text,) if 0 < len(text) <= 240 and text.strip() else ())
             if not parts:
                 return False
+            if index == 1 and self.preview and self.preview.text != parts[0]:
+                self.discard_preview(ticket)
             self.pending.append((ticket, index, parts))
             self.condition.notify()
             return True
@@ -116,23 +176,41 @@ class Speaker:
                         prime(self.shutdown)
                     else:
                         voice.generate("こんにちは。")
+                    self._voice_status("loaded")
                 except Exception:
+                    self._voice_status("failed")
                     close = getattr(voice, "close", None)
                     if close:
                         close()
                     voice = None
             while True:
                 with self.condition:
-                    self.condition.wait_for(lambda: self.closed or self.pending or self.prefetch)
+                    self.condition.wait_for(lambda: self.closed or self.pending or self.prefetch
+                                            or (self.preview is not None and not self.preview.started))
                     if self.closed:
                         return
                     task = self.pending.popleft() if self.pending else None
                     prep, self.prefetch = self.prefetch, None
+                    draft = self.preview
+                    if task is None and draft is not None and not draft.started:
+                        draft.started = True
+                    elif task is None:
+                        draft = None
+                if task is None and draft is not None:
+                    try:
+                        if (voice and getattr(voice,"supports_fenced_preview",False) and not draft.quit.is_set()):
+                            samples = voice.generate_interruptible(draft.text,draft.quit)
+                            with self.condition:
+                                if self.preview is draft and not draft.quit.is_set():
+                                    draft.samples = samples
+                    except Exception:
+                        self.discard_preview(draft.ticket)
+                    continue
                 if task is None:
                     if prep and not prep.is_set():
                         try:
                             if voice is None:
-                                voice = self.factory()
+                                voice = self._make_voice()
                             prime = getattr(voice, "prime", None)
                             if prime:
                                 prime(prep)
@@ -142,18 +220,34 @@ class Speaker:
                 ticket, index, parts = task
                 try:
                     if voice is None:
-                        voice = self.factory()
+                        voice = self._make_voice()
                     interruptible = getattr(voice, "generate_interruptible", None)
-                    for text in parts:
+                    for position, text in enumerate(parts):
                         if ticket.is_set():
                             break
-                        samples = interruptible(text, ticket) if interruptible else voice.generate(text)
+                        samples = None
+                        if index == 1 and position == 0:
+                            with self.condition:
+                                draft = self.preview
+                                if draft and draft.ticket is ticket and draft.text == text and not draft.quit.is_set():
+                                    samples = draft.samples
+                                self.discard_preview(ticket)
+                        if samples is None:
+                            samples = interruptible(text, ticket) if interruptible else voice.generate(text)
                         with self.condition:
                             if ticket.is_set():
                                 break
                             self.output_active = True
                         try:
                             self.sink(samples, voice.rate, ticket)
+                            with self.condition:
+                                if not ticket.is_set():
+                                    self._device_stage = "drained"
+                        except Exception:
+                            with self.condition:
+                                if not ticket.is_set():
+                                    self._device_stage = "failed"
+                            raise
                         finally:
                             with self.condition:
                                 self.output_active = False
@@ -166,6 +260,8 @@ class Speaker:
                         if status == "unavailable":
                             self.pending.clear()
                             ticket.set()
+                        else:
+                            self.drained.add(index)
                         self.notify(index, status)
         finally:
             close = getattr(voice, "close", None)

@@ -12,6 +12,7 @@ from .calendar_reply import history_reply, localized, render
 from .recall import Recall, followup_intent, parse_query, recall
 from .archive import Archive, ArchiveError
 from .timeline import Timeline
+from . import pocket_import
 from .episodes import (ACK as EXPERIENCE_ACK, LINK_ACK, Relation, entries as experience_entries,
                        parse as parse_experience, tag as experience_tag, related as experience_other,
                        reserved as reserved_experience)
@@ -79,6 +80,7 @@ class Store:
         self.db.create_function("self_topic", 1, self_view.safe_tag, deterministic=True)
         self.memory = Memory(self.db)
         self.timeline = Timeline(self.db)
+        self.db.execute(pocket_import.TABLE)
         try:
             self.archive = Archive(self.db, path, recover)
         except (ValueError, TypeError, OSError, sqlite3.Error) as exc:
@@ -139,7 +141,7 @@ class Store:
 
     def recent(self, provider):
         return self.db.execute("""
-            SELECT question,answer,status FROM turns WHERE provider=?
+            SELECT question,answer,status FROM turns WHERE provider=? AND status!='observation'
             ORDER BY seq DESC LIMIT 12""", (provider,)).fetchall()[::-1]
 
     def clear(self, provider):
@@ -197,7 +199,7 @@ class Chat:
         emit(answer)
         return "done"
 
-    def send(self, question, emit, *, cancelled=None):
+    def send(self, question, emit, *, cancelled=None, prepare_voice=None):
         self.recollection = None
         focus, self.project_focus = self.project_focus, None
         prior_plan, self.last_plan = self.last_plan, None
@@ -352,8 +354,11 @@ class Chat:
 
             if cancelled is not None and cancelled.is_set():
                 raise KeyboardInterrupt()
+            local_stream = getattr(type(provider),"stream_with_preview",None) if not ephemeral and provider.name == "ollama" else None
             if direct:
                 accept(direct)
+            elif local_stream is not None and (cancelled is not None or prepare_voice is not None):
+                cost = local_stream(provider,request,accept,prepare_voice if self.lang == "dual" else None,cancelled)
             else:
                 cost = provider.stream(request, accept)
             if cancelled is not None and cancelled.is_set():

@@ -3,6 +3,7 @@ from collections import deque
 from ctypes import (CDLL, POINTER, Structure, c_float, c_int, c_int64, c_uint32, byref)
 from math import isfinite
 from pathlib import Path
+import sys
 from threading import Event
 from time import perf_counter
 
@@ -73,9 +74,53 @@ class Clip:
         return -1
 
 
+def same_default_wasapi(driver, rate):
+    """Prefer the shared WASAPI default only when it matches the default endpoint.
+
+    Names alone don't choose a device: both have to be host defaults, with exactly
+    one matching WASAPI device. Never change sounddevice or OS preferences.
+    """
+    try:
+        default = driver.query_devices(kind="output")
+        hosts = driver.query_hostapis()
+        if hosts[default["hostapi"]]["default_output_device"] != default["index"]:
+            return None
+        if hosts[default["hostapi"]]["name"] == "Windows WASAPI":
+            return None
+        api = next(host for host in hosts if host["name"] == "Windows WASAPI")
+        names = [device for device in driver.query_devices()
+                 if device["name"] == default["name"] and device["max_output_channels"] > 0]
+        if sum(device["hostapi"] == default["hostapi"] for device in names) != 1:
+            return None
+        matches = [device for device in names if hosts[device["hostapi"]]["name"] == "Windows WASAPI"]
+        if len(matches) != 1 or matches[0]["index"] != api["default_output_device"]:
+            return None
+        device = matches[0]["index"]
+        settings = driver.WasapiSettings(auto_convert=True)
+        driver.check_output_settings(device=device, channels=1, dtype="float32",
+                                     samplerate=rate, extra_settings=settings)
+        return device, settings
+    except (StopIteration, KeyError, IndexError, TypeError, ValueError, OSError, AttributeError):
+        return None
+    except driver.PortAudioError:
+        return None
+
+
+def open_output_stream(driver, route, **options):
+    if route is not None:
+        device, settings = route
+        try:
+            return driver.OutputStream(device=device, extra_settings=settings, **options)
+        except (OSError, ValueError, driver.PortAudioError):
+            # No stream was opened and nothing was queued. Retain default behavior.
+            pass
+    return driver.OutputStream(**options)
+
+
 class Output:
-    def __init__(self, controller, driver=None, clock=perf_counter):
+    def __init__(self, controller, driver=None, clock=perf_counter, *, prefer_wasapi=False):
         self.controller, self.driver, self.clock = controller, driver, clock
+        self.prefer_wasapi = prefer_wasapi
         self.active = None
 
     def frame(self, elapsed, mode, affect):
@@ -109,9 +154,10 @@ class Output:
         try:
             if ticket.is_set():
                 return
-            stream = driver.OutputStream(samplerate=rate, channels=1, dtype="float32",
-                                         blocksize=rate//50, latency="low", callback=fill,
-                                         finished_callback=ended.set)
+            route = same_default_wasapi(driver, rate) if self.prefer_wasapi and sys.platform == "win32" else None
+            stream = open_output_stream(driver, route, samplerate=rate, channels=1, dtype="float32",
+                                        blocksize=rate//50, latency="low", callback=fill,
+                                        finished_callback=ended.set)
             try:
                 if ticket.is_set():
                     return

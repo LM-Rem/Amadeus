@@ -19,7 +19,8 @@ def run(*args):
     subprocess.run([str(a) for a in args], cwd=ROOT, check=True)
 
 
-def build(sdk, studio, linked=False, abi="arm64-v8a", pocket=False):
+def build(sdk, studio, linked=False, abi="arm64-v8a", pocket=False, connected=False):
+    pocket = pocket or connected
     java_bin = studio / "jbr/bin"
     java = java_bin / "java.exe"
     kotlin = PACKAGES / "gradle-9.1.0/lib"
@@ -28,7 +29,7 @@ def build(sdk, studio, linked=False, abi="arm64-v8a", pocket=False):
     platform = PACKAGES / "android-36/android.jar"
     cmake = PACKAGES / "cmake/bin"
     ndk = PACKAGES / "android-ndk-r28c"
-    out = BUILD / ("android-pocket" if pocket else "android-link" if linked else "android-preview")
+    out = BUILD / ("android-pocket-connected" if connected else "android-pocket" if pocket else "android-link" if linked else "android-preview")
     out.mkdir(parents=True,exist_ok=True)
     if pocket:
         if file_hash(BUILD/MODEL) != MODEL_HASH:
@@ -64,6 +65,8 @@ def build(sdk, studio, linked=False, abi="arm64-v8a", pocket=False):
         manifest.getroot().set("package","org.amadeus.pocket")
         manifest.find("application").set(f"{{{android}}}label","Amadeus · 离线")
         manifest.find("application/activity").set(f"{{{android}}}name","org.amadeus.pocket.PocketActivity")
+    if connected:
+        manifest.getroot().insert(0,ET.Element("uses-permission",{f"{{{android}}}name":"android.permission.INTERNET"}))
     if linked:
         manifest.getroot().set("package","org.amadeus.link")
         permission = ET.Element("uses-permission", {f"{{{android}}}name":"android.permission.INTERNET"})
@@ -91,16 +94,17 @@ def build(sdk, studio, linked=False, abi="arm64-v8a", pocket=False):
         for lib in [*libraries,runtime]:
             apk.write(lib,f"lib/{abi}/"+lib.name)
     run(tools/"zipalign.exe","-f","-P","16","4",raw,out/"aligned.apk")
-    key = out/"debug.keystore"
+    key = (BUILD/"android-pocket" if connected else out)/"debug.keystore"
+    key.parent.mkdir(exist_ok=True)
     if not key.exists():
         run(java_bin/"keytool.exe","-genkeypair","-keystore",key,"-alias","androiddebugkey",
             "-storepass","android","-keypass","android","-keyalg","RSA","-keysize","2048",
             "-validity","3650","-dname","CN=Android Debug,O=Android,C=US")
-    name = "Amadeus-Pocket" if pocket else "Amadeus-Link" if linked else "Amadeus-Preview"
+    name = "Amadeus-Pocket-Connected" if connected else "Amadeus-Pocket" if pocket else "Amadeus-Link" if linked else "Amadeus-Preview"
     target = BUILD/(name + ("" if abi == "arm64-v8a" else "-x86_64") + ".apk")
     run(java,"-jar",tools/"lib/apksigner.jar","sign","--ks",key,"--ks-pass","pass:android",
         "--out",target,out/"aligned.apk")
-    inspect(target,sdk,java,linked,abi,pocket)
+    inspect(target,sdk,java,linked,abi,pocket,connected)
 
 
 if __name__ == "__main__":
@@ -108,8 +112,9 @@ if __name__ == "__main__":
     variant = parser.add_mutually_exclusive_group()
     variant.add_argument("--link",action="store_true")
     variant.add_argument("--pocket",action="store_true")
+    variant.add_argument("--pocket-connected",action="store_true")
     parser.add_argument("--abi",choices=("arm64-v8a","x86_64"),default="arm64-v8a")
     parser.add_argument("--sdk",type=Path,required=True)
     parser.add_argument("--studio",type=Path,required=True)
     args = parser.parse_args()
-    build(args.sdk.resolve(),args.studio.resolve(),args.link,args.abi,args.pocket)
+    build(args.sdk.resolve(),args.studio.resolve(),args.link,args.abi,args.pocket,args.pocket_connected)

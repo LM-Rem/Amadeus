@@ -6,12 +6,14 @@
   let pose = neutral, last = 0, shown = false;
 
   async function receive() {
+    const requested = performance.now();
     try {
       const response = await fetch("pose.json", {cache: "no-store", signal: AbortSignal.timeout(700)});
       const next = await response.json();
       if (response.ok && Array.isArray(next) && next.length === 6 && next.every(Number.isFinite)) {
         pose = next;
-        last = performance.now();
+        // A slow response must never refresh a frame sampled before Esc.
+        last = requested;
       }
     } catch (_) {
       // Stale frames are neutralized by the renderer; do not keep a mouth open.
@@ -54,7 +56,7 @@
       if (range) core.setParameterValueByIndex(range[0], Math.max(range[1], Math.min(range[2], value)));
     };
     internal.on("beforeModelUpdate", () => {
-      const fresh = performance.now() - last < 320 && last > 0;
+      const fresh = performance.now() - last < 220 && last > 0;
       const [mouth, smile, lids, x, y, breath] = fresh ? pose : neutral;
       set("ParamMouthOpenY", mouth);
       set("ParamMouthForm", smile * 0.45);
@@ -64,6 +66,7 @@
       set("ParamEyeBallY", y * 0.6);
       set("ParamBreath", breath);
       document.body.dataset.mouth = mouth.toFixed(3);
+      document.body.dataset.motionAt = Date.now();
     });
     app.ticker.maxFPS = 45;
     let first = true;

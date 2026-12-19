@@ -210,14 +210,16 @@ class Memory:
     def plan_history(self, scope, key):
         """Newest continuous sequence with delivered, same-scope sources."""
         rows = self.db.execute("""
-            SELECT f.revision,f.name,f.value,f.recorded,x.due,t.id
+            SELECT f.revision,f.name,f.value,f.recorded,x.due,t.id,q.parent
             FROM facts f LEFT JOIN extraction x USING(revision)
             LEFT JOIN turns t ON t.id=x.source AND t.provider=f.scope AND t.status='done'
+            LEFT JOIN quote_links q ON q.child=t.id AND t.id LIKE 'pocket-plan-%'
             WHERE f.scope=? AND f.name=? AND NOT EXISTS (
                 SELECT 1 FROM quiet_topics WHERE scope=f.scope AND name=f.name)
             ORDER BY f.revision DESC""", (scope, normalize(key)))
         plans = []
-        for revision, name, value, at, due, source in rows:
+        linked_previous = None
+        for revision, name, value, at, due, source, explicit_parent in rows:
             if not source:
                 break
             if plans:
@@ -225,9 +227,10 @@ class Memory:
                     if plans[-1].due:
                         break
                     continue
-                if due < day_at(plans[-1].at).isoformat():
+                if due < day_at(plans[-1].at).isoformat() and linked_previous != source:
                     break
             plans.append(Fact(revision, name, value, at, due, "auto"))
+            linked_previous = explicit_parent
         return plans
 
     def mark(self, scope, key, important):

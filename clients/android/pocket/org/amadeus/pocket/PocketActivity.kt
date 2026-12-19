@@ -2,6 +2,7 @@ package org.amadeus.pocket
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Intent
 import android.os.Bundle
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -11,6 +12,7 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.*
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -25,6 +27,7 @@ private const val BG = 0xff101317.toInt()
 private const val CARD = 0xff222932.toInt()
 private const val INK = 0xfff3eee8.toInt()
 private const val HASH = "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
+private const val EXPORT_HISTORY = 8401
 private const val ALIAS = "amadeus.pocket.history.1"
 
 object Engine {
@@ -55,7 +58,7 @@ object Engine {
     }
 }
 
-private data class Turn(val at: Long, val question: String, val answer: String)
+internal data class Turn(val at: Long, val question: String, val answer: String)
 
 private class Journal(dir: File) {
     private val file = AtomicFile(File(dir,"recent.ama"))
@@ -106,11 +109,18 @@ private class Journal(dir: File) {
 
 class PocketActivity : Activity() {
     private lateinit var status: TextView
+    private lateinit var sync: PocketSync
+    private lateinit var connection: Button
+    private lateinit var draftButton: Button
+    private lateinit var sharedAgenda: TextView
+    private var foreground = false
     private lateinit var history: LinearLayout
     private lateinit var scroll: ScrollView
     private lateinit var send: Button
     private lateinit var mode: Button
     private lateinit var erase: Button
+    private lateinit var export: Button
+    private var pendingExport: List<Turn>? = null
     private lateinit var input: EditText
     private val journal by lazy { Journal(noBackupFilesDir) }
     private var turns = emptyList<Turn>()
@@ -139,6 +149,7 @@ class PocketActivity : Activity() {
             text = "私密"
             setOnClickListener {
                 cancel()
+                sync.stop()
                 privateMode = !privateMode
                 input.text.clear()
                 reload()
@@ -153,6 +164,7 @@ class PocketActivity : Activity() {
                     .setNegativeButton("取消",null).setPositiveButton("删除") { _,_ ->
                         cancel()
                         try {
+                            sync.stop()
                             if (!privateMode) journal.clear()
                             input.text.clear()
                             reload()
@@ -160,6 +172,28 @@ class PocketActivity : Activity() {
                     }.show()
             }
             top.addView(this)
+        }
+        export = Button(this).apply {
+            text = "导出手机对话"
+            setOnClickListener { chooseExport() }
+            row().addView(this)
+        }
+        connection = Button(this).apply { text = "连接电脑记忆" }
+        sharedAgenda = label("",13f,GOLD)
+        sync = PocketSync(this,{ if (foreground && !privateMode && !unreadable) turns else null }) { text, connected ->
+            connection.text = if (connected) "断开电脑记忆" else "连接电脑记忆"
+            sharedAgenda.text = text
+            sharedAgenda.visibility = if (sync.available && text.isNotEmpty() && !privateMode) View.VISIBLE else View.GONE
+        }
+        connection.setOnClickListener { sync.toggle() }
+        draftButton = Button(this).apply {
+            text = "改期草稿"
+            setOnClickListener { sync.agendaDraft() }
+        }
+        if (sync.available) {
+            row().apply { addView(connection); addView(draftButton) }
+            body.addView(sharedAgenda)
+            sharedAgenda.visibility = View.GONE
         }
         status = label("正在准备离线模型…",13f,0xffbac3cc.toInt())
         body.addView(status)
@@ -181,6 +215,8 @@ class PocketActivity : Activity() {
         }
         setContentView(body)
         reload()
+        restoreExport(state)
+        controls()
         Thread {
             val ready = try { Engine.prepare(noBackupFilesDir,applicationContext) }
                 catch (_: LinkageError) { null } catch (_: Exception) { null }
@@ -207,6 +243,9 @@ class PocketActivity : Activity() {
         send.text = if (job != 0L) "停止" else "发送"
         send.isEnabled = file != null && !unreadable
         input.isEnabled = job == 0L
+        connection.isEnabled = !privateMode && !unreadable
+        draftButton.isEnabled = !privateMode && !unreadable
+        export.isEnabled = canExport() && pendingExport == null
         status.text = when {
             unreadable -> "记录无法读取，已阻止覆盖。可切换私密或清空"
             file == null -> "首次准备模型 · 约需 500 MB 可用空间"
@@ -237,6 +276,110 @@ class PocketActivity : Activity() {
             history.addView(label(t.answer,17f,INK))
         }
         scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    // The document picker may outlive this Activity. Keep only positional
+    // selection and a journal equality check in saved state, never turn text.
+    private fun exportRows(rows: List<Turn>): JSONArray = JSONArray().apply {
+        for (turn in rows) {
+            put(JSONObject().put("at",turn.at).put("question",turn.question).put("answer",turn.answer))
+        }
+    }
+
+    private fun journalFingerprint(): ByteArray = MessageDigest.getInstance("SHA-256")
+        .digest(exportRows(turns).toString().toByteArray(Charsets.UTF_8))
+
+    override fun onSaveInstanceState(state: Bundle) {
+        super.onSaveInstanceState(state)
+        val selected = pendingExport ?: return
+        if (!canExport()) return
+        val positions = selected.map { turns.indexOf(it) }
+        if (positions.any { it < 0 } || positions.distinct().size != selected.size) return
+        state.putIntArray("pocket_export_positions",positions.toIntArray())
+        state.putByteArray("pocket_export_journal",journalFingerprint())
+    }
+
+    private fun restoreExport(state: Bundle?) {
+        val positions = state?.getIntArray("pocket_export_positions") ?: return
+        val fingerprint = state.getByteArray("pocket_export_journal") ?: return
+        if (canExport() && positions.size in 1..30 && positions.distinct().size == positions.size &&
+            positions.all { it in turns.indices } && fingerprint.contentEquals(journalFingerprint())) {
+            pendingExport = positions.map { turns[it] }
+        }
+    }
+
+    private fun canExport() = !privateMode && !unreadable && job == 0L && turns.isNotEmpty()
+
+    private fun chooseExport() {
+        if (!canExport() || pendingExport != null) return
+        val rows = turns.takeLast(30)
+        val labels = rows.map {
+            val date = android.text.format.DateFormat.format("MM-dd HH:mm", it.at)
+            "$date · " + it.question.replace("\n", " ").take(36)
+        }.toTypedArray()
+        val selected = BooleanArray(rows.size)
+        AlertDialog.Builder(this).setTitle("选择导出的普通对话")
+            .setMultiChoiceItems(labels, selected) { _, index, checked -> selected[index] = checked }
+            .setNegativeButton("取消", null).setPositiveButton("下一步") { _, _ ->
+                val picked = rows.filterIndexed { index, _ -> selected[index] }
+                if (picked.isEmpty()) {
+                    status.text = "未选择对话，不会创建文件"
+                } else {
+                    AlertDialog.Builder(this).setTitle("导出 ${picked.size} 轮？")
+                        .setMessage("导出的 JSON 是明文，仅保存到手机本地目录。请用可信 USB 手动移动到电脑，导入后删除导出文件。私密对话不会导出。")
+                        .setNegativeButton("取消", null).setPositiveButton("选择本地位置") { _, _ ->
+                            if (canExport() && turns.takeLast(30) == rows) {
+                                pendingExport = picked
+                                controls()
+                                try {
+                                    startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                                        addCategory(Intent.CATEGORY_OPENABLE)
+                                        type = "application/json"
+                                        putExtra(Intent.EXTRA_LOCAL_ONLY, true)
+                                        putExtra(Intent.EXTRA_TITLE, "Amadeus-Pocket-History.json")
+                                    }, EXPORT_HISTORY)
+                                } catch (_: Exception) {
+                                    pendingExport = null
+                                    controls()
+                                    status.text = "无法打开本地保存窗口"
+                                }
+                            }
+                        }.show()
+                }
+            }.show()
+    }
+
+    @Deprecated("Uses Activity's built-in result API without additional dependencies")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != EXPORT_HISTORY) return
+        val picked = pendingExport
+        pendingExport = null
+        controls()
+        if (resultCode != RESULT_OK) return
+        val uri = data?.data
+        // The picker hint alone is not sufficient: reject unknown providers and
+        // non-primary external roots before writing any actual conversation.
+        val local = uri?.scheme == "content" && when (uri.authority) {
+            "com.android.externalstorage.documents" -> runCatching {
+                android.provider.DocumentsContract.getDocumentId(uri).startsWith("primary:")
+            }.getOrDefault(false)
+            "com.android.providers.downloads.documents" -> true
+            else -> false
+        }
+        if (picked == null || !canExport() || !local || uri == null || !turns.containsAll(picked)) {
+            status.text = "未写入对话。若已创建空文件请删除，返回普通模式重新导出"
+            return
+        }
+        try {
+            val payload = JSONObject().put("format","amadeus-pocket-history-v1").put("turns",exportRows(picked))
+            checkNotNull(contentResolver.openOutputStream(uri, "wt")).use {
+                it.write(payload.toString().toByteArray(Charsets.UTF_8))
+            }
+            status.text = "已导出 ${picked.size} 轮普通对话 · 请通过可信 USB 转移并删除明文文件"
+        } catch (_: Exception) {
+            status.text = "导出失败。请删除可能不完整的文件后重试"
+        }
     }
 
     private fun prompt(q: String): ByteArray {
@@ -274,8 +417,10 @@ class PocketActivity : Activity() {
                 if (!privateMode) try { journal.write(updated) }
                     catch (_: Exception) { status.text = "保存失败，未追加本轮"; return@runOnUiThread }
                 turns = updated
+                if (!privateMode) sync.refresh()
                 input.text.clear()
                 redraw()
+                controls()
             }
         }.start()
     }
@@ -287,7 +432,19 @@ class PocketActivity : Activity() {
         controls()
     }
 
+    override fun onResume() {
+        super.onResume()
+        foreground = true
+    }
+
+    override fun onDestroy() {
+        sync.close()
+        super.onDestroy()
+    }
+
     override fun onPause() {
+        foreground = false
+        sync.stop()
         cancel()
         if (privateMode) {
             turns = emptyList()

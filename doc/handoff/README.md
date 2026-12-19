@@ -8,6 +8,15 @@
 
 |记录|分支|执行方|范围|
 |---|---|---|---|
+|[2026-12-19 · 主动粘贴截图的临时问答](2026-12-19-24-paste-image.md)|feat/plan-history|Dot 子代理|P7 单次剪贴板图像预览，本机不入历史|
+|[2026-12-19 · 应用内会前待办与草稿复核](2026-12-19-23-work-focus.md)|feat/plan-history|Dot 子代理|P8 本机可见建议、同源会前草稿|
+|[2026-12-19 · 本机短文本临时问答](2026-12-19-22-document-preview.md)|feat/plan-history|Dot 子代理|P7 单份文本预览和本机一次问答|
+|[2026-12-19 · 本机就绪恢复与语音边界](2026-12-19-21-local-readiness.md)|feat/plan-history|Dot 子代理|固定声 A/B、本地就绪诊断、持续会话|
+|[2026-12-19 · 固定声冷首与双语合成等待](2026-12-19-20-voice-fastpath.md)|feat/plan-history|Dot 子代理|F1 性能诊断和本机双语语音实验|
+|[2026-12-19 · 默认桌面语音链路量化与优化](2026-12-19-19-desktop-latency.md)|feat/plan-history|Dot 子代理|P4 桌面端语音实测和瓶颈优化|
+|[2026-12-19 · 离线改期待接续](2026-12-19-18-offline-agenda.md)|feat/plan-history|Dot 子代理|手机离线拟改期与电脑单主复核|
+|[2026-12-19 · 已连接时的跨端记忆](2026-12-19-17-connected-memory.md)|feat/plan-history|Dot 子代理|可信本机配对上的增量记忆；空导出防护|
+|[2026-12-19 · 跨端记忆与工作侧栏](2026-12-19-16-unified-work.md)|feat/plan-history|Dot 子代理|离线合并、主动建议、多模态与工作侧栏|
 |[2026-12-19 · 陪伴、独立手机与管理中心](2026-12-19-15-companion.md)|feat/plan-history|Codex|P6、P10|
 |[2026-12-19 · 手机对话与同步](2026-12-19-14-link.md)|feat/plan-history|Codex|失联自停、手机对话、跨端同步|
 |[2026-12-19 · 跨端接续](2026-12-19-13-transfer.md)|feat/plan-history|Codex|优先补齐功能与验收|

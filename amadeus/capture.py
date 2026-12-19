@@ -1,5 +1,5 @@
 """One bounded push-to-talk gesture. The UI owns permission and cancellation."""
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 
 RATE = 16000
 BLOCK = RATE // 50
@@ -68,6 +68,54 @@ class HoldRecorder:
             if self.cancelled.is_set() or error:
                 self.data.clear()
             self.notify("recorded", (self, error))
+
+
+class DecoderWarmup:
+    """Single optional engine load, without capturing or decoding audio.
+
+    The caller primes only after an explicit input gesture. The serialized
+    session retains the first successful recognizer and owns all its decodes.
+    """
+    def __init__(self, factory):
+        self.factory = factory
+        self.ready = Event()
+        self.lock = Lock()
+        self.started = self.claimed = False
+        self.decoder = None
+
+    def start(self):
+        with self.lock:
+            if self.started or self.claimed:
+                return
+            self.started = True
+            try:
+                Thread(target=self._load, name="local-asr-prime", daemon=True).start()
+            except RuntimeError:
+                self.started = False
+
+    def _load(self):
+        try:
+            self.decoder = self.factory()
+        except Exception:
+            # The normal decode request may retry and report its usual error.
+            pass
+        finally:
+            self.ready.set()
+
+    def take(self, stop):
+        with self.lock:
+            self.claimed = True
+            started = self.started
+        if not started:
+            return None
+        while not stop.is_set():
+            if self.ready.wait(.025):
+                if stop.is_set():
+                    break
+                result, self.decoder = self.decoder, None
+                # A subsequent deliberate request uses the normal fallback.
+                return result
+        return None
 
 
 def recognize(decoder, pcm):

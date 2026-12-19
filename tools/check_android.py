@@ -44,7 +44,8 @@ def check_elf(data, machine):
     check(segments, "No loadable native segments")
 
 
-def inspect(apk, sdk, java, linked=False, abi="arm64-v8a", pocket=False):
+def inspect(apk, sdk, java, linked=False, abi="arm64-v8a", pocket=False, connected=False):
+    pocket = pocket or connected
     tools = sdk / "build-tools/36.0.0"
     subprocess.run([java, "-jar", tools/"lib/apksigner.jar", "verify", "--verbose", apk],check=True)
     subprocess.run([tools/"zipalign.exe","-c","-P","16","4",apk],check=True)
@@ -54,7 +55,7 @@ def inspect(apk, sdk, java, linked=False, abi="arm64-v8a", pocket=False):
     check(f"package: name='org.amadeus.{app}'" in manifest,"Unexpected app id")
     check(f"launchable-activity: name='org.amadeus.{launcher}'" in manifest,"Launcher missing")
     permissions = [s.strip() for s in manifest.splitlines() if "uses-permission" in s]
-    check(permissions == (["uses-permission: name='android.permission.INTERNET'"] if linked else []),
+    check(permissions == (["uses-permission: name='android.permission.INTERNET'"] if (linked or connected) else []),
           "Unexpected Android permissions")
     check(("minSdkVersion:'30'" in manifest or "sdkVersion:'30'" in manifest)
           and "targetSdkVersion:'36'" in manifest,"SDK mismatch")
@@ -96,9 +97,10 @@ if __name__ == "__main__":
     variant = parser.add_mutually_exclusive_group()
     variant.add_argument("--link",action="store_true")
     variant.add_argument("--pocket",action="store_true")
+    variant.add_argument("--pocket-connected",action="store_true")
     parser.add_argument("--abi",choices=("arm64-v8a","x86_64"),default="arm64-v8a")
     parser.add_argument("--sdk", type=Path, required=True)
     parser.add_argument("--java", default="java")
     parser.add_argument("--apk", type=Path, default=DEFAULT)
     args = parser.parse_args()
-    inspect(args.apk, args.sdk, args.java,args.link,args.abi,args.pocket)
+    inspect(args.apk, args.sdk, args.java,args.link,args.abi,args.pocket,args.pocket_connected)

@@ -1,5 +1,15 @@
 # Amadeus
 
+**离线改期待接续**　新版连接版 Pocket 可点「改期草稿」只留一项普通安排，离线修改绝对日期。回到可信 USB 配对后点「核对并提交」，电脑核对原安排没有被更改、暂停或删除才应用；同时保留原定日和现日期。不自动安排电话或提醒。[步骤与范围](doc/Android客户端设计.md#在-pocket-离线拟改期)
+
+**打断后继续朗读**　Windows 本机普通文字回复已经生成完、朗读途中按 Esc 后，可点「继续朗读」从未确认播完的语句块接着读。不会重问模型或多记一轮；刚打断的那块可能重读。私密、静音和手机联机不使用此入口。
+
+**会前简报**　Windows 右下「工作」刷新近期安排后，点其中一项的「会前简报草稿」。只列真实日期和来源，目标/资料/问题可自己填；不发、不存，只在点「复制草稿」时写入系统剪贴板。
+
+**不用搬文件的手机记忆试用**　电脑用 [Amadeus-Link.cmd](Amadeus-Link.cmd) 和可信 USB。手机装另一个本机构建包 `build/Amadeus-Pocket-Connected.apk`（覆盖更新，不卸载）。电脑「手机 → 开启 Pocket 同步」，手机「连接电脑记忆」输入专用码。配对后手机前台普通模式自动补交近期已完成原文，并查看电脑近期安排，默认关闭。见[设置、限制和回退](doc/Android客户端设计.md#pocket-连接版试用)。
+
+**手工交接（可选）与工作侧栏**　新版 Pocket 可挑选普通对话导出，在 Windows「管理中心 → 手机原文」先预览、再合并（需要同机加密快照）。聊天输入框下方、「停止 Esc」左边点「工作」（系统任务栏和角色窗都没有），可查近期安排、打开手机原文及开启本机建议。默认不自动提醒或写入电脑对话。详见[操作与边界](doc/P1使用手册.md#手机原文迁入与工作侧栏)。
+
 **Windows 桌面陪伴**　关闭其他 Amadeus 客户端，双击 [Amadeus-Companion.cmd](Amadeus-Companion.cmd)。透明机器人与聊天窗口共用本机 Gemma 和播放器。拖动贴边、滚轮缩放、双击聊天，右键可以收起或穿透。穿透时按 Ctrl+Alt+F10 恢复，Ctrl+Alt+F11 退出。见[桌面操作](doc/Windows客户端设计.md)。
 
 **记忆管理中心**　在普通聊天点「管理中心」，或关闭其他客户端后双击 [Amadeus-Memory.cmd](Amadeus-Memory.cmd)。可以从时间线查原文、按修订核对来源、浏览经历关联和日记，也可以导出同机加密快照、演练恢复。见[管理说明](doc/P1使用手册.md)。
@@ -15,6 +25,8 @@
 **0.6B Kurisu 音色实验**　[本机盲听](Amadeus-Kurisu-BlindListen.cmd)可比较两种 0.6B、已有 1.7B 与 F1。[新 Live2D 入口](Amadeus-Live2D-KurisuPilot.cmd)仅可选，模型只在 CPU 推理，不改 F1 默认。见[本机训练、验证与回退](doc/Kurisu小模型本机训练.md)。
 
 **可选 Kurisu 音色**　[Amadeus-Live2D-Kurisu.cmd](Amadeus-Live2D-Kurisu.cmd) 用 CPU 读取本机转换的角色音色，不抢 Gemma 的独显。本机短日语通常多等几秒，原入口的 F1 默认不变、速度更快。见[本机试听与复建](doc/Kurisu语音CPU试用.md)。
+
+**同一 F1 的低延迟实验**　[VoiceLab](Amadeus-Live2D-VoiceLab.cmd) 可试用就绪后提前准备首语音块、长回复先分句；默认 Live2D 入口不变。仍须完整双语校验，再输出日语和中文字幕。见[限制与回退](doc/实时语音系统设计.md#可选-voicelab朗读首句与合成重叠)。
 
 **角色、语音与本机 Gemma**　Windows 关闭其它 Amadeus 窗口后，双击 [Amadeus-Live2D.cmd](Amadeus-Live2D.cmd)。它同时打开聊天窗和真实 Live2D 角色窗，选用原默认 V3、本机 Gemma 4 12B 与日语固定声 F1；输入中文，显示中文字幕，角色跟着实际音频张口。也可「按住说话」，核对转写后发送；Esc 打断，取消「日语朗读」可静音。默认不开麦，普通记录仍只保存在本机；旧入口不变。见[安装、回退与已知限制](doc/Live2D表现系统设计.md)。
 
@@ -32,7 +44,7 @@
 
 **开发交接**　Codex、Dot 或子代理接手时，先读 [AGENTS.md](AGENTS.md) 和 [交接索引](doc/handoff/README.md)。索引包含最近进度、交接模板与可复制的接手指令。
 
-**本机图片问答**　启动 Ollama 后，双击 [Gemma 4 12B](Amadeus-Gemma.cmd)，点「选图片」预览一张 PNG，编辑问题后确认发送。成功后本机明文保存图片副本及问答。在「查原文」搜索“图片”即可回看或删除。[使用边界](doc/P1使用手册.md)
+**本机图片问答**　启动 Ollama 后，双击 [Gemma 4 12B](Amadeus-Gemma.cmd)，点「选图片」预览一张本机 PNG 或 JPEG，编辑问题后确认发送。成功后本机明文保存图片副本及问答。在「查原文」搜索“图片”即可回看或删除。[使用边界](doc/P1使用手册.md)
 
 **本机模型对照**　[Qwen3.6 35B IQ2_M](Amadeus-Qwen35B.cmd) 和 Gemma 入口复用原来的本地对话和记忆，请一次只开一个。原入口仍使用 Qwen3.5 4B。原生音频仅完成[合成实验](research/personality/本机模型对照.md)。
 

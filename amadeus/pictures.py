@@ -1,4 +1,4 @@
-"""One-shot, user-selected PNG questions for the local desktop."""
+"""One-shot, user-selected local image questions for the local desktop."""
 from base64 import b64encode
 from pathlib import Path
 import struct
@@ -20,21 +20,53 @@ def dimensions(data, limit=MAX_IMAGE):
     if len(data) < 45 or not data.startswith(SIGNATURE + b"\0\0\0\rIHDR"):
         raise Refused("请选择有效的 PNG 图片。")
     width, height = struct.unpack_from(">II", data, 16)
+    return bounded_size(width, height)
+
+
+def bounded_size(width, height):
     if not (0 < width <= 4096 and 0 < height <= 4096 and width * height <= 8388608):
         raise Refused("图片最长边限 4096 像素，总像素限 8388608，请先裁剪。")
     return width, height
 
 
+def jpeg_png(data):
+    """Bound JPEG decode and copy only displayed pixels into the PNG envelope."""
+    from io import BytesIO
+    try:
+        from PIL import Image, ImageOps
+    except ImportError as exc:
+        raise Refused("JPEG 需要安装可选图片依赖；也可另存为 PNG 后再选。") from exc
+    if not data.startswith(b"\xff\xd8\xff"):
+        raise Refused("请选择有效的 JPEG 图片。")
+    try:
+        with Image.open(BytesIO(data), formats=("JPEG",)) as original:
+            bounded_size(*original.size)
+            rgb = ImageOps.exif_transpose(original).convert("RGB")
+            clean = Image.frombytes("RGB", rgb.size, rgb.tobytes())
+            output = BytesIO()
+            clean.save(output, format="PNG")
+        value = output.getvalue()
+        dimensions(value)
+        return value
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise Refused("无法读取这张 JPEG 图片。") from exc
+
+
 def load_preview(root, path):
     import tkinter as tk
     path = Path(path)
-    if not path.is_absolute() or str(path).startswith("//") or path.suffix.lower() != ".png":
-        raise Refused("仅接受本机 PNG 文件。")
+    if not path.is_absolute() or str(path).startswith("//") or path.suffix.lower() not in {".png", ".jpg", ".jpeg"}:
+        raise Refused("仅接受本机 PNG 或 JPEG 文件。")
     try:
         if str(path).startswith("\\\\") or str(path.resolve()).startswith("\\\\") or not path.is_file():
-            raise Refused("仅接受本机 PNG 文件。")
+            raise Refused("仅接受本机 PNG 或 JPEG 文件。")
         with path.open("rb") as src:
             data = src.read(MAX_FILE + 1)
+        if len(data) > MAX_FILE:
+            raise Refused("图片过大，请先裁剪。")
+        if path.suffix.lower() in {".jpg", ".jpeg"}:
+            clean = jpeg_png(data)
+            return clean, tk.PhotoImage(master=root, data=clean, format="png")
         width, height = dimensions(data, MAX_FILE)
         image = tk.PhotoImage(master=root, data=data, format="png")
         # Flatten transparency and re-encode pixels so metadata and original path stay local.
@@ -45,7 +77,49 @@ def load_preview(root, path):
         dimensions(clean)
         return clean, canvas
     except (OSError, tk.TclError) as exc:
-        raise Refused("无法读取这张 PNG 图片。") from exc
+        raise Refused("无法读取这张图片。") from exc
+
+
+OBSERVATION = "图片观察"
+
+
+def observations(store, scope, seq):
+    return store.db.execute("""SELECT child.seq,child.answer FROM turns parent
+        JOIN pictures p ON p.turn=parent.id JOIN quote_links q ON q.parent=parent.id
+        JOIN turns child ON child.id=q.child AND child.provider=parent.provider
+        WHERE parent.provider=? AND parent.seq=? AND child.status='observation'
+        ORDER BY child.seq DESC LIMIT 12""", (scope, seq)).fetchall()
+
+
+def observe(chat, seq, text, stop):
+    """Save a user's own observation, linked to its exact local image turn."""
+    client = chat.provider
+    if chat.private is not None or not isinstance(client, Ollama) or client.model != GEMMA:
+        raise Refused("图片观察仅限普通模式的本机 Gemma。")
+    if type(seq) is not int or seq < 1 or not isinstance(text, str):
+        raise Refused("图片观察来源无效。")
+    text = text.strip()
+    if not 1 <= len(text) <= 280 or not text.isprintable():
+        raise Refused("请填写 1 至 280 个字符的单行观察。")
+    if stop.is_set():
+        return False
+    db = chat.store.db
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("""SELECT t.id FROM turns t JOIN pictures p ON p.turn=t.id
+            WHERE t.provider=? AND t.seq=? AND t.status='done'""", (client.name, seq)).fetchone()
+        if not row:
+            raise Refused("图片已删除或不存在，请重新打开。")
+        key = uuid4().hex
+        db.execute("""INSERT INTO turns(id,provider,question,answer,status,card,lang)
+            VALUES(?,?,?,?,'observation',?,'dual')""",
+                   (key, client.name, f"【{OBSERVATION}】来源图片 #{seq}", text, chat.card["version"]))
+        db.execute("INSERT INTO episode_time VALUES(?,?)", (key, int(chat.clock())))
+        db.execute("INSERT INTO quote_links VALUES(?,?)", (key, row[0]))
+        if stop.is_set():
+            db.rollback()
+            return False
+    return True
 
 
 def ask(chat, question, data, stop):

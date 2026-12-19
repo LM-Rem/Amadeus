@@ -1,5 +1,6 @@
 """Exercise Pocket on a fresh disposable emulator only. No PC inference or tunnel."""
 import argparse
+import json
 import re
 import subprocess
 import time
@@ -26,7 +27,7 @@ def run(adb, serial, port):
         path = "/data/local/tmp/pocket.xml"
         device("shell","uiautomator","dump",path)
         return [n.attrib for n in ET.fromstring(device("shell","cat",path)).iter("node")
-                if n.get("package") in (app,"android")]
+                if n.get("package") in (app,"android","com.google.android.documentsui","com.android.documentsui")]
 
     def tap(nodes, label):
         node = next((n for n in nodes if n["text"] == label),None)
@@ -75,6 +76,34 @@ def run(adb, serial, port):
     check("What is 2 plus 3?" in text(nodes),"reopen")
     nodes = ask(nodes,"What did I just ask?")
     check("What is 2 plus 3?" in text(nodes),"retained history")
+    if "What did I just ask?" not in text(nodes):
+        raise AssertionError("missing second synthetic turn")
+    tap(nodes,"导出手机对话")
+    choices = ui()
+    choice = next(n["text"] for n in choices if "What is 2 plus 3?" in n["text"])
+    tap(choices,choice)
+    tap(ui(),"下一步")
+    tap(ui(),"选择本地位置")
+    for _ in range(8):
+        page = ui()
+        save = next((n["text"] for n in page if n.get("resource-id","").endswith("/save_button") or n["text"].casefold() in ("save","保存")),None)
+        if save:
+            tap(page,save)
+            break
+    else:
+        raise AssertionError("Android local file picker save button not found")
+    for _ in range(8):
+        page=ui()
+        if "已导出 1 轮普通对话" in text(page):
+            break
+    else:
+        raise AssertionError("export not confirmed: "+text(page))
+    payload = json.loads(device("shell","cat","/sdcard/Download/Amadeus-Pocket-History.json"))
+    check(set(payload)=={"format","turns"} and payload["format"]=="amadeus-pocket-history-v1","export format")
+    check(len(payload["turns"])==1 and payload["turns"][0]["question"]=="What is 2 plus 3?" and
+          payload["turns"][0]["at"]>0 and payload["turns"][0]["answer"], "explicit normal selection")
+    print("Pocket SAF UTF-8 JSON export of one selected round OK",flush=True)
+    nodes=page
     tap(nodes,"在手机上提问")
     device("shell","input","text","Write%sa%slong%sstory")
     if "mInputShown=true" in device("shell","dumpsys","input_method"):
@@ -88,6 +117,7 @@ def run(adb, serial, port):
     tap(nodes,"私密")
     nodes = ui()
     check("What is" not in text(nodes),"private isolation")
+    check(any(n["text"]=="导出手机对话" and n["enabled"]=="false" for n in nodes),"private export must be disabled")
     ask(nodes,"HelloPrivate")
     nodes = launch()
     check("HelloPrivate" not in text(nodes) and "What is" in text(nodes),"private persistence")

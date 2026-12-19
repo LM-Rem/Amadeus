@@ -1,0 +1,2 @@
+# Optional JPEG input; Pillow-licensed. PNG still works without it.
+Pillow==13.0.0

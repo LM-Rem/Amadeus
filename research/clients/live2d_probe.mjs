@@ -43,7 +43,7 @@ function call(method, params = {}) {
 let screenshot = false;
 while (ws.readyState === WebSocket.OPEN) {
   const result = await call("Runtime.evaluate", {
-    expression:"({ready:document.body?.dataset.ready==='true', mouth:Number(document.body?.dataset.mouth||0), params:document.body?.dataset.params||'', error:document.body?.dataset.error||''})",
+    expression:"({sampled:Number(document.body?.dataset.motionAt||0), ready:document.body?.dataset.ready==='true', mouth:Number(document.body?.dataset.mouth||0), params:document.body?.dataset.params||'', error:document.body?.dataset.error||''})",
     returnByValue:true,
   });
   const row = result.result.value;

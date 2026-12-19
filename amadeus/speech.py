@@ -2,6 +2,7 @@
 from pathlib import Path
 from datetime import date
 import re
+from threading import Event, Thread
 from .persona import pair
 
 ROOT = Path(__file__).resolve().parents[1] / "models"
@@ -38,13 +39,60 @@ def spoken(line, language):
 
 
 class JapaneseVoice:
-    def __init__(self, style="F1"):
+    def __init__(self, style="F1", *, allow_cancel=False):
         if style not in VOICES:
             raise ValueError("未知固定声")
         from supertonic import TTS
         self.engine = TTS(model_dir=TTS_DIR, auto_download=False, intra_op_num_threads=4)
         self.style = self.engine.get_voice_style(voice_name=style)
         self.rate = self.engine.sample_rate
+        self._run_options = None
+        self.supports_fenced_preview = allow_cancel and self._enable_graph_cancel()
+
+    def _enable_graph_cancel(self):
+        # Keep the official pipeline and model weights; route its existing ONNX
+        # sessions through per-call RunOptions only for the explicit experiment.
+        try:
+            from onnxruntime import RunOptions
+            marker = RunOptions()
+            marker.terminate = False
+            model = self.engine.model
+            graphs = tuple(getattr(model,key) for key in ("dp_ort","text_enc_ort","vector_est_ort","vocoder_ort"))
+        except (AttributeError, ImportError, RuntimeError):
+            return False
+        for graph in graphs:
+            original = graph.run
+            def guarded(names, feeds, run_options=None, _run=original):
+                options = self._run_options if self._run_options is not None else run_options
+                return _run(names, feeds, options)
+            graph.run = guarded
+        self._run_options_factory = RunOptions
+        return True
+
+    def prime(self, stop):
+        self.generate_interruptible("こんにちは。", stop)
+
+    def generate_interruptible(self, text, stop):
+        if stop.is_set():
+            raise ValueError("朗读已停止")
+        if not self.supports_fenced_preview:
+            return self.generate(text)
+        options, done = self._run_options_factory(), Event()
+        def monitor():
+            while not done.wait(.008):
+                if stop.is_set():
+                    options.terminate = True
+                    return
+        worker = Thread(target=monitor, name="f1-cancel-fence", daemon=True)
+        self._run_options = options
+        try:
+            worker.start()
+            return self.generate(text)
+        finally:
+            self._run_options = None
+            done.set()
+            if worker.ident is not None:
+                worker.join()
 
     def generate(self, text):
         import numpy as np

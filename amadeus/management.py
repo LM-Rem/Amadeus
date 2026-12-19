@@ -106,7 +106,9 @@ def page(store, scope, persona, section="timeline", query="", before=None):
     query = query.strip()
     if len(query)>64 or (before is not None and (type(before) is not int or before<1)):
         raise ValueError("搜索词最多 64 字，请核对分页位置。")
-    if section == "timeline":
+    if section == "pocket":
+        scope = "pocket"
+    if section in ("timeline","pocket"):
         items = (Row(f"{e.when()}   {e.question[:30]}",
                      f"#{e.seq}   ·   {e.when()}   ·   {e.status}\n\n你\n{e.question}\n\nAmadeus\n{e.answer}",
                      "episode",e,e.seq) for e in conversations(store,scope,query,before))

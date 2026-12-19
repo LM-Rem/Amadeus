@@ -1,21 +1,26 @@
 """Serialize desktop commands on the SQLite owner thread."""
 from queue import Queue
 from threading import Thread, Event
+from time import monotonic
 
 from .core import Chat, Refused, cli_store
 from .providers import Mock
 from .speech import Transcriber
 from .extraction import event_parts
-from .capture import recognize
+from .capture import DecoderWarmup, recognize
 from .cognition import project
 from .review import review
 from .episodes import connections, entries as experience_entries
 from .persona import CARDS
-from .pictures import ask
+from .pictures import ask, observe, observations
 from .self_view import statements
 from .reflection import diary, generate
 from .threads import review_threads
-from . import followup, management
+from . import followup, management, pocket_import, work_brief, work_inbox
+
+
+def work_deadline(state, now):
+    return monotonic() + max(0,state.valid_until-now) if state.has_item and state.valid_until is not None else None
 
 
 class Session:
@@ -23,16 +28,21 @@ class Session:
         self.path, self.provider = path, provider
         self.persona = persona
         self.motion = motion
+        self.notify_speech_complete = False
         self.link = None
+        self.capture_warmup = DecoderWarmup(lambda: Transcriber())
         self.commands, self.events = Queue(), Queue()
         self.worker = Thread(target=self._run, daemon=True)
         self.worker.start()
 
-    def request(self, action, value=None):
+    def prepare_capture(self):
+        self.capture_warmup.start()
+
+    def request(self, action, value=None, *, prepare_voice=None):
         if self.link and action in ("private", "exit", "erase", "forget"):
-            self.link.suspend()
+            self.link.suspend(revoke_pocket=action in ("private","exit"))
         stop = Event()
-        self.commands.put((action, value, stop))
+        self.commands.put((action, value, stop, prepare_voice))
         return stop
 
     def _run(self):
@@ -61,8 +71,44 @@ class Session:
         self.events.put(("ready", None))
         last_opening = None
         while True:
-            action, value, stop = self.commands.get()
-            if action not in ("send", "phone", "link"):
+            action, value, stop, prepare_voice = self.commands.get()
+            # Foreground projections/copy checks must not reset conversation
+            # focus, operate the speaker, or emit the normal command-ready event.
+            if action in ("work_surface", "work_copy_check"):
+                if stop.is_set():
+                    continue
+                now = int(chat.clock())
+                if action == "work_copy_check":
+                    request_id, token = value
+                    allowed = False
+                    if chat.private is None:
+                        try:
+                            work_brief.current(store,scope,now,token)
+                            allowed = True
+                        except (Refused,ValueError):
+                            pass
+                    if not stop.is_set():
+                        self.events.put(("work_copy_checked",(request_id,allowed)))
+                    continue
+                generation, detail, draft_token = value
+                view, agenda, deadline, draft_ok = None,(),None,False
+                if chat.private is None:
+                    # A closed rail receives only a generic visible cue.
+                    try:
+                        state = work_inbox.inspect(store,scope,now)
+                        deadline = work_deadline(state,now)
+                        if detail:
+                            view = state
+                            agenda = work_brief.recent(store,scope,now)
+                        if detail and draft_token:
+                            work_brief.current(store,scope,now,draft_token)
+                            draft_ok = True
+                    except (Refused,ValueError):
+                        pass
+                if not stop.is_set():
+                    self.events.put(("work_surface",(generation,deadline,view,agenda,draft_token,draft_ok)))
+                continue
+            if action not in ("send", "phone", "phone_pocket", "link"):
                 chat.project_focus = None
             previous, last_opening = last_opening, None
             if action == "exit":
@@ -72,6 +118,10 @@ class Session:
                     self.link.execute(chat, value, stop)
                 except Exception:
                     self.events.put(("phone_error", None))
+                continue
+            if action == "phone_pocket":
+                if self.link:
+                    self.link.pocket.apply(self.link,chat,value)
                 continue
             if action == "link":
                 self.link.publish(chat)
@@ -83,7 +133,11 @@ class Session:
                             raise KeyboardInterrupt()
                         self.events.put(("line", piece))
                     if not stop.is_set():
-                        state = chat.send(value, display, cancelled=stop)
+                        options = {"prepare_voice":prepare_voice} if prepare_voice is not None and chat.private is None else {}
+                        state = chat.send(value, display, cancelled=stop, **options)
+                        if (self.notify_speech_complete and state == "done" and chat.private is None
+                                and chat.recollection is None and not stop.is_set()):
+                            self.events.put(("speech_complete", None))
                         if state == "done" and chat.recollection and not stop.is_set():
                             self.events.put(("recall_sources", chat.recollection.notes()))
                             chat.recollection = None
@@ -96,6 +150,38 @@ class Session:
                     self.events.put(("history", chat.history()))
                 elif chat.private is not None:
                     raise Refused("私密模式不可用。")
+                elif action == "work_brief":
+                    text = work_brief.render(store, scope, int(chat.clock()), value)
+                    self.events.put(("work_brief", (value,text)))
+                elif action in ("work_peek","work_enable","work_dismiss","work_source"):
+                    try:
+                        now = int(chat.clock())
+                        if action == "work_enable":
+                            work_inbox.set_enabled(store, scope, value)
+                        elif action == "work_dismiss" and not work_inbox.dismiss(store, scope, now, value):
+                            raise ValueError("建议已变化，请刷新。")
+                        view = work_inbox.inspect(store, scope, now)
+                        if action == "work_source":
+                            if not view.token or value != view.token:
+                                raise ValueError("原文已变化，请刷新建议。")
+                            rows = [store.db.execute("SELECT seq,question,answer FROM visible_context WHERE provider=? AND id=?",
+                                                    (scope, key)).fetchone() for key in view.source_ids]
+                            if not all(rows):
+                                raise ValueError("原文已变化，请刷新建议。")
+                            self.events.put(("work_source", "\n\n".join(f"#{n}\n你：{q}\nAmadeus：{a}" for n,q,a in rows)))
+                        else:
+                            self.events.put(("work_inbox",(view,work_brief.recent(store,scope,now),work_deadline(view,now))))
+                    except ValueError as exc:
+                        raise Refused(str(exc)) from exc
+                elif action in ("pocket_read","pocket_apply"):
+                    try:
+                        if action == "pocket_read":
+                            plan = pocket_import.prepare(store,pocket_import.read(value))
+                            self.events.put(("pocket_plan",(plan,store.archive.active)))
+                        else:
+                            self.events.put(("pocket_merged",pocket_import.apply(store,value)))
+                    except (ValueError, OSError) as exc:
+                        raise Refused(str(exc) if isinstance(exc,ValueError) else "无法读取本机交接文件。") from exc
                 elif action == "center":
                     try:
                         snapshot = management.page(store,scope,chat.card["version"],*(value or ()))
@@ -124,11 +210,16 @@ class Session:
                         data = store.timeline.picture(scope, value)
                     except ValueError as exc:
                         raise Refused(str(exc)) from exc
-                    self.events.put(("picture_data", (value, data)))
+                    self.events.put(("picture_data", (value, data, observations(store, scope, value))))
+                elif action == "picture_observe":
+                    if observe(chat, *value, stop):
+                        self.events.put(("picture_observed", None))
                 elif action in ("transcribe", "pcm"):
                     if not stop.is_set():
                         if decoder is None:
-                            decoder = Transcriber()
+                            decoder = self.capture_warmup.take(stop)
+                            if decoder is None and not stop.is_set():
+                                decoder = Transcriber()
                         if not stop.is_set():
                             draft = decoder.file(value) if action == "transcribe" else recognize(decoder, value)
                             if not stop.is_set():
@@ -212,12 +303,18 @@ class Session:
                     except ValueError as exc:
                         raise Refused(str(exc)) from exc
                     self.events.put(("matches", (fragment, rows)))
-                elif action in ("preview", "erase"):
+                elif action in ("preview", "erase", "pocket_remove"):
                     try:
                         if action == "preview":
                             self.events.put(("confirm_erase", store.timeline.preview(scope, value)))
+                        elif action == "pocket_remove":
+                            plan = store.timeline.preview(pocket_import.SCOPE,value)
+                            self.events.put(("confirm_erase",plan))
                         else:
-                            store.timeline.erase(scope, value)
+                            if value.scope == pocket_import.SCOPE:
+                                pocket_import.erase(store,value)
+                            else:
+                                store.timeline.erase(scope, value)
                             chat.last_plan = None
                             self.events.put(("history", chat.history()))
                             self.events.put(("erased", len(value.ids)))
@@ -262,7 +359,7 @@ class Session:
             except Exception:
                 self.events.put(("error", "操作失败，请检查本地文件、模型或依赖。"))
             finally:
-                if self.link and action in ("send", "picture", "private", "erase", "forget", "correct", "mute"):
+                if self.link and action in ("send", "picture", "private", "erase", "forget", "correct", "mute", "maintenance"):
                     self.link.publish(chat)
                     if action in ("private", "erase", "forget") and chat.private is None:
                         self.link.disabled.clear()

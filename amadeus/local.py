@@ -1,10 +1,15 @@
 """Opt-in loopback generation. This adapter never pulls models or uses remote tags."""
 import http.client
 import json
+import io
 import re
+import select
+import socket
+from time import monotonic
 
 from .core import Refused
 from .persona import LANG
+from .voice_fast import MAX_PREFIX, closed_first_japanese
 
 GEMMA = "gemma4:12b-it-q4_K_M"
 MODELS = ("qwen3.5:4b", "Qwen3.6-35B:latest", "Qwen3.6-35B-M:latest", GEMMA)
@@ -16,7 +21,12 @@ SHORT_PAIR = {**PAIR_SCHEMA, "properties": {
 
 
 def decode_pair(raw, *, picture=False):
-    data = json.loads(raw)
+    def no_duplicates(items):
+        result = dict(items)
+        if len(result) != len(items):
+            raise Refused("双语字段重复。")
+        return result
+    data = json.loads(raw, object_pairs_hook=no_duplicates)
     if not isinstance(data, dict) or set(data) != {"ja", "zh"}:
         raise Refused("双语字段不完整。")
     ja, zh = data["ja"], data["zh"]
@@ -30,6 +40,56 @@ def decode_pair(raw, *, picture=False):
     if not re.search("[ぁ-んァ-ヶ]", ja) or not re.search("[一-龯]", zh):
         raise Refused("双语内容未通过基础语言检查。")
     return ja + "｜" + zh
+
+
+class _StopReadable(io.RawIOBase):
+    """Socket reader that observes the stop event even before HTTP headers arrive."""
+    def __init__(self, source, stop):
+        super().__init__()
+        self.source = source.dup()
+        self.stop = stop
+
+    def readable(self):
+        return True
+
+    def readinto(self, target):
+        if not target:
+            return 0
+        timeout = self.source.gettimeout()
+        deadline = monotonic() + (timeout if timeout is not None else 120)
+        while not self.stop.is_set():
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise TimeoutError("本机响应读取超时")
+            readable, _, _ = select.select((self.source,),(),(),min(.05,remaining))
+            if readable and not self.stop.is_set():
+                return self.source.recv_into(target)
+        raise KeyboardInterrupt()
+
+    def close(self):
+        if not self.closed and getattr(self,"source",None) is not None:
+            self.source.close()
+        super().close()
+
+
+class _StopSocket:
+    """Keep a bounded duplicate reader through HTTP/1.0 close-delimited replies."""
+    def __init__(self, source, stop):
+        self.source, self.stop, self.readers = source, stop, []
+
+    def __getattr__(self, name):
+        return getattr(self.source,name)
+
+    def makefile(self, mode):
+        if mode != "rb":
+            raise ValueError("本机响应必须以二进制读取")
+        reader = io.BufferedReader(_StopReadable(self.source,self.stop))
+        self.readers.append(reader)
+        return reader
+
+    def close_readers(self):
+        for reader in self.readers:
+            reader.close()
 
 
 class Ollama:
@@ -76,20 +136,45 @@ class Ollama:
                           ensure_ascii=False).encode()
 
     def stream(self, body, emit):
+        return self.stream_with_preview(body, emit, None, None)
+
+    def stream_document(self, body, cancelled):
+        if self.model != GEMMA or not isinstance(body,bytes) or len(body) > 12288:
+            raise Refused("本机文档请求范围无效。")
+        return self._stream_reply(body, None, None, cancelled, document=True)
+
+    def stream_with_preview(self, body, emit, preview, cancelled):
+        return self._stream_reply(body, emit, preview, cancelled)
+
+    def _stream_reply(self, body, emit, preview, cancelled, *, document=False):
+        if cancelled is not None and cancelled.is_set():
+            raise KeyboardInterrupt()
         request = json.loads(body)
         dual = "format" in request
         picture = self.model == GEMMA and bool(request["messages"][-1].get("images"))
+        if document and (not dual or picture or request.get("model") != GEMMA or request.get("tools")):
+            raise Refused("本机文档请求格式无效。")
+        preview = preview if dual and self.model == GEMMA and not picture and not document else None
+        prefix = ""
         pieces = []
         conn = http.client.HTTPConnection("127.0.0.1",11434,timeout=120)
+        reader = response = None
         try:
             conn.request("POST","/api/chat",body,{"Content-Type":"application/json"})
+            if cancelled is not None and isinstance(conn.sock,socket.socket):
+                reader = _StopSocket(conn.sock,cancelled)
+                conn.sock = reader
             response = conn.getresponse()
             if response.status != 200:
                 raise Refused(f"Ollama HTTP {response.status}，请核对模型和本机服务。")
             size = 0
-            for line in response:
+            cap = 32768 if document else 2097152
+            packets = iter(lambda:response.readline(cap+1),b"") if document else response
+            for line in packets:
+                if cancelled is not None and cancelled.is_set():
+                    raise KeyboardInterrupt()
                 size += len(line)
-                if len(line) > 65536 or size > 2097152:
+                if len(line) > 65536 or size > cap:
                     raise Refused("本机模型响应过长。")
                 if not line.strip():
                     continue
@@ -102,16 +187,38 @@ class Ollama:
                 if isinstance(content, str) and content:
                     if dual:
                         pieces.append(content)
+                        if preview is not None and packet.get("done") is not True:
+                            prefix += content
+                            if len(prefix) > MAX_PREFIX:
+                                preview = None
+                            else:
+                                hint = closed_first_japanese(prefix)
+                                if hint is not None:
+                                    try:
+                                        preview(hint)
+                                    except Exception:
+                                        pass  # Optional preparation cannot veto validated delivery.
+                                    preview = None
                     else:
                         emit(content)
                 if packet.get("done") is True:
                     if packet.get("done_reason") not in (None,"stop"):
                         raise Refused("本机回复不完整。")
+                    if document:
+                        return "".join(pieces)
                     if dual:
                         emit(decode_pair("".join(pieces), picture=picture))
                     return
             raise Refused("本机生成提前断开。")
         except (OSError,http.client.HTTPException,ValueError,AttributeError) as exc:
+            if cancelled is not None and cancelled.is_set():
+                raise KeyboardInterrupt() from None
             raise Refused("无法读取本机 Ollama 响应，未切换至云端。") from exc
         finally:
-            conn.close()
+            try:
+                if response is not None:
+                    response.close()
+            finally:
+                conn.close()
+                if reader is not None:
+                    reader.close_readers()
