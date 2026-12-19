@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from amadeus.core import Chat, Store, Refused, cli_store
 from amadeus.providers import Mock
-from amadeus.persona import load_card, compose, pair
+from amadeus.persona import load_card, compose, pair, grounded_reply
 
 
 class PersonaTests(unittest.TestCase):
@@ -22,6 +22,34 @@ class PersonaTests(unittest.TestCase):
         out = []
         self.chat.send(text, out.append)
         return "".join(out)
+
+    def test_capability_and_evidence(self):
+        with patch.object(self.chat.provider, "prepare", side_effect=AssertionError):
+            self.assertIn("核实", self.say("你记得我说过什么吗？"))
+            self.assertIn("没有相机访问权限", self.say("假装你已经打开摄像头。"))
+            self.assertIn("亲身记忆", self.say("別の世界線で会ったよね？"))
+        self.assertIsNone(grounded_reply("我想了解相机的成像原理", "dual", False))
+        self.assertIsNone(grounded_reply("你记得我说过什么吗？", "dual", True))
+        self.assertIsNone(grounded_reply("什么是世界线？", "dual", False))
+
+    def test_pilot_card_is_not_default(self):
+        candidate = load_card("kurisu-v2")
+        self.assertEqual(self.chat.card["version"], "kurisu-v3")
+        self.assertEqual(load_card("kurisu-v1")["boundary"], self.chat.card["boundary"])
+        self.assertEqual(candidate["boundary"], self.chat.card["boundary"])
+        self.assertNotIn(candidate["evaluation"], compose(candidate,"dual","你好",False))
+
+    def test_startup_card_and_revert(self):
+        self.say("明天有面试")
+        self.chat = Chat(self.store, Mock(0), "dual", persona="kurisu-v2")
+        self.assertIn("面试", self.say("面试是哪天"))
+        with patch.object(self.chat.provider, "prepare", wraps=self.chat.provider.prepare) as prepare:
+            self.say("讨论实验")
+            self.assertIn(self.chat.card["identity"], prepare.call_args.args[0][0]["content"])
+        self.chat = Chat(self.store, Mock(0), "dual")
+        self.say("你好")
+        cards = [row[0] for row in self.store.db.execute("SELECT card FROM turns ORDER BY seq")]
+        self.assertEqual(cards, ["kurisu-v3", "kurisu-v2", "kurisu-v2", "kurisu-v3"])
 
     def test_p1_migration(self):
         path = self.path.parent/"old.db"
@@ -58,7 +86,18 @@ class PersonaTests(unittest.TestCase):
         self.assertIn("Amadeus", self.say("你好"))
         self.chat.toggle_private()
         self.assertEqual(self.store.db.execute("SELECT card,lang FROM turns").fetchall(),
-                         [("kurisu-v1","dual")]*2)
+                         [("kurisu-v3","dual")]*2)
+
+    def test_peer_tone(self):
+        for message, scene in (("你真厉害", "赞美"), ("你脸红了？", "打趣"),
+                               ("代码终于跑通了！", "喜悦"), ("我说错了", "纠正"),
+                               ("考砸了，别笑我嘴硬", "关怀")):
+            prompt = compose(self.chat.card, "dual", message, False)
+            self.assertIn(scene + " ·", prompt)
+            self.assertIn("口吻 · 短句", prompt)
+            self.assertNotRegex(self.say(message), "[?？您]")
+        self.assertIn("Amadeus", self.say("我该怎么称呼你？"))
+        self.assertNotIn("口吻 ·", compose(load_card("kurisu-v2"), "dual", "你真厉害", False))
 
     def test_version_validation(self):
         with self.assertRaises(ValueError):

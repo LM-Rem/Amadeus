@@ -1,5 +1,25 @@
 # Android 客户端设计
 
+## 已验证的共享控制接口
+
+### 首次构建工具选择
+
+仅供本地 Android 样机编译。使用设备上已接受的 Android SDK 许可。项目的 Gradle 配置版本依据见 [AGP 9.0.1 兼容表](https://developer.android.com/build/releases/agp-9-0-0-release-notes) 和 [Kotlin 内置支持](https://developer.android.com/build/migrate-to-built-in-kotlin)。本次用离线命令行工具直接构建，未验证 Android Studio 的 Gradle 同步。
+
+|工具|用途与许可|离线路径及实测状态|
+|---|---|---|
+|Android SDK 36、Build Tools 36.0.0、NDK 28.2.13676358|平台接口、APK 构建和 ARM64 共享库。[SDK 许可](https://developer.android.com/studio)与各包随附许可|现有 SDK 包含 API 37 和 Build Tools。API 36、NDK r28c 和 CMake 单独解压在项目 build/android-tools，保留原 SDK。|
+|Gradle 9.1.0、AGP 9.0.1|项目构建脚本与 Kotlin 编译，开源部分 Apache 2.0，另核对各分发包附带声明|离线脚本取 Gradle 发行包中的 Kotlin 2.2.0 编译器和标准库，避免 IDE 插件 Kotlin 2.4.0 与 D8 元数据不兼容。|
+|JBR 25、CMake 3.22.1|编译 Java 17 字节码与原生库。OpenJDK GPLv2 加 Classpath Exception，CMake BSD 三条款|使用 Android Studio 自带 JBR 与项目内的 CMake、Ninja。|
+
+[Java JNI 入口](../clients/android/motion/src/main/java/org/amadeus/motion/NativeMotion.java)可供 Kotlin 调用。[播放门控](../clients/android/motion/src/main/java/org/amadeus/motion/PlaybackGate.java)在每个会话中串行处理授权代次、轮次、进度和停止，仅接收已验证的协调端决定。换机先封存旧轮次，重复使用旧编号、下降进度、跨设备和越界进度均拒绝。没有收到新进度时保持闭口。只有进度输入和表现控制，无真实设备发现、网络认证或远程服务。
+
+Windows 在已设置 JAVA_HOME 的 JDK 26.0.1 与 MinGW GCC 15.1.0 下运行 `python -m research.clients.jni_replay`。该命令构建桌面测试 DLL，将 16 kHz 合成输入分别送入 Python 桌面桥与 Java JNI 桥，逐毫秒核对姿态。首次实测 10,000 个浮点值最大误差 0。安卓 CMake 入口在 [native/performance](../native/performance/CMakeLists.txt)。未测量真我设备。
+
+### 本机离线复建
+
+本工作区保留本机工具缓存与 F1 合成样本。运行 `python tools/build_android_preview.py --sdk "D:\Code\AndroidSDK" --studio "D:\Code\Android Studio"`。输出 build/Amadeus-Preview.apk，使用本地调试签名，仅供私用。首版仅含 ARM64 原创机器人、固定日语问候、中文字幕与停止按钮，退入后台停播。无对话服务、跨端连接、麦克风或相机权限。已准备[包检查工具](../tools/check_android.py)，运行时仍需实机验证。
+
 真我 Neo7 SE 为首台目标手机。P0 使用 Kotlin 管理界面、权限与音频会话，JNI 按批传递控制事件，C++ 共享表现逻辑，OpenGL ES 绘制。具体系统版本、可用内存、GMS 与厂商推送可达性留待真机核验。依据见[渲染与端侧选型](../research/clients/渲染与端侧选型.md)。
 
 ## 用户路径

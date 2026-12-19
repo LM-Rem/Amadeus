@@ -2,9 +2,15 @@
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import sqlite3
+import time
+from .cognition import Memory, STYLES, project, reference, signal
+from .extraction import extract, day_at, PREVIOUS, split_reason
 from contextlib import closing, contextmanager
 from uuid import uuid4
-from .persona import compose, load_card, pair
+from .persona import CARDS, compose, load_card, pair, grounded_reply
+from .calendar_reply import history_reply, render
+from .archive import Archive, ArchiveError
+from .timeline import Timeline
 
 BEIJING = timezone(timedelta(hours=8))
 # Integer micro-CNY. Reserve the other planned costs even before cloud deployment.
@@ -22,7 +28,7 @@ def month():
 
 
 @contextmanager
-def cli_store(path):
+def cli_store(path, *, recover=False):
     """Hold a separate SQLite writer lock for the lifetime of one local CLI."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -31,7 +37,7 @@ def cli_store(path):
             guard.execute("BEGIN IMMEDIATE")
         except sqlite3.OperationalError as exc:
             raise Refused("无法独占会话，请检查是否已有 Amadeus 终端运行。") from exc
-        store = Store(path)
+        store = Store(path, recover=recover)
         with closing(store.db):
             with store.db:
                 store.db.execute("UPDATE turns SET status='interrupted' WHERE status='pending'")
@@ -39,7 +45,7 @@ def cli_store(path):
 
 
 class Store:
-    def __init__(self, path):
+    def __init__(self, path, *, recover=False):
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path, isolation_level="IMMEDIATE")
@@ -61,6 +67,13 @@ class Store:
             if "lang" not in fields:
                 self.db.execute("ALTER TABLE turns ADD COLUMN lang TEXT NOT NULL DEFAULT 'zh'")
             self.db.execute("CREATE INDEX IF NOT EXISTS recent_turns ON turns(provider,seq)")
+        self.memory = Memory(self.db)
+        self.timeline = Timeline(self.db)
+        try:
+            self.archive = Archive(self.db, path, recover)
+        except (ValueError, TypeError, OSError, sqlite3.Error) as exc:
+            self.db.close()
+            raise Refused(str(exc) if isinstance(exc, ArchiveError) else "本机备份校验失败，未加载会话。") from exc
 
     def pending(self):
         return self.db.execute("SELECT id,period,amount FROM ledger WHERE pending=1").fetchall()
@@ -81,25 +94,38 @@ class Store:
             SELECT COALESCE(SUM(amount),0), COALESCE(SUM(pending),0)
             FROM ledger WHERE period=? OR pending=1""", (month(),)).fetchone()
 
-    def begin(self, key, provider, question, card, lang):
+    def begin(self, key, provider, question, card, lang, revisions=(), *,
+              billable=True, recorded=None, quoted=None):
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            if provider == "deepseek":
+            if provider == "deepseek" and billable:
                 if self.usage()[0] + HOLD > TEXT_LIMIT:
                     raise Refused("本月文字额度不足，未联网。")
                 self.db.execute("INSERT INTO ledger(id,period,amount) VALUES(?,?,?)",
                                 (key, month(), HOLD))
             self.db.execute("INSERT INTO turns(id,provider,question,card,lang) VALUES(?,?,?,?,?)",
                             (key, provider, question, card, lang))
+            self.db.execute("INSERT INTO episode_time VALUES(?,?)",
+                            (key, int(time.time()) if recorded is None else recorded))
+            if quoted:
+                self.db.execute("INSERT INTO quote_links VALUES(?,?)", (key, quoted))
+            self.db.executemany("INSERT INTO evidence(turn,revision) VALUES(?,?)",
+                                ((key, rev) for rev in revisions))
 
-    def finish(self, key, answer, status, cost):
+    def finish(self, key, answer, status, cost, impulse=None, learned=None):
+        revision = None
         with self.db:
             updated = self.db.execute("""
               UPDATE turns SET answer=?,status=? WHERE id=? AND status='pending'
             """, (answer, status, key)).rowcount
+            if updated and status == "done" and impulse:
+                self.db.execute("INSERT INTO impulses VALUES(?,?,?)", (key,*impulse))
+            if updated and status == "done" and learned:
+                revision = self.memory.consolidate(key, *learned)
             if updated and cost is not None:
                 self.db.execute("UPDATE ledger SET amount=?,pending=0 WHERE id=?",
                                 (cost, key))
+        return revision
 
     def recent(self, provider):
         return self.db.execute("""
@@ -107,19 +133,28 @@ class Store:
             ORDER BY seq DESC LIMIT 12""", (provider,)).fetchall()[::-1]
 
     def clear(self, provider):
+        self.memory.invalidate()
         with self.db:
             self.db.execute("DELETE FROM turns WHERE provider=?", (provider,))
+            self.db.execute("DELETE FROM facts WHERE scope=?", (provider,))
 
 
 class Chat:
-    def __init__(self, store, provider, lang="zh"):
+    def __init__(self, store, provider, lang="zh", clock=time.time, *, persona=CARDS[0]):
         self.store = store
         self.provider = provider
         self.private = None
         self.lang = lang
-        self.card = load_card()
+        self.card = load_card(persona)
+        self.clock = clock
+        self.transient = []
+        self.last_plan = None
+        self.saved = None
 
     def toggle_private(self):
+        self.last_plan = None
+        self.saved = None
+        self.transient.clear()
         self.private = [] if self.private is None else None
 
     def history(self):
@@ -127,29 +162,82 @@ class Chat:
             return self.private[-12:]
         return self.store.recent(self.provider.name)
 
-    def send(self, question, emit):
+    def send(self, question, emit, *, cancelled=None):
+        prior_plan, self.last_plan = self.last_plan, None
+        self.saved = None
         if not question.strip() or len(question.encode()) > MAX_BYTES:
             raise Refused("请输入非空文本，单条上限 12000 个 UTF-8 字节。")
         ephemeral = self.private is not None
         provider = self.provider
         if ephemeral and provider.name != "mock":
             raise Refused("私密会话只支持本地模拟。")
+        now = int(self.clock())
+        memory = self.store.memory
+        facts, revisions = [], set()
+        direct, evidence = history_reply(question, None if ephemeral else memory,
+                                         provider.name, now, self.lang)
+        revisions.update(evidence)
+        change = None
+        if ephemeral:
+            events = self.transient
+            history = [(None,q,a) for q,a,s in reversed(self.history()) if s == "done"]
+        else:
+            events = memory.events(provider.name, now)
+            history = memory.context(provider.name)
+            if not direct and memory.automatic(provider.name):
+                previous = None
+                if prior_plan:
+                    scope, name, rev, when = prior_plan
+                    if scope == provider.name and 0 <= now-when <= 600 and name not in memory.hidden(scope):
+                        rows = memory.versions(scope, name)
+                        if rows and rows[0].revision == rev and rows[0].due >= day_at(now).isoformat():
+                            previous = name
+                change = extract(question, now, previous)
+            if change:
+                try:
+                    memory.validate_change(provider.name, change, now,
+                        previous == change.key and split_reason(question)[0].startswith(("改","取消","推迟")))
+                except ValueError as exc:
+                    raise Refused(str(exc)) from exc
+            elif not direct:
+                facts = memory.recall(provider.name, question, now)
+            if history and any(t in question for t in PREVIOUS):
+                refs = memory.dependencies(history[0][0])
+                if all(not due or due >= day_at(now).isoformat() for _, due in refs):
+                    revisions.update(rev for rev,_ in refs)
+            revisions.update(f.revision for f in facts)
+        mood = project(events, now)
         messages = [{"role": "user", "content": question}]
         size = len(question.encode())
-        for q, a, status in reversed(self.history()):
-            if status != "done":
+        quoted = None
+        for prior, q, a in history:
+            if prior and not memory.compatible(prior, revisions):
                 continue
             size += len(q.encode()) + len(a.encode())
             if size > MAX_BYTES:
                 break
+            if prior and not quoted and any(t in question for t in PREVIOUS):
+                quoted = prior
             messages[:0] = [{"role": "user", "content": q},
                             {"role": "assistant", "content": a}]
-        prompt = compose(self.card, self.lang, question, len(messages) > 1)
+        hints = [mood.hint()]
+        if change:
+            hints.append("用户正在明确陈述或更新资料。简短回应当前说法，不声称已设置提醒或完成保存。")
+        for fact in facts:
+            if fact.key == "交流偏好":
+                hints.append(STYLES[fact.value])
+        prompt = compose(self.card, self.lang, question, len(messages) > 1, hints)
+        if facts:
+            messages.insert(-1, {"role":"user", "content":reference(facts)})
         messages.insert(0, {"role": "system", "content": prompt})
-        request = provider.prepare(messages)
+        direct = direct or render(question, change, facts, self.lang)
+        if not direct and not change:
+            direct = grounded_reply(question, self.lang, len(messages) > 2, self.card["version"])
+        request = provider.prepare(messages) if not direct else None
         key = uuid4().hex
         if not ephemeral:
-            self.store.begin(key, provider.name, question, self.card["version"], self.lang)
+            self.store.begin(key, provider.name, question, self.card["version"], self.lang,
+                             revisions, billable=not direct, recorded=now, quoted=quoted)
         parts, status, cost = [], "failed", None
         try:
             def deliver(piece):
@@ -162,6 +250,8 @@ class Chat:
             invalid = False
             def accept(piece):
                 nonlocal buffer, invalid
+                if cancelled is not None and cancelled.is_set():
+                    raise KeyboardInterrupt()
                 if invalid:
                     return
                 if self.lang != "dual":
@@ -180,7 +270,14 @@ class Chat:
                         return
                     deliver(("\n" if parts else "") + ja + "｜" + zh)
 
-            cost = provider.stream(request, accept)
+            if cancelled is not None and cancelled.is_set():
+                raise KeyboardInterrupt()
+            if direct:
+                accept(direct)
+            else:
+                cost = provider.stream(request, accept)
+            if cancelled is not None and cancelled.is_set():
+                raise KeyboardInterrupt()
             if buffer:
                 accept("\n")
             if invalid:
@@ -192,9 +289,19 @@ class Chat:
             status = "stopped"
         finally:
             answer = "".join(parts)
+            kind = signal(question)
+            impulse = (now, kind) if kind and status == "done" else None
             if ephemeral:
+                if impulse:
+                    self.transient.append(impulse)
+                    del self.transient[:-32]
                 self.private.append((question, answer, status))
                 del self.private[:-12]
             else:
-                self.store.finish(key, answer, status, cost)
+                learned = (change, now) if change else None
+                rev = self.store.finish(key, answer, status, cost, impulse, learned)
+                if rev:
+                    self.saved = (rev, change)
+                    if change.due:
+                        self.last_plan = provider.name, change.key, rev, now
         return status
