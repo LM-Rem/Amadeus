@@ -34,6 +34,54 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
     private var agendaItems = emptyList<AgendaItem>()
     private var draftDialog: AlertDialog? = null
     private val drafts by lazy { AgendaDraftStore(app.noBackupFilesDir) }
+    private var checkedId: String? = null
+    private var draftState = ""
+    private var draftNotice = ""
+
+    private fun resetCheck() {
+        checkedId = null
+        draftState = ""
+        draftNotice = ""
+    }
+
+    private fun canSubmit(draft:AgendaDraft):Boolean {
+        if (draft.blocked || draft.due==draft.source.original || code==null || revision<=0) return false
+        return draft.id!=checkedId || draftState !in setOf("paused","changed","unverified","retired","confirmed")
+    }
+
+    // This request contains only references. The proposal stays on the phone.
+    private fun checkDraft(stamp:Long, token:String, draft:AgendaDraft):String {
+        val key=UUID.randomUUID().toString().replace("-","")
+        var state=call(stamp,token,"pocket_check",key,draft.probe().toString()).first
+        repeat(6) {
+            if (state!="pending") return state
+            Thread.sleep(100)
+            state=call(stamp,token,"pocket_result",key,"").first
+        }
+        return state
+    }
+
+    private fun reconcile(draft:AgendaDraft, state:String) {
+        if (rows()==null || runCatching { drafts.read() }.getOrNull()!=draft) return
+        val changed = checkedId!=draft.id || draftState!=state
+        checkedId=draft.id
+        draftState=state
+        draftNotice=when(state) {
+            "retired","confirmed" -> {
+                draftDialog?.dismiss()
+                draftDialog=null
+                val reason=if(state=="retired") "电脑原安排已撤回" else "电脑已确认上次改期"
+                if (runCatching { drafts.clear() }.isSuccess) "$reason，已清除本机草稿。"
+                else "$reason，本机清理失败，请手动删除草稿。"
+            }
+            "changed" -> "电脑安排已有更新，草稿保留。请核对后重新选取。"
+            "paused" -> "电脑已暂停该安排，草稿保留，暂不可提交。"
+            "unverified" -> "无法核对草稿来源，草稿保留。请连接原电脑和模式。"
+            "current" -> if(draft.sent) "上次改期尚未确认，可手动核对重试。" else "草稿来源有效，尚未提交。"
+            else -> "草稿暂未核对，未自动提交。"
+        }
+        if(changed && state in setOf("changed","paused","unverified")) draftDialog?.dismiss()
+    }
 
     private fun alert(title:String,message:String) {
         if (rows()==null) return
@@ -58,13 +106,13 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
         } else {
             val items=mutableListOf<Pair<String,()->Unit>>()
             if (!draft.sent) items.add("修改草稿日期" to { editDraft(draft) })
-            if (!draft.blocked && draft.due!=draft.source.original && code!=null && revision>0) {
+            if (canSubmit(draft)) {
                 items.add("核对并提交" to { confirmDraft(draft) })
             }
             items.add("删除草稿" to {
                 draftDialog=AlertDialog.Builder(app).setTitle("删除本机改期草稿？")
                     .setNegativeButton("取消",null).setPositiveButton("删除") {_,_->
-                        if(rows()!=null) runCatching { drafts.clear() }.onFailure { alert("错误","无法删除草稿。") }
+                        if(rows()!=null) runCatching { drafts.clear(); resetCheck() }.onFailure { alert("错误","无法删除草稿。") }
                     }.show()
             })
             draftDialog=AlertDialog.Builder(app).setTitle("改期草稿 · ${draft.source.key}\n${draft.source.original} → ${draft.due}"+
@@ -86,8 +134,10 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
                 if(rows()!=null) {
                     val due=AgendaDraft.date(input.text.toString().trim())
                     if(due==null) alert("日期无效","请输入有效的 YYYY-MM-DD 日期。")
-                    else if(runCatching { drafts.save(draft.copy(due=due)) }.isSuccess)
+                    else if(runCatching { drafts.save(draft.copy(due=due)) }.isSuccess) {
+                        if(checkedId!=draft.id) resetCheck()
                         alert("草稿已加密保存","只留在本机，重连后仍需确认才能提交。")
+                    }
                     else alert("无法保存","本机加密保存失败。")
                 }
             }.show()
@@ -95,12 +145,13 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
 
     private fun confirmDraft(draft:AgendaDraft) {
         val token=code ?: return
-        if(rows()==null || draft.blocked) return
+        if(rows()==null || !canSubmit(draft)) return
         draftDialog=AlertDialog.Builder(app).setTitle("确认更改电脑安排？")
             .setMessage("${draft.source.key}：${draft.source.original} → ${draft.due}\n电脑会核对原修订。")
             .setNegativeButton("取消",null).setPositiveButton("确认提交") {_,_->
                 val stamp=generation
-                if(code!=token || rows()==null) return@setPositiveButton
+                if(code!=token || rows()==null || !canSubmit(draft) ||
+                    runCatching { drafts.read() }.getOrNull()!=draft) return@setPositiveButton
                 if(!runCatching { drafts.save(draft.copy(sent=true)) }.isSuccess)
                     return@setPositiveButton alert("无法提交","本机未能记录提交状态。")
                 worker.execute {
@@ -120,7 +171,7 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
                         if(replacement?.id!=draft.id) return@post
                         when(result) {
                             "applied","duplicate" -> {
-                                if(runCatching { drafts.clear() }.isSuccess) alert("电脑已确认","已清除本机草稿。")
+                                if(runCatching { drafts.clear(); resetCheck() }.isSuccess) alert("电脑已确认","已清除本机草稿。")
                                 else alert("电脑已确认","未能清除本机草稿，请手动删除。")
                                 refresh()
                             }
@@ -145,7 +196,7 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
         AlertDialog.Builder(app).setTitle("连接电脑记忆").setView(input)
-            .setMessage("用可信 USB。配对后自动把手机最近的普通完成对话同步到电脑，并查看电脑近期安排；私密不会同步。")
+            .setMessage("用可信 USB。配对后同步手机近期普通完成对话、查看电脑安排，并用编号核对草稿。原安排已撤回或改期已确认时清除对应草稿。不会自动提交改期或同步私密内容。")
             .setNegativeButton("取消",null).setPositiveButton("连接") { _,_ ->
                 val id = input.text.toString().trim().lowercase()
                 input.text.clear()
@@ -159,6 +210,7 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
 
     fun stop(message: String = "") {
         code = null
+        resetCheck()
         draftDialog?.dismiss()
         draftDialog = null
         agendaItems = emptyList()
@@ -185,6 +237,7 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
         val previous = revision
         val sameAgenda = agendaText
         val sameItems = agendaItems
+        val draft = runCatching { drafts.read() }.getOrNull()?.takeIf { it.source.binding!=null }
         running = true
         worker.execute {
             val done = mutableListOf<Turn>()
@@ -211,9 +264,14 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
                     val source = row.getLong("revision")
                     check(AgendaDraft.date(due)!=null && key.length in 1..80 && source>0)
                     val marker=row.optString("source").takeIf { it.matches(Regex("[0-9a-f]{64}")) }
-                    AgendaItem(key,source,due,marker)
+                    val binding=row.optString("binding").takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+                    AgendaItem(key,source,due,marker,binding)
                 }
                 projection = items.joinToString("\n") { "${it.original}  ${it.key}" }
+                }
+                if (draft!=null) {
+                    val result=checkDraft(stamp,token,draft)
+                    ui.post { if(generation==stamp && code==token) reconcile(draft,result) }
                 }
                 for (turn in batch) {
                     val id = UUID.randomUUID().toString().replace("-","")
@@ -257,7 +315,8 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
                     agendaItems = items
                     acknowledged.retainAll(rows().orEmpty().toSet())
                     acknowledged.addAll(done)
-                    render("电脑近期安排 · 北京时间\n"+projection.ifEmpty { "暂无" }+if (skipped > 0) "\n已跳过 $skipped 条冲突或曾删除记录。" else "",true)
+                    val notice=if(draftNotice.isEmpty()) "" else "\n$draftNotice"
+                    render("电脑近期安排 · 北京时间\n"+projection.ifEmpty { "暂无" }+notice+if (skipped > 0) "\n已跳过 $skipped 条冲突或曾删除记录。" else "",true)
                     ui.removeCallbacks(tick)
                     ui.postDelayed(tick,1800)
                 }

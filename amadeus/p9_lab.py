@@ -1,18 +1,21 @@
 """Synthetic P9 ledger protocol lab: explicit IPv4 loopback, no real records."""
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import os
 from pathlib import Path
 from queue import Queue
 import secrets
 import socket
 from tempfile import TemporaryDirectory
 from threading import Thread, Timer
+from time import monotonic
 from urllib.parse import parse_qsl, urlsplit
 
 from .p9_ledger import DB_NAME, DEVICES, MAX_EVENTS, MAX_PAGE, Ledger, LedgerError
+from .p9_pairing import PairingController, PairingError
 
 
 PREFIX = "/lab/p9/v0"
@@ -64,6 +67,16 @@ class LabHTTP(HTTPServer):
         pass
 
 
+class ExclusiveFixtureHTTP(LabHTTP):
+    """Explicit recoverable workspace: never bind over another local service."""
+    allow_reuse_address = False
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        return super().server_bind()
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "Amadeus-P9-Lab"
     sys_version = ""
@@ -98,16 +111,19 @@ class Handler(BaseHTTPRequestHandler):
                 or any(name in self.headers for name in ("Origin","Referer","Sec-Fetch-Site"))):
             raise RequestError(403,"local_origin_required")
 
-    def _device(self):
+    def _candidate(self):
         value = self._one_header("Authorization")
         if value is None or not value.startswith("Bearer ") or not value.isascii() or len(value) > 128:
             raise RequestError(401,"credential_required")
-        candidate = value[7:]
+        return value[7:]
+
+    def _device(self):
+        candidate = self._candidate()
         device = None
         for name, token in self.server.tokens.items():
             if secrets.compare_digest(token,candidate):
                 device = name
-        if device is None:
+        if device is None or device in self.server.revoked or self.server.clock() >= self.server.deadline:
             raise RequestError(401,"credential_required")
         return device
 
@@ -126,15 +142,11 @@ class Handler(BaseHTTPRequestHandler):
             raise RequestError(413,"body_too_large")
         return size
 
-    def _json(self):
-        size = self._length(required=True)
+    def _json(self, data):
         content_type = self._one_header("Content-Type") or ""
         if content_type.partition(";")[0].strip().lower() != "application/json":
             raise RequestError(415,"json_required")
         try:
-            data = self.rfile.read(size)
-            if len(data) != size:
-                raise ValueError("incomplete")
             obj = json.loads(data.decode("utf-8"),object_pairs_hook=_unique,
                              parse_constant=_reject_constant)
         except (UnicodeError,ValueError,RecursionError) as exc:
@@ -164,6 +176,31 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,UnicodeError) as exc:
             raise RequestError(400,"invalid_query") from exc
 
+    def _ledger_result(self, ledger, route, path, raw, device):
+        if route == "/checkpoint":
+            obj = self._json(raw)
+            if set(obj) != {"epoch"}:
+                raise RequestError(400, "invalid_checkpoint")
+            result = ledger.checkpoint(device, obj["epoch"])
+            return 200, {**result, "lineage": self.server.lineage}
+        if route == "/events":
+            result = ledger.submit(device, self._json(raw))
+            return (200 if result["replayed"] else 201), result
+        if route == "/sync":
+            return 200, ledger.sync(device, *self._sync_arguments(path.query))
+        obj = self._json(raw)
+        if set(obj) != {"epoch", "through"}:
+            raise RequestError(400, "invalid_ack")
+        return 200, ledger.ack(device, obj["epoch"], obj["through"])
+
+    def _pair_result(self, route, raw):
+        key = "invitation" if route == "/pair/claim" else "claim"
+        obj = self._json(raw)
+        if set(obj) != {key}:
+            raise RequestError(400, "invalid_pairing_body")
+        controller = self.server.pairing
+        return 200, controller.claim(obj[key]) if key == "invitation" else controller.finish(obj[key])
+
     def _dispatch(self):
         try:
             self._boundary()
@@ -173,7 +210,11 @@ class Handler(BaseHTTPRequestHandler):
             if path.scheme or path.netloc or path.fragment:
                 raise RequestError(404,"path_unknown")
             route = path.path[len(PREFIX):]
-            expected = {"/health":"GET","/events":"POST","/sync":"GET","/sync/ack":"POST"}.get(route)
+            routes = {"/health":"GET","/events":"POST","/sync":"GET","/sync/ack":"POST","/checkpoint":"POST"}
+            pairing = self.server.pairing
+            if pairing is not None:
+                routes.update({"/pair/claim":"POST","/pair/finish":"POST"})
+            expected = routes.get(route)
             if expected is None:
                 raise RequestError(404,"path_unknown")
             if self.command != expected:
@@ -181,23 +222,29 @@ class Handler(BaseHTTPRequestHandler):
             if route != "/sync" and path.query:
                 raise RequestError(400,"invalid_query")
             ledger = self.server.ledger
+            if self.server.recoverable and self._one_header("X-Amadeus-Record-Class") not in (None, "synthetic-fixture"):
+                raise RequestError(403, "fixture_data_only")
             if self.command == "GET" and self._length():
                 raise RequestError(400,"body_not_allowed")
             if route == "/health":
                 status, result = 200, {"epoch":ledger.epoch,"mode":"synthetic-loopback"}
             else:
-                device = self._device()
-                if route == "/events":
-                    result = ledger.submit(device,self._json())
-                    status = 200 if result["replayed"] else 201
-                elif route == "/sync":
-                    status, result = 200, ledger.sync(device,*self._sync_arguments(path.query))
+                # Closing a Windows socket with unread POST bytes can reset
+                # the connection before the client receives its 401.
+                raw = b""
+                if self.command == "POST":
+                    size = self._length(required=True)
+                    raw = self.rfile.read(size)
+                    if len(raw) != size:
+                        raise RequestError(400, "incomplete_body")
+                if route in ("/pair/claim", "/pair/finish"):
+                    status, result = self._pair_result(route, raw)
                 else:
-                    obj = self._json()
-                    if set(obj) != {"epoch","through"}:
-                        raise RequestError(400,"invalid_ack")
-                    status, result = 200, ledger.ack(device,obj["epoch"],obj["through"])
-        except (RequestError,LedgerError) as exc:
+                    devices = (pairing.authorized(self._candidate(), route)
+                               if pairing is not None else nullcontext(self._device()))
+                    with devices as device:
+                        status, result = self._ledger_result(ledger, route, path, raw, device)
+        except (RequestError, LedgerError, PairingError) as exc:
             status, result = exc.status, {"error":exc.code}
         except TimeoutError:
             status, result = 408, {"error":"request_timeout"}
@@ -218,21 +265,49 @@ class RunningLab:
     port: int
     epoch: str
     tokens: dict[str, str]
+    _revoked: set
+    pair: object = None
+    pairing: PairingController | None = None
+
+    @property
+    def lineage(self):
+        return self.pair.cluster_id if self.pair else self.epoch
+
+    def revoke(self, device):
+        if device not in DEVICES:
+            raise ValueError("unknown fixture")
+        if self.pairing is not None:
+            self.pairing.revoke(device)
+        elif self.pair:
+            self.pair.revoke(device)
+        self._revoked.add(device)
 
 
 @contextmanager
-def running_lab():
+def running_lab(*, clock=monotonic, pair=None, node=None, pairing=None, _ledger=None, _port=0):
     """Start the serial HTTP and its SQLite connection on the same worker."""
-    with TemporaryDirectory(prefix="amadeus-p9-synthetic-") as temp:
+    if pairing is not None and (not isinstance(pairing, PairingController) or pair is not None or node is not None):
+        raise ValueError("explicit pairing is only enabled for the isolated single-node lab")
+    if (_ledger is not None and pairing is None) or (_ledger is None and _port != 0):
+        raise ValueError("only the named recoverable workspace uses a retained ledger or requested port")
+    owner = pairing.session() if pairing is not None else nullcontext()
+    with owner, (TemporaryDirectory(prefix="amadeus-p9-synthetic-")
+                 if _ledger is None else nullcontext(None)) as temp:
         results = Queue(maxsize=1)
         def run():
             initialized = False
             try:
-                with Ledger(Path(temp)/DB_NAME) as ledger:
-                    with LabHTTP(("127.0.0.1",0),Handler) as server:
-                        tokens = {device:secrets.token_urlsafe(32) for device in DEVICES}
-                        server.ledger, server.tokens = ledger, tokens
-                        ready = RunningLab(server.server_port,ledger.epoch,dict(tokens))
+                filename = _ledger if _ledger is not None else Path(temp)/DB_NAME
+                with (pair.open(node) if pair else Ledger(filename, require_existing=_ledger is not None)) as ledger:
+                    service = ExclusiveFixtureHTTP if _ledger is not None else LabHTTP
+                    with service(("127.0.0.1", _port), Handler) as server:
+                        server.recoverable = _ledger is not None
+                        tokens = {} if pairing is not None else {device:secrets.token_urlsafe(32) for device in DEVICES}
+                        server.ledger, server.tokens, server.pairing = ledger, tokens, pairing
+                        server.lineage = pair.cluster_id if pair else ledger.epoch
+                        server.clock, server.deadline = clock, clock() + 3600
+                        server.revoked = set()
+                        ready = RunningLab(server.server_port,ledger.epoch,dict(tokens),server.revoked,pair,pairing)
                         results.put((server,ready))
                         initialized = True
                         server.serve_forever(poll_interval=.08)
@@ -250,12 +325,20 @@ def running_lab():
         finally:
             server.shutdown()
             worker.join(4)
+            if worker.is_alive():
+                raise RuntimeError("本机实验没有在时限内完成关闭。")
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--serve",action="store_true",help="keep the isolated loopback lab running in the foreground")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--serve",action="store_true",help="keep the isolated loopback lab running in the foreground")
+    mode.add_argument("--transfer", action="store_true", help="exercise both primary transfers and stale endpoints")
     args = parser.parse_args(argv)
+    if args.transfer:
+        from .p9_failover import exercise
+        print(json.dumps(exercise()), flush=True)
+        return 0
     try:
         with running_lab() as lab:
             if args.serve:

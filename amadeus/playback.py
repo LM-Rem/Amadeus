@@ -103,11 +103,17 @@ class Speaker:
             self.drained.clear()
             return self.ticket
 
-    def cancel_report(self, ticket):
+    def cancel_report(self, ticket, *, include_stopped=False):
         """Atomically snapshot completed blocks and cancel; never report old tickets."""
         with self.condition:
-            receipts = frozenset(self.drained) if ticket is self.ticket and not ticket.is_set() else None
+            valid = ticket is self.ticket and (include_stopped or not ticket.is_set())
+            receipts = frozenset(self.drained) if valid else None
             return self.cancel(), receipts
+
+    def drained_for(self, ticket):
+        """A stopped producer retains its receipts until the ticket is replaced."""
+        with self.condition:
+            return frozenset(self.drained) if ticket is self.ticket else frozenset()
 
     def stop_and_wait(self, ticket, timeout):
         """Invalidate this producer and wait for the output sink to return."""

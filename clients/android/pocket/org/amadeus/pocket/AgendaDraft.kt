@@ -13,12 +13,15 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-internal data class AgendaItem(val key:String,val revision:Long,val original:String,val marker:String?)
+internal data class AgendaItem(val key:String,val revision:Long,val original:String,val marker:String?,
+                               val binding:String?=null)
 internal data class AgendaDraft(val source:AgendaItem,val due:String,val id:String,val sent:Boolean=false,
                                 val blocked:Boolean=false) {
     init { require(source.marker?.matches(Regex("[0-9a-f]{64}")) == true) }
     fun payload()=JSONObject().put("key",source.key).put("revision",source.revision)
         .put("original",source.original).put("due",due).put("source",source.marker)
+    fun probe()=JSONObject().put("revision",source.revision).put("source",source.marker)
+        .put("binding",requireNotNull(source.binding)).put("operation",id)
     companion object {
         fun new(source:AgendaItem)=AgendaDraft(source,source.original,UUID.randomUUID().toString().replace("-",""))
         fun date(text:String):String? = runCatching {
@@ -57,13 +60,15 @@ internal class AgendaDraftStore(dir:File) {
         val cipher=Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE,key(false),GCMParameterSpec(128,data,0,12))
         val row=JSONObject(String(cipher.doFinal(data,12,data.size-12),Charsets.UTF_8))
-        return AgendaDraft(AgendaItem(row.getString("key"),row.getLong("revision"),row.getString("original"),row.getString("source")),
+        val binding=row.optString("binding").takeIf { it.matches(Regex("[0-9a-f]{64}")) }
+        return AgendaDraft(AgendaItem(row.getString("key"),row.getLong("revision"),row.getString("original"),row.getString("source"),binding),
             row.getString("due"),row.getString("id"),row.getBoolean("sent"),row.getBoolean("blocked"))
     }
     fun save(draft:AgendaDraft) {
         val cipher=Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE,key(true))
         val data=draft.payload().put("id",draft.id).put("sent",draft.sent).put("blocked",draft.blocked)
+        draft.source.binding?.let { data.put("binding",it) }
         val body=cipher.doFinal(data.toString().toByteArray(Charsets.UTF_8))
         check(cipher.iv.size==12 && body.size+12<=4096)
         val out=file.startWrite()

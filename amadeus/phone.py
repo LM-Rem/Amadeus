@@ -1,5 +1,6 @@
 """Opt-in USB companion. Only a paired loopback client may use the live Session."""
 from hashlib import sha256
+import json
 import re
 import secrets
 from socketserver import StreamRequestHandler, ThreadingTCPServer
@@ -112,25 +113,99 @@ class Link:
         self.voice = None
         self.pocket = PocketChannel()
         self.voice_version = None
+        self.pc_pending = None
+        self._reset_reading()
         self.pending = None
         self.seen = {}
         self.version = 0
         self.snapshot = self.reading = ""
+        self.agenda_choices = "[]"
         self.private = True
         self.closed = False
+
+    def _reset_reading(self):
+        self.turn_id = None
+        self.blocks = ()
+        self.cursor = 0
+        self.pc_ticket = None
+        self.remote_epoch = None
+        self.issued = None
+        self.returning = None
+
+    def _collect(self, receipts):
+        while self.cursor < len(self.blocks) and self.cursor + 1 in receipts:
+            self.cursor += 1
+
+    def cancel_pc(self, *, starting=False, stop_remote=False):
+        """Freeze local receipts before a new desktop ticket replaces them."""
+        with self.lock:
+            ticket, receipts = self.outputs.speaker.cancel_report(self.pc_ticket, include_stopped=True)
+            self._collect(receipts or ())
+            self.pc_ticket = None
+            self.returning = None
+            if starting:
+                self.pc_pending = ticket
+            if starting or stop_remote:
+                self.voice_version = self.remote_epoch = None
+            return ticket
+
+    def request_return(self):
+        """An explicit PC click revokes renewal, never the old lease's stop deadline."""
+        with self.lock, self.outputs.lock:
+            if (self.outputs.pc_active or self.private or self.disabled.is_set() or self.closed
+                    or self.pc_pending or self.pending or not self.blocks):
+                return None
+            self.voice_version = self.remote_epoch = None
+            self.returning = object()
+            return self.returning
+
+    def poll_return(self, claim):
+        with self.lock, self.outputs.lock:
+            if claim is None or claim is not self.returning:
+                return None, ""
+            if not self.outputs.pc_active:
+                return None
+            self.returning = None
+            return self.resume_pc()
+
+    def resume_pc(self):
+        with self.lock, self.outputs.lock:
+            if (self.private or self.closed or self.disabled.is_set() or self.pc_pending
+                    or self.pending or not self.blocks):
+                return None, "暂无可接续的普通双语回复"
+            if not self.outputs.pc_active or self.outputs._current().device_id != "pc":
+                return None, "请先在手机停止朗读，等待播放权归还"
+            ticket = self.cancel_pc()
+            if self.cursor == len(self.blocks):
+                return None, "本轮已全部播完"
+            self.pc_ticket = ticket
+            for i in range(self.cursor, len(self.blocks)):
+                if not self.outputs.submit(ticket, i + 1, self.blocks[i]):
+                    self.cancel_pc()
+                    return None, "未能接续，请检查电脑语音"
+            return ticket, f"电脑接续 · 第 {self.cursor + 1} / {len(self.blocks)} 句"
+
+    def _remote_valid(self, epoch):
+        lease = self.outputs.core.current()
+        return (self.remote_epoch == epoch and self.voice_version == self.version
+                and lease is not None and lease.device_id == "phone" and lease.epoch == epoch)
 
     def suspend(self, *, revoke_pocket=True):
         self.disabled.set()
         with self.lock:
+            self.cancel_pc(stop_remote=True)
             self.private = True
             self.version += 1
             self.snapshot = self.reading = ""
+            self.agenda_choices = "[]"
+            self._reset_reading()
+            self.pc_pending = None
             self.voice_version = None
             self.pocket.reset(revoke=revoke_pocket)
             if self.pending:
                 self.pending[1].set()
 
-    def publish(self, chat):
+    def publish(self, chat, *, desktop_done=None):
         """Only the Session worker reads SQLite."""
         if chat.private is not None:
             self.suspend()
@@ -148,16 +223,42 @@ class Link:
         )) if source_revisions else {})
         if plans:
             lines.append("近期安排 · 北京时间\n" + "\n".join(f"{p.due}  {p.key}" for p in plans[:20]))
-        reading = ""
+        reading, blocks, turn_id = "", (), None
         if history and history[-1][2] == "done":
             try:
-                reading = pair(history[-1][1].splitlines()[0])[0]
+                lines_to_read = history[-1][1].splitlines()
+                reading = pair(lines_to_read[0])[0]
+                if len(lines_to_read) <= 8:
+                    parsed = tuple(pair(line)[0] for line in lines_to_read)
+                    if all(len(line) <= 240 for line in parsed):
+                        turn_id, = chat.store.db.execute("""SELECT id FROM turns
+                            WHERE provider=? AND status!='observation' ORDER BY seq DESC LIMIT 1""",
+                            (chat.provider.name,)).fetchone()
+                        blocks = parsed
             except (ValueError, IndexError):
                 pass
+        generation = None
+        if chat.store.archive.active:
+            generation, = chat.store.db.execute("SELECT token FROM main.backup_anchor").fetchone()
         with self.lock:
+            self.returning = None
+            if desktop_done is False:
+                reading, blocks, turn_id = "", (), None
+            if self.turn_id != turn_id or self.blocks != blocks:
+                if self.pc_ticket is not None:
+                    self.cancel_pc()
+                self._reset_reading()
+                self.turn_id, self.blocks = turn_id, blocks
+            if desktop_done is not None:
+                if desktop_done and blocks:
+                    self.pc_ticket = self.pc_pending
+                self.pc_pending = None
             self.version += 1
             self.snapshot = "\n\n".join(lines)
-            self.pocket.refresh(chat.store.archive.active,plans,sources)
+            self.agenda_choices = json.dumps(
+                [{"key": p.key, "due": p.due} for p in plans[:20]],
+                ensure_ascii=False, separators=(",", ":"))
+            self.pocket.refresh(generation,chat.provider.name,plans,sources)
             self.reading = reading
             self.private = False
 
@@ -181,6 +282,7 @@ class Link:
                 if result == "readonly" and not self.private and not self.disabled.is_set():
                     self.snapshot += "\n\n本次只读查询\n" + "".join(parts)
                     self.reading = ""
+                    self._reset_reading()
                 self.seen[key] = self.seen[key][0], result
                 self.pending = None
 
@@ -207,6 +309,12 @@ class Link:
                 if version == self.version:
                     return reply("same", self.version)
                 return reply("snapshot", self.version, self.snapshot)
+            if op == "agenda":
+                if key or text:
+                    return reply("invalid")
+                if version != self.version:
+                    return reply("stale")
+                return reply("agenda", version, self.agenda_choices)
             if op == "send":
                 if not re.fullmatch("[0-9a-f]{32}", key) or not text.strip() or len(text.encode()) > 12000:
                     return reply("invalid")
@@ -230,17 +338,42 @@ class Link:
                 if self.voice_version != self.version or not self.outputs.control(op, version):
                     return reply("stale")
                 return reply("ok", version)
-            if version != self.version:
+            if op in ("drain", "next_audio"):
+                if (not self._remote_valid(version) or text or key != str(self.cursor + 1)
+                        or self.cursor >= len(self.blocks)):
+                    return reply("stale")
+                if op == "drain":
+                    if self.issued != (version, key):
+                        return reply("stale")
+                    self.issued = None
+                    self.cursor += 1
+                    return reply("finished" if self.cursor == len(self.blocks) else "next",
+                                 version, str(self.cursor + 1))
+                line = self.blocks[self.cursor]
+            elif version != self.version:
                 return reply("stale")
-            if op == "take":
+            elif op in ("take", "take_next"):
+                if self.pc_pending or self.pending or self.returning:
+                    return reply("busy")
+                if op == "take_next" and not self.blocks:
+                    return reply("unavailable")
                 epoch = self.outputs.take()
                 if epoch:
+                    self._collect(self.outputs.speaker.drained_for(self.pc_ticket))
+                    self.pc_ticket = self.issued = None
                     self.voice_version = version
+                    if op == "take_next":
+                        if self.cursor >= len(self.blocks):
+                            self.outputs.control("release", epoch)
+                            return reply("finished")
+                        self.remote_epoch = epoch
+                        return reply("ok", epoch, str(self.cursor + 1))
                     return reply("ok", epoch)
                 return reply("busy")
-            if op != "audio" or not 0 < len(self.reading) <= 240:
+            elif op == "audio" and 0 < len(self.reading) <= 240:
+                line = self.reading
+            else:
                 return reply("unavailable")
-            line = self.reading
         if not self.voice_lock.acquire(False):
             return reply("busy")
         try:
@@ -255,7 +388,13 @@ class Link:
         finally:
             self.voice_lock.release()
         with self.lock:
-            if self.disabled.is_set() or self.closed or self.private or version != self.version:
+            if self.disabled.is_set() or self.closed or self.private:
+                return reply("stale")
+            if op == "next_audio":
+                if not self._remote_valid(version) or key != str(self.cursor + 1):
+                    return reply("stale")
+                self.issued = (version, key)
+            elif version != self.version:
                 return reply("stale")
             return reply("audio", version, audio=audio)
 

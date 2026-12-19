@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import sqlite3
@@ -28,7 +29,9 @@ class ArchiveTests(unittest.TestCase):
 
     def test_recovery_after_corrections_deletion_and_new_billing(self):
         with cli_store(self.path) as store:
-            chat = Chat(store, Mock(0), "dual")
+            # A fixed Thursday keeps "tomorrow" and "next Monday" distinct.
+            thursday = datetime(2026, 12, 17, 10, tzinfo=timezone(timedelta(hours=8)))
+            chat = Chat(store, Mock(0), "dual", clock=thursday.timestamp)
             self.say(chat, "明天有面试")
             self.say(chat, "我喜欢咖啡")
             self.say(chat, "咖啡")

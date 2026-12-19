@@ -163,9 +163,9 @@ def command(browser, directory, url, *, headless=False, position=None):
 
 
 class Avatar:
-    def __init__(self, root, output, state, private):
+    def __init__(self, root, output, state, private, *, verified_files=None):
         self.browser = find_browser()
-        self.host = AvatarHost(load_files())
+        self.host = AvatarHost(load_files() if verified_files is None else verified_files)
         self.root, self.output, self.state, self.private = root, output, state, private
         self.started = self.changed = perf_counter()
         self.affect = Affect()

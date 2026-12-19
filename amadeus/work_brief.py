@@ -31,10 +31,17 @@ def _entry(store, scope, fact):
     return None
 
 
-def recent(store, scope, now, *, private=False):
+def entries(store, scope, now, *, private=False):
     _ordinary(scope, private)
-    return tuple(entry for fact in store.memory.agenda(scope, now)[:3]
-                 if (entry := _entry(store, scope, fact)) is not None)
+    for fact in store.memory.agenda(scope, now):
+        entry = _entry(store, scope, fact)
+        if entry is not None:
+            yield entry
+
+
+def recent(store, scope, now, *, private=False):
+    from itertools import islice
+    return tuple(islice(entries(store, scope, now, private=private), 3))
 
 
 def current(store, scope, now, token, *, private=False):

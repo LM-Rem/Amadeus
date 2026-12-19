@@ -131,6 +131,8 @@ class Center:
             box.configure(state="disabled")
             if not item:
                 return
+            for title, turn_id in item.sources:
+                button(title, "center_source", turn_id)
             if item.action=="detail":
                 button("查看来源与管理","detail",item.value)
             elif item.action=="experience":

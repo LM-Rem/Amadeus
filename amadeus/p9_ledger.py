@@ -68,7 +68,8 @@ def _event_id(value):
 
 
 def _command(body):
-    if type(body) is not dict or body.get("op") not in ("put","revoke"):
+    if (type(body) is not dict or type(body.get("op")) is not str or
+            body["op"] not in ("put", "revoke")):
         raise LedgerError(400,"invalid_command")
     op = body["op"]
     fields = {"epoch","event_id","client_seq","subject","expected_revision","op"}
@@ -76,7 +77,8 @@ def _command(body):
         fields.add("payload")
     if set(body)!=fields or not _event_id(body["event_id"]):
         raise LedgerError(400,"invalid_command")
-    if body["subject"] not in SUBJECTS or not _integer(body["client_seq"],1,MAX_EVENTS):
+    if (type(body["subject"]) is not str or body["subject"] not in SUBJECTS or
+            not _integer(body["client_seq"],1,MAX_EVENTS)):
         raise LedgerError(400,"invalid_fixture")
     if not _integer(body["expected_revision"],0,MAX_EVENTS):
         raise LedgerError(400,"invalid_revision")
@@ -85,7 +87,8 @@ def _command(body):
     payload = body["payload"]
     if type(payload) is not dict or set(payload)!={"day_offset","phase"}:
         raise LedgerError(400,"invalid_fixture")
-    if not _integer(payload["day_offset"],0,31) or payload["phase"] not in PHASES:
+    if (not _integer(payload["day_offset"],0,31) or type(payload["phase"]) is not str or
+            payload["phase"] not in PHASES):
         raise LedgerError(400,"invalid_fixture")
     return payload["day_offset"],payload["phase"]
 
@@ -93,11 +96,13 @@ def _command(body):
 class Ledger:
     """Use only the service-owned temporary fixture path; no import or migration."""
 
-    def __init__(self, path):
+    def __init__(self, path, *, authority=None, require_existing=False):
         path = Path(path)
         if path.name!=DB_NAME or path.is_symlink():
             raise LedgerError(503,"not_fixture_database")
         existing = path.exists()
+        if (authority is not None or require_existing) and not existing:
+            raise LedgerError(503, "node_missing")
         if existing:
             try:
                 with closing(sqlite3.connect(path.absolute().as_uri()+"?mode=ro",uri=True)) as probe:
@@ -112,16 +117,27 @@ class Ledger:
                 path.touch(exist_ok=False)
             except FileExistsError as exc:
                 raise LedgerError(503,"not_fixture_database") from exc
-        self.db = sqlite3.connect(path,isolation_level=None,timeout=1)
+        self.db = sqlite3.connect(path.absolute().as_uri()+"?mode=rw", uri=True, isolation_level=None, timeout=2)
         self.db.row_factory = sqlite3.Row
         try:
             self.db.execute("PRAGMA foreign_keys=ON")
+            if require_existing:
+                self.db.execute("PRAGMA trusted_schema=OFF")
+                self.db.execute("PRAGMA synchronous=FULL")
+                if self.db.execute("PRAGMA journal_mode").fetchone()[0] != "delete":
+                    raise LedgerError(503, "fixture_journal_mode")
             if not existing:
                 self.db.executescript(SCHEMA)
                 self.db.execute("INSERT INTO metadata VALUES(?)",(uuid4().hex,))
                 self.db.executemany("INSERT INTO device_state(device) VALUES(?)",[(name,) for name in DEVICES])
                 self.db.commit()
             self.epoch = self.db.execute("SELECT epoch FROM metadata").fetchone()[0]
+            managed = self.db.execute("SELECT 1 FROM sqlite_master WHERE name='membership'").fetchone()
+            if bool(managed) != (authority is not None):
+                raise LedgerError(503, "authority_required")
+            self.authority = authority
+            if authority:
+                authority.attach(self.db, path)
         except BaseException:
             self.db.close()
             raise
@@ -133,10 +149,14 @@ class Ledger:
         self.db.close()
 
     @contextmanager
-    def _transaction(self):
+    def _transaction(self, device):
         self.db.execute("BEGIN IMMEDIATE")
         try:
+            if self.authority:
+                self.authority.check(self.db, self.epoch, device)
             yield
+            if self.authority:
+                self.authority.record(self.db)
             self.db.commit()
         except BaseException:
             self.db.rollback()
@@ -162,7 +182,7 @@ class Ledger:
         self._scope(device,body["epoch"])
         req, n, subject, expected, op = (body[key] for key in (
             "event_id","client_seq","subject","expected_revision","op"))
-        with self._transaction():
+        with self._transaction(device):
             previous = self.db.execute("SELECT * FROM events WHERE event_id=?",(req,)).fetchone()
             if previous is not None:
                 identity = ("device","client_seq","subject","expected_revision","op")
@@ -211,11 +231,25 @@ class Ledger:
     def _identity(row):
         return {key:row[key] for key in ("seq","subject","revision")}
 
+    def checkpoint(self, device, epoch):
+        """A restored cache may predate even the device's acknowledged deletions."""
+        self._scope(device, epoch)
+        with self._transaction(device):
+            state = self._state(device)
+            last = self.db.execute(
+                "SELECT event_id FROM events WHERE device=? AND client_seq=?",
+                (device, state["client_seq"])).fetchone()
+            retired = self.db.execute(
+                "SELECT subject FROM subjects WHERE retired=1 ORDER BY subject")
+            return {"device": device, "client_seq": state["client_seq"],
+                    "last_event_id": last[0] if last else None,
+                    "retired": [row[0] for row in retired]}
+
     def sync(self, device, epoch, after, limit):
         self._scope(device,epoch)
         if not _integer(after,0,MAX_EVENTS) or not _integer(limit,1,MAX_PAGE):
             raise LedgerError(400,"invalid_cursor")
-        with self._transaction():
+        with self._transaction(device):
             if after>self._tip():
                 raise LedgerError(409,"cursor_ahead")
             state = self._state(device)
@@ -244,7 +278,7 @@ class Ledger:
         self._scope(device,epoch)
         if not _integer(through,1,MAX_EVENTS):
             raise LedgerError(400,"invalid_ack")
-        with self._transaction():
+        with self._transaction(device):
             state = self._state(device)
             if through==state["rev_acked"]:
                 return {"acknowledged":through}

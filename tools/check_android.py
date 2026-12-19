@@ -51,6 +51,14 @@ def inspect(apk, sdk, java, linked=False, abi="arm64-v8a", pocket=False, connect
     subprocess.run([tools/"zipalign.exe","-c","-P","16","4",apk],check=True)
     manifest = subprocess.check_output([tools/"aapt2.exe","dump","badging",apk]).decode("utf-8","replace")
     app = "pocket" if pocket else "link" if linked else "preview"
+    if connected:
+        tree = subprocess.check_output([tools/"aapt2.exe","dump","xmltree",apk,
+                                        "--file","AndroidManifest.xml"]).decode("utf-8","replace")
+        entries = tree.split("E: activity ")[1:]
+        internal = [entry for entry in entries if "org.amadeus.preview.LinkActivity" in entry]
+        check(len(entries) == 2 and len(internal) == 1 and "E: intent-filter" not in internal[0]
+              and any("android:exported" in line and line.strip().endswith(("=false","0x0"))
+                      for line in internal[0].splitlines()), "Link must be an internal activity")
     launcher = "pocket.PocketActivity" if pocket else "preview.LinkActivity" if linked else "preview.MainActivity"
     check(f"package: name='org.amadeus.{app}'" in manifest,"Unexpected app id")
     check(f"launchable-activity: name='org.amadeus.{launcher}'" in manifest,"Launcher missing")
@@ -64,21 +72,25 @@ def inspect(apk, sdk, java, linked=False, abi="arm64-v8a", pocket=False, connect
         check(len(data.namelist()) == len(set(data.namelist())), "Duplicate APK members")
         dex = data.read("classes.dex")
         for name in (b"LinkActivity;", b"UsbClient;", b"LeaseWatch;"):
-            check((name in dex) == linked, "Incorrect USB variant")
+            check((name in dex) == (linked or connected), "Incorrect USB variant")
+        libs = []
         if pocket:
             check(b"org/amadeus/pocket/PocketActivity;" in dex, "Missing offline UI")
             with data.open("assets/model.gguf") as model:
                 check(stream_hash(model) == MODEL_HASH, "Wrong model")
             check(b"MIT License" in data.read("assets/llama-LICENSE") and
                   b"Apache License" in data.read("assets/Qwen-LICENSE"), "Missing license")
-            libs = ["amadeus_pocket"]
+            libs.append("amadeus_pocket")
         else:
             check(data.read("assets/greeting.pcm") == (BASE/"clients/android/private/voice/greeting.pcm").read_bytes(),
                   "Unexpected greeting")
+        if not pocket or connected:
             for name in (b"org/amadeus/preview/MainActivity;", b"org/amadeus/motion/NativeMotion;",
                          b"org/amadeus/motion/PlaybackGate;"):
                 check(name in dex, "Missing Android class")
-            libs = ["amadeus_motion","amadeus_motion_jni"]
+            libs.extend(["amadeus_motion","amadeus_motion_jni"])
+        check({name for name in data.namelist() if name.startswith("lib/") and name.endswith(".so")}
+              == {f"lib/{abi}/lib{name}.so" for name in [*libs,"c++_shared"]}, "Unexpected native libraries")
         for name in [*libs,"c++_shared"]:
             lib = data.read(f"lib/{abi}/lib{name}.so")
             check_elf(lib,183 if abi == "arm64-v8a" else 62)

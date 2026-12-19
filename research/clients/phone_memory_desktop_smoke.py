@@ -1,5 +1,5 @@
 """Exercise real Windows launcher controls without touching real phone or store."""
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import json
 from pathlib import Path
 import socket
@@ -10,13 +10,16 @@ import tkinter as tk
 from unittest.mock import patch
 
 from amadeus.desktop import Window
+from amadeus.core import Chat
 from amadeus.phone import Bridge
 from amadeus.providers import Mock
 from amadeus.session import Session
 
 
 def main():
-    with TemporaryDirectory() as tmp:
+    clock=[int(datetime(2026,12,17,10).timestamp())]
+    with TemporaryDirectory() as tmp, patch("amadeus.session.Chat",
+            side_effect=lambda *a,**kw:Chat(*a,clock=lambda:clock[0],**kw)):
         root=tk.Tk()
         root.geometry("800x560+-3000+-3000")
         session=Session(Path(tmp)/"fixture.sqlite",Mock(0))
@@ -30,7 +33,7 @@ def main():
                 root.update()
                 if issues:
                     raise issues[0]
-                if not window.busy:
+                if not window.busy and window.work_query is None:
                     return
                 sleep(.015)
             raise TimeoutError("Windows fixture")
@@ -61,6 +64,15 @@ def main():
             window.entry.insert(0,"明天有面试")
             window.send()
             wait()
+            clock[0]+=3700
+            normal.invoke()
+            wait()
+            button("开启本机建议").invoke()
+            wait()
+            assert normal["text"]=="工作 · 1"
+            button("当天再看").invoke()
+            wait()
+            assert normal["text"]=="工作" and button("撤销暂缓")
             with patch("amadeus.phone.Bridge",side_effect=lambda link:Bridge(link,0)):
                 window.enable_phone()
             button("手机").invoke()
@@ -95,6 +107,18 @@ def main():
             else:
                 raise TimeoutError("Windows did not show committed mobile change")
             assert chosen in window.log.get("1.0","end") and "手机离线改期" in window.log.get("1.0","end")
+            wait()
+            assert not any(w["text"]=="撤销暂缓" for w in descendants(root) if isinstance(w,tk.Button))
+            clock[0]+=86400
+            window._refresh_work_surface()
+            wait()
+            assert normal["text"]=="工作"
+            clock[0]+=3*86400
+            window._refresh_work_surface()
+            wait()
+            assert normal["text"]=="工作 · 1" and button("为这条起草")
+            assert any(chosen in w["text"] for w in descendants(window.work.cards) if isinstance(w,tk.Label))
+            print("Pocket revision cleared the live hold; quiet on original date, new date card verified")
             button("停止 Pocket 同步").invoke()
             root.update()
             assert not window.bridge.link.pocket.code

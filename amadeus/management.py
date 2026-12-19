@@ -16,6 +16,20 @@ class Row:
     action: str
     value: object
     seq: int
+    sources: tuple = ()
+
+
+def source_text(store, scope, turn_id):
+    # A deleted turn's numeric sequence can be reused. Resolve by stable ID.
+    row = store.db.execute("""
+        SELECT t.seq, et.recorded, t.question, t.answer, t.status,
+               EXISTS(SELECT 1 FROM pictures p WHERE p.turn=t.id)
+        FROM turns t LEFT JOIN episode_time et ON et.turn=t.id
+        WHERE t.provider=? AND t.id=? AND t.status='done'""", (scope, turn_id)).fetchone()
+    if not row:
+        raise ValueError("原文已删除或不属于当前模式，请刷新。")
+    e = Episode(*row)
+    return f"对话 #{e.seq}   ·   {e.when()}\n\n你\n{e.question}\n\nAmadeus\n{e.answer}"
 
 
 @dataclass(frozen=True)
@@ -51,7 +65,7 @@ def conversations(store, scope, query, before):
 def revisions(store, scope, query, before):
     hidden = store.memory.hidden(scope)
     rows = store.db.execute("""
-        SELECT f.revision,f.name,f.value,f.recorded,t.seq,t.question,x.due,
+        SELECT f.revision,f.name,f.value,f.recorded,t.seq,t.question,x.due,t.id,
             (SELECT n.recorded FROM facts n WHERE n.scope=f.scope AND n.name=f.name
              AND n.revision>f.revision ORDER BY n.revision LIMIT 1)
         FROM facts f LEFT JOIN extraction x ON x.revision=f.revision
@@ -63,7 +77,7 @@ def revisions(store, scope, query, before):
     def stamp(at):
         return datetime.fromtimestamp(at,ZONE).strftime("%Y-%m-%d %H:%M")
 
-    for rev, key, value, at, seq, question, due, until in rows:
+    for rev, key, value, at, seq, question, due, turn_id, until in rows:
         state = "历史" if until is not None else "当前"
         if key in hidden:
             state += " · 已暂停"
@@ -72,7 +86,8 @@ def revisions(store, scope, query, before):
         detail = f"{state}   ·   修订 #{rev}\n{period}（北京时间）\n\n{key}\n{value}"
         if due:
             detail += "\n计划日期  " + due
-        yield Row(f"{state}   {key}   ·   #{rev}",detail+"\n\n来源\n"+source,"detail",key,rev)
+        links = (("核对原文", turn_id),) if turn_id else ()
+        yield Row(f"{state}   {key}   ·   #{rev}",detail+"\n\n来源\n"+source,"detail",key,rev,links)
 
 
 def graph(db, scope, query, before):
@@ -109,7 +124,10 @@ def experiential_directory(store, scope, query, before):
                   f"最新记录时间 {when}（北京时间）\n"
                   f"从这条原始记录起，现保留 {item.records} 条经历或更正。\n\n"
                   "点击「打开经历时间线」核对原文和更正。标签相同并不证明是同一事件。")
-        yield Row(f"{item.label}   ·   #{item.latest_seq}",detail,"experience",item.label,item.latest_seq)
+        links = [("最早原文", item.first_id)]
+        if item.latest_seq != item.first_seq:
+            links.append(("最新原文", item.latest_id))
+        yield Row(f"{item.label}   ·   #{item.latest_seq}",detail,"experience",item.label,item.latest_seq,tuple(links))
 
 
 def page(store, scope, persona, section="timeline", query="", before=None):

@@ -39,11 +39,11 @@ BG, PANEL, FG, MUTED, GOLD, RED = "#101317", "#1D232A", "#F3EEE8", "#BAC3CC", "#
 FONT = "Microsoft YaHei UI"
 LOCAL_WAIT = "等本机答复 · Esc 停止"
 WORK_WRITES = frozenset(("send","picture","correct","mute","erase","forget","private","pocket_apply",
-                         "work_enable","work_dismiss"))
+                         "work_enable","work_dismiss","work_defer"))
 
 
 class Window:
-    def __init__(self, root, session, style="F1", *, live2d=False, qwen_voice=None, companion=False, voice_lab=False):
+    def __init__(self, root, session, style="F1", *, live2d=False, qwen_voice=None, companion=False, voice_lab=False, installed_preview=None):
         self.root, self.session = root, session
         self.session.notify_speech_complete = True
         self.bridge = None
@@ -77,7 +77,7 @@ class Window:
         output = None
         if session.motion:
             try:
-                output = Output(Controller(), prefer_wasapi=live2d and not qwen_voice)
+                output = Output(installed_preview[2] if installed_preview else Controller(), prefer_wasapi=live2d and not qwen_voice)
             except (OSError, AttributeError, ValueError):
                 session.motion = False
         if live2d:
@@ -85,11 +85,14 @@ class Window:
                 self.avatar_problem = "表现控制器未加载，请运行 python tools/build_motion.py。"
             else:
                 try:
-                    self.avatar = Avatar(root, output, self.activity, lambda: self.private)
+                    self.avatar = (Avatar(root, output, self.activity, lambda: self.private, verified_files=installed_preview[0])
+                                   if installed_preview else Avatar(root, output, self.activity, lambda: self.private))
                 except (OSError, ValueError):
                     self.avatar_problem = "角色资源或浏览器未就绪，仍可对话和朗读。参见 Live2D 使用说明。"
         options = {"sink":output} if output else {}
         def fixed():
+            if installed_preview:
+                return JapaneseVoice(style, model_dir=installed_preview[1])
             return JapaneseVoice(style, allow_cancel=True) if self.voice_lab else JapaneseVoice(style)
         def fallback_notice():
             session.events.put(("voice_fallback", style))
@@ -210,22 +213,25 @@ class Window:
         link = Link(self.session, self.speaker)
         self.bridge = Bridge(link)
         self.session.link = link
+        self.resume_btn.configure(text="接续朗读")
+        self.update_resume()
         self.session.request("link")
 
         def pairing():
             if self.private:
                 return
             win = self.dialog("手机连接 · 仅限可信 USB")
-            win.geometry("510x385")
-            tk.Label(win,text="Link 联机连接码（近期普通对话、安排及发送）",bg=BG,fg=MUTED).pack(anchor="w")
+            win.geometry("530x435")
+            tk.Label(win,text="联机对话与朗读  ·  Link 连接码",bg=BG,fg=GOLD).pack(anchor="w")
+            tk.Label(win,text="查看电脑近期对话、发送普通消息、核对日期和接管朗读。",bg=BG,fg=MUTED).pack(anchor="w")
             field=tk.Entry(win,fg=FG,readonlybackground=PANEL,relief="flat")
             field.insert(0,link.code)
             field.configure(state="readonly")
             field.pack(fill="x",pady=(3,16))
-            tk.Label(win,text="Pocket 记忆同步",bg=BG,fg=GOLD).pack(anchor="w")
+            tk.Label(win,text="连接电脑记忆  ·  Pocket 同步码",bg=BG,fg=GOLD).pack(anchor="w")
             tk.Label(win,wraplength=465,justify="left",bg=BG,fg=FG,text=
-               "连接版 Pocket 仅在普通模式前台自动传回手机最近的已完成原文，并查看电脑的近期安排。"
-               "两者使用不同码。电脑原文和私密内容不发送。首次需启用电脑同机加密备份。").pack(anchor="w",pady=6)
+               "用于手机普通对话同步和改期草稿。连接后会上传手机最近的普通已完成对话，"
+               "仅返回电脑近期安排。需要同机加密备份。切换页面后请使用对应的码重新连接。").pack(anchor="w",pady=6)
             with link.lock:
                 old_code = link.pocket.code
             status=tk.StringVar(value=old_code or "未开启")
@@ -245,7 +251,7 @@ class Window:
             self.button(win,"开启 Pocket 同步",enable).pack(fill="x",pady=3)
             self.button(win,"停止 Pocket 同步",disable).pack(fill="x",pady=3)
             self.button(win,"打开备份设置",lambda:(win.destroy(),self.start("center",("system","",None)))).pack(fill="x",pady=3)
-            tk.Label(win,text="切入私密或关闭桌面即撤销。",bg=BG,fg=MUTED).pack(anchor="w")
+            tk.Label(win,text="切入私密即暂停共享并撤销 Pocket 码。关闭桌面后两码均失效。",bg=BG,fg=MUTED).pack(anchor="w")
 
         self.button(self.top, "手机", pairing).pack(side="right", padx=4)
 
@@ -447,7 +453,8 @@ class Window:
             self.close_readiness()
             if self.readiness_btn:
                 self.readiness_btn.configure(state="disabled")
-        self.ticket = self.speaker.cancel()
+        self.ticket = (self.bridge.link.cancel_pc(starting=action == "send") if self.bridge
+                       else self.speaker.cancel())
         self.busy, self.stopped, self.index = True, False, 0
         self.resume.reset(action == "send" and self.session.provider.name in ("mock", "ollama")
                           and self.voiced.get() and not self.private and not self.bridge)
@@ -494,16 +501,37 @@ class Window:
 
     def mute(self):
         if not self.voiced.get():
-            self.speaker.cancel()
+            if self.bridge:
+                self.bridge.link.cancel_pc()
+            else:
+                self.speaker.cancel()
             self.resume.reset()
-            self.update_resume()
+        self.update_resume()
 
     def update_resume(self):
-        allowed = self.resume.paused and not self.busy and not self.private and not self.bridge and self.voiced.get()
+        allowed = (self.bridge or self.resume.paused) and not self.busy and not self.private and self.voiced.get()
         self.resume_btn.configure(state="normal" if allowed else "disabled")
 
     def resume_speech(self):
-        if self.busy or self.private or self.bridge or not self.voiced.get():
+        if self.busy or self.private or self.recorder or not self.voiced.get():
+            return
+        if self.bridge:
+            link = self.bridge.link
+            claim = link.request_return()
+            def resume_when_stopped():
+                if self.busy or self.private or self.recorder or not self.voiced.get():
+                    return
+                result = link.poll_return(claim) if claim else link.resume_pc()
+                if result is None:
+                    self.status.set("等待手机停止并归还播放权…")
+                    self.root.after(80, resume_when_stopped)
+                    return
+                ticket, message = result
+                if ticket is not None:
+                    self.ticket = ticket
+                if message:
+                    self.status.set(message)
+            resume_when_stopped()
             return
         blocks = self.resume.take()
         if blocks:
@@ -526,7 +554,10 @@ class Window:
             self.recorder.finish(cancel=True)
         if self.stop_event:
             self.stop_event.set()
-        if not self.busy and not self.private and not self.bridge and self.voiced.get():
+        if self.bridge:
+            self.ticket = self.bridge.link.cancel_pc(stop_remote=True)
+            self.resume.reset()
+        elif not self.busy and not self.private and self.voiced.get():
             self.ticket, receipts = self.speaker.cancel_report(self.ticket)
             self.resume.pause(receipts)
         else:
@@ -543,7 +574,7 @@ class Window:
         if self.entry.get():
             self.status.set("请先处理输入框中的草稿")
             return "break"
-        self.ticket = self.speaker.cancel()
+        self.ticket = self.bridge.link.cancel_pc() if self.bridge else self.speaker.cancel()
         self.resume.reset()
         self.update_resume()
         self.recorder = HoldRecorder(lambda name, value: self.session.events.put((name, value)))
@@ -729,6 +760,9 @@ class Window:
             self.pending_local_draft = None
             self._clear_wait_notice()
             self.answer(value.strip())
+            if self.bridge and not self.voiced.get():
+                # Muted lines still occupy their original position in the shared reply.
+                self.index += 1
             if self.voiced.get() and not self.private:
                 output = self.bridge.link.outputs if self.bridge else self.speaker
                 text = pair(value)[0]
@@ -780,6 +814,18 @@ class Window:
             if not self.center or not self.center.win.winfo_exists():
                 self.center = Center(self)
             self.center.display(value)
+        elif kind == "center_source" and not self.private and not self.stopped:
+            if self.center and self.center.win.winfo_exists():
+                parent = self.center.win
+                win = tk.Toplevel(parent, bg=BG, padx=15, pady=12)
+                win.title("核对原文 · 历史说法")
+                win.geometry("660x485")
+                win.transient(parent)
+                win.grab_set()
+                win.bind("<Escape>", lambda _: win.destroy())
+                win.bind("<Destroy>", lambda e: parent.grab_set()
+                         if e.widget is win and parent.winfo_exists() else None)
+                self.show_report(win, value)
         elif kind == "pocket_plan" and not self.private and not self.stopped:
             if self.center and self.center.win.winfo_exists():
                 self.center.import_preview(*value)

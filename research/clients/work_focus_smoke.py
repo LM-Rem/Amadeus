@@ -107,6 +107,21 @@ def run():
                         idle()
                         assert badge()=="工作 · 1"
                         assert "面试" not in badge() and len(buttons("为这条起草")) == 1
+                        click("当天再看")
+                        idle()
+                        assert badge()=="工作" and not buttons("为这条起草")
+                        click("撤销暂缓")
+                        idle()
+                        assert badge()=="工作 · 1"
+                        click("一小时后再看")
+                        idle()
+                        assert badge()=="工作" and buttons("撤销暂缓")
+                        clock[0]+=3600
+                        ui._refresh_work_surface()
+                        idle()
+                        assert badge()=="工作 · 1" and not buttons("撤销暂缓")
+                        observations.append("defer to due date, undo, hour hold and revalidation OK")
+                        print(observations[-1],flush=True)
                         click("为这条起草")
                         editor=next(w for w in children(ui.work.brief) if isinstance(w,tk.Text))
                         editor.insert("end","会前测试自填内容。")

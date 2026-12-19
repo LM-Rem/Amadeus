@@ -4,7 +4,7 @@ import unittest
 from amadeus.core import Chat, Store
 from amadeus.episodes import ACK
 from amadeus.extraction import ZONE
-from amadeus.management import PAGE, page
+from amadeus.management import PAGE, page, source_text
 from amadeus.providers import Mock
 
 
@@ -33,6 +33,9 @@ class EpisodeCatalogTests(unittest.TestCase):
         rows=self.listings("ＰＨＡ").rows
         self.assertEqual(len(rows),1)
         item=rows[0]
+        first, latest = item.sources
+        self.assertIn("合成原文内容甲", source_text(self.store, "mock", first[1]))
+        self.assertIn("更正的原文", source_text(self.store, "mock", latest[1]))
         self.assertEqual((item.action,item.value,item.seq),("experience","alpha_灯",3))
         self.assertIn("原始经历 #1",item.text)
         self.assertIn("最新保留记录 #3",item.text)

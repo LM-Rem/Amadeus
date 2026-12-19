@@ -9,6 +9,7 @@ import tkinter as tk
 
 from amadeus.core import Store
 from amadeus.desktop import Window
+from amadeus.phone import Bridge
 from amadeus.playback import Speaker, output
 from amadeus.providers import Mock
 from amadeus.session import Session
@@ -27,7 +28,7 @@ class Replies(Mock):
         emit("最初は飛行機です。｜第一是飞机。\n次は鉄道です。｜第二是铁路。\n")
 
 
-def main(device=False):
+def main(device=False, linked=False):
     provider = Replies(0)
     played, second, finished = [], Event(), Event()
     generated = []
@@ -61,6 +62,9 @@ def main(device=False):
         with patch("amadeus.desktop.Speaker",lambda notify,_factory,**kwargs: Speaker(notify,ActualVoice,sink,**kwargs)):
             session=Session(path,provider)
             window=Window(root,session)
+            if linked:
+                with patch("amadeus.phone.Bridge", lambda link: Bridge(link, 0)):
+                    window.enable_phone()
 
             def wait_until(predicate):
                 end=monotonic()+(22 if device else 5)
@@ -80,13 +84,18 @@ def main(device=False):
                 window.voiced.set(True)
                 send()
                 wait_until(lambda: second.is_set() and not window.busy)
-                assert window.resume_btn["state"]=="disabled"
+                if linked:
+                    assert window.resume_btn["text"]=="接续朗读"
+                else:
+                    assert window.resume_btn["state"]=="disabled"
                 if device:
                     sleep(.16)
                 root.event_generate("<Escape>")
                 # Withdrawn Tk has no focus; call the real bound handler as well.
                 if not window.resume.paused:
                     window.stop()
+                if linked:
+                    assert window.bridge.link.cursor==1
                 assert window.resume_btn["state"]=="normal"
                 window.resume_btn.invoke()
                 wait_until(finished.is_set)
@@ -98,6 +107,8 @@ def main(device=False):
                 assert window.resume_btn["state"]=="disabled"
             finally:
                 window.close()
+                if window.bridge:
+                    window.bridge.close()
                 window.speaker.close()
                 session.worker.join(5)
         store=Store(path)
@@ -111,5 +122,7 @@ if __name__=="__main__":
     import argparse
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device",action="store_true")
-    main(parser.parse_args().device)
+    parser.add_argument("--linked",action="store_true")
+    options=parser.parse_args()
+    main(options.device, options.linked)
 

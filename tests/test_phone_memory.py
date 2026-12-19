@@ -65,6 +65,8 @@ class PocketConnectionTest(unittest.TestCase):
                 code=link.authorize_pocket()
                 self.assertTrue(code and code!=link.code)
                 self.assertEqual(wire(code,"sync")[0],"denied")
+                self.assertEqual(wire(code,"agenda")[0],"denied")
+                self.assertEqual(wire(code,"take_next")[0],"denied")
                 state,version,body=wire(code,"pocket_view")
                 self.assertEqual(state,"pocket_state")
                 self.assertEqual([x["key"] for x in json.loads(body)["agenda"]],["面试"])
@@ -78,6 +80,19 @@ class PocketConnectionTest(unittest.TestCase):
                 edit={"key":plan["key"],"revision":plan["revision"],"original":plan["due"],
                       "due":(date.fromisoformat(plan["due"])+timedelta(days=2)).isoformat(),"source":plan["source"]}
                 ident="5"*32
+                probe=dict(revision=plan["revision"], source=plan["source"],
+                           binding=plan["binding"], operation=ident)
+                def inspect_draft(code, number):
+                    key=f"{number:032x}"
+                    self.assertEqual(wire(code,"pocket_check",ident=key,obj=probe)[0],"pending")
+                    for _ in range(100):
+                        outcome=wire(code,"pocket_result",ident=key)[0]
+                        if outcome!="pending":
+                            return outcome
+                        sleep(.02)
+                    self.fail("No read-only receipt")
+                self.assertEqual(wire(code,"pocket_check",ident=ident,obj=edit)[0],"invalid")
+                self.assertEqual(inspect_draft(code,11),"current")
                 self.assertEqual(wire(code,"pocket_plan",ident=ident,obj=edit)[0],"pending")
                 for _ in range(100):
                     if wire(code,"pocket_result",ident=ident)[0]=="applied":
@@ -87,7 +102,11 @@ class PocketConnectionTest(unittest.TestCase):
                 else:
                     self.fail("No projected date change after actual ledger commit")
                 self.assertEqual(wire(code,"pocket_plan",ident=ident,obj=edit)[0],"applied")
+                code=link.authorize_pocket()
+                self.assertEqual(wire(code,"pocket_result",ident=ident)[0],"unknown")
+                self.assertEqual(inspect_draft(code,12),"confirmed")
                 action("forget","面试")
+                self.assertEqual(inspect_draft(code,13),"retired")
                 new,ver,body=wire(code,"pocket_view",version)
                 self.assertEqual((new,json.loads(body)),("pocket_state",{"agenda":[]}))
                 self.assertGreater(ver,version)

@@ -8,7 +8,7 @@ from threading import Event
 
 from . import mobile_agenda, pocket_import
 
-OPS = frozenset(("pocket_view","pocket_put","pocket_plan","pocket_result"))
+OPS = frozenset(("pocket_view","pocket_put","pocket_plan","pocket_result","pocket_check"))
 
 
 class PocketChannel:
@@ -48,12 +48,15 @@ class PocketChannel:
         self.version += 1
         self.backup = False
 
-    def refresh(self, backup, agenda, sources):
-        self.backup = bool(backup)
+    def refresh(self, generation, scope, agenda, sources):
+        self.backup = bool(generation)
         # Limited read-only projection, not the ordinary conversation snapshot.
-        filtered = [{"due":p.due,"key":p.key,"revision":p.revision,
-                     "source":mobile_agenda.marker(sources[p.revision])}
-                    for p in agenda[:12] if sources.get(p.revision)]
+        filtered = []
+        for p in agenda[:12]:
+            if generation and sources.get(p.revision):
+                source = mobile_agenda.marker(sources[p.revision])
+                filtered.append({"due":p.due, "key":p.key, "revision":p.revision, "source":source,
+                                 "binding":mobile_agenda.binding(generation, scope, p.revision, source)})
         state = json.dumps({"agenda":filtered},ensure_ascii=False,separators=(",",":"))
         if state != self.state:
             self.version += 1
@@ -86,7 +89,9 @@ class PocketChannel:
         if self.pending:
             return respond("busy")
         try:
-            if op == "pocket_plan":
+            if op == "pocket_check":
+                turns = mobile_agenda.parse_probe(text)
+            elif op == "pocket_plan":
                 turns = mobile_agenda.parse(text)
             else:
                 turns = pocket_import.parse(b'{"format":"amadeus-pocket-history-v1","turns":['+data+b']}')
@@ -117,6 +122,8 @@ class PocketChannel:
                     outcome = "locked"
                 elif not chat.store.archive.active:
                     outcome = "backup"
+                elif isinstance(turns,mobile_agenda.Probe):
+                    outcome = mobile_agenda.check(chat, turns)
                 elif isinstance(turns,mobile_agenda.Proposal):
                     outcome = mobile_agenda.apply(chat,key,turns)
                 else:

@@ -108,7 +108,11 @@ class Session:
                 if not stop.is_set():
                     self.events.put(("work_surface",(generation,deadline,view,agenda,draft_token,draft_ok)))
                 continue
-            if action not in ("send", "phone", "phone_pocket", "link"):
+            if action == "phone_pocket":
+                if self.link:
+                    self.link.pocket.apply(self.link,chat,value)
+                continue
+            if action not in ("send", "phone", "link"):
                 chat.project_focus = None
             previous, last_opening = last_opening, None
             if action == "exit":
@@ -119,13 +123,10 @@ class Session:
                 except Exception:
                     self.events.put(("phone_error", None))
                 continue
-            if action == "phone_pocket":
-                if self.link:
-                    self.link.pocket.apply(self.link,chat,value)
-                continue
             if action == "link":
                 self.link.publish(chat)
                 continue
+            desktop_done = False if action == "send" else None
             try:
                 if action == "send":
                     def display(piece):
@@ -135,8 +136,9 @@ class Session:
                     if not stop.is_set():
                         options = {"prepare_voice":prepare_voice} if prepare_voice is not None and chat.private is None else {}
                         state = chat.send(value, display, cancelled=stop, **options)
-                        if (self.notify_speech_complete and state == "done" and chat.private is None
-                                and chat.recollection is None and not stop.is_set()):
+                        desktop_done = (state == "done" and chat.private is None
+                                        and chat.recollection is None and not stop.is_set())
+                        if self.notify_speech_complete and desktop_done:
                             self.events.put(("speech_complete", None))
                         if state == "done" and chat.recollection and not stop.is_set():
                             self.events.put(("recall_sources", chat.recollection.notes()))
@@ -153,11 +155,15 @@ class Session:
                 elif action == "work_brief":
                     text = work_brief.render(store, scope, int(chat.clock()), value)
                     self.events.put(("work_brief", (value,text)))
-                elif action in ("work_peek","work_enable","work_dismiss","work_source"):
+                elif action in ("work_peek","work_enable","work_dismiss","work_source","work_defer"):
                     try:
                         now = int(chat.clock())
                         if action == "work_enable":
                             work_inbox.set_enabled(store, scope, value)
+                        elif action == "work_defer":
+                            mode, token = value
+                            if not work_inbox.defer(store, scope, now, token, mode):
+                                raise ValueError("安排或暂缓时间已变化，请刷新。")
                         elif action == "work_dismiss" and not work_inbox.dismiss(store, scope, now, value):
                             raise ValueError("建议已变化，请刷新。")
                         view = work_inbox.inspect(store, scope, now)
@@ -182,6 +188,12 @@ class Session:
                             self.events.put(("pocket_merged",pocket_import.apply(store,value)))
                     except (ValueError, OSError) as exc:
                         raise Refused(str(exc) if isinstance(exc,ValueError) else "无法读取本机交接文件。") from exc
+                elif action == "center_source":
+                    try:
+                        text = management.source_text(store, scope, value)
+                    except ValueError as exc:
+                        raise Refused(str(exc)) from exc
+                    self.events.put(("center_source", text))
                 elif action == "center":
                     try:
                         snapshot = management.page(store,scope,chat.card["version"],*(value or ()))
@@ -360,7 +372,7 @@ class Session:
                 self.events.put(("error", "操作失败，请检查本地文件、模型或依赖。"))
             finally:
                 if self.link and action in ("send", "picture", "private", "erase", "forget", "correct", "mute", "maintenance"):
-                    self.link.publish(chat)
+                    self.link.publish(chat, desktop_done=desktop_done)
                     if action in ("private", "erase", "forget") and chat.private is None:
                         self.link.disabled.clear()
                 if action in ("followup", "draft_followup", "rehearse_followup"):

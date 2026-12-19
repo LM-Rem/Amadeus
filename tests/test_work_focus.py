@@ -11,6 +11,91 @@ from amadeus.providers import Mock
 
 
 class FocusTest(unittest.TestCase):
+    def test_hold_restart_undo_quiet_expiry_and_prune(self):
+        store = Store(self.path)
+        now = self.now + 3600
+        with closing(store.db):
+            work_inbox.set_enabled(store,"mock",True)
+            self.say(store,"明天有面试")
+            card = work_inbox.inspect(store,"mock",now)
+            self.assertTrue(card.can_wait_day and card.can_wait_hour)
+            with self.assertRaises(Refused):
+                work_inbox.defer(store,"mock",now,card.token,"day",private=True)
+            self.assertFalse(work_inbox.defer(store,"ollama",now,card.token,"day"))
+            self.assertTrue(work_inbox.defer(store,"mock",now,card.token,"day"))
+            self.assertFalse(work_inbox.defer(store,"mock",now,card.token,"hour"))
+        store = Store(self.path)
+        with closing(store.db):
+            view = lambda t: work_inbox.inspect(store,"mock",t)
+            self.assertFalse(view(now).has_item)
+            hold, = view(now).holds
+            self.assertEqual(day_at(hold.until).isoformat(),card.agenda.due)
+            self.assertEqual(view(self.now+36000).holds,())
+            self.assertTrue(work_inbox.defer(store,"mock",now,hold.token,"undo"))
+            self.assertEqual(view(now).token,card.token)
+            self.assertTrue(work_inbox.defer(store,"mock",now,card.token,"hour"))
+            self.assertFalse(work_inbox.defer(store,"mock",now,hold.token,"undo"))
+            self.assertFalse(view(now+3599).has_item)
+            self.assertEqual(view(now+3600).token,card.token)
+            self.assertTrue(work_inbox.defer(store,"mock",now+3600,card.token,"day"))
+            today = view(now+86400)
+            self.assertEqual(today.token,card.token)
+            self.assertFalse(today.can_wait_day)
+            self.assertFalse(work_inbox.defer(store,"mock",now+86400,today.token,"day"))
+            self.assertTrue(work_inbox.defer(store,"mock",now+86400,today.token,"hour"))
+            store.memory.forget("mock","面试")
+            self.assertFalse(store.db.execute("SELECT * FROM work_inbox_holds").fetchall())
+            self.assertFalse(view(now+86400).has_item)
+
+    def test_pause_survives_revision_and_disable_clears_hold(self):
+        store = Store(self.path)
+        with closing(store.db):
+            work_inbox.set_enabled(store,"mock",True)
+            self.say(store,"今天有面试")
+            self.say(store,"别再问面试了")
+            self.say(store,"面试改到明天")
+            now = self.now+3600
+            self.assertFalse(work_inbox.inspect(store,"mock",now).has_item)
+            self.say(store,"可以继续问面试了",now)
+            now += 3600
+            card = work_inbox.inspect(store,"mock",now)
+            self.assertTrue(work_inbox.defer(store,"mock",now,card.token,"hour"))
+            work_inbox.set_enabled(store,"mock",False)
+            self.assertFalse(work_inbox.inspect(store,"mock",now).holds)
+            work_inbox.set_enabled(store,"mock",True)
+            self.assertEqual(work_inbox.inspect(store,"mock",now).token,card.token)
+
+    def test_held_first_three_do_not_block_fourth(self):
+        store = Store(self.path)
+        with closing(store.db):
+            work_inbox.set_enabled(store,"mock",True)
+            for key in ("面试","会议","考试","答辩"):
+                self.say(store,"明天有"+key)
+            now = self.now+3600
+            for count in range(4):
+                view = work_inbox.inspect(store,"mock",now)
+                self.assertEqual(len(view.holds),count)
+                self.assertTrue(work_inbox.defer(store,"mock",now,view.token,"day"))
+            self.assertFalse(work_inbox.inspect(store,"mock",now).has_item)
+
+    def test_fallback_thread_cannot_bypass_deferred_or_rescheduled_agenda(self):
+        store = Store(self.path)
+        with closing(store.db):
+            work_inbox.set_enabled(store,"mock",True)
+            self.say(store,"我准备整理相册")
+            self.say(store,"我准备整理面试资料")
+            self.say(store,"明天有面试")
+            now = self.now+3600
+            card = work_inbox.inspect(store,"mock",now)
+            self.assertTrue(work_inbox.defer(store,"mock",now,card.token,"day"))
+            fallback = work_inbox.inspect(store,"mock",now)
+            self.assertEqual(fallback.candidate.topic,"相册")
+            self.assertTrue(work_inbox.dismiss(store,"mock",now,fallback.token))
+            self.say(store,"面试改到后天",now)
+            self.assertFalse(work_inbox.inspect(store,"mock",now+3600).has_item)
+            self.say(store,"面试取消了",now+3600)
+            self.assertFalse(work_inbox.inspect(store,"mock",now+7200).has_item)
+
     def setUp(self):
         self.tmp = TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

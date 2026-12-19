@@ -1,14 +1,37 @@
+import json
 import socket
 import struct
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
+from threading import Event
 import unittest
 
 from amadeus.phone import Bridge, Link, Outputs
 from amadeus.playback import Speaker
 from amadeus.providers import Mock
 from amadeus.session import Session
+
+
+class Samples:
+    def __len__(self):
+        return 2
+
+    def __mul__(self, factor):
+        return self
+
+    def astype(self, kind):
+        return self
+
+    def tobytes(self):
+        return bytes(4)
+
+
+class FixtureVoice:
+    rate = 44100
+
+    def generate(self, line):
+        return Samples()
 
 
 class LinkTest(unittest.TestCase):
@@ -50,9 +73,124 @@ class LinkTest(unittest.TestCase):
         with socket.create_connection(self.bridge.server_address, 3) as sock, sock.makefile("rb") as src:
             sock.sendall(struct.pack(">I", len(command)) + command)
             message = src.read(int.from_bytes(src.read(4), "big")).decode()
-            self.assertEqual(src.read(4), bytes(4))
             status, version, body = message.split("\t", 2)
+            size = int.from_bytes(src.read(4), "big")
+            self.assertEqual(size, 4 if status == "audio" else 0)
+            self.assertEqual(len(src.read(size)), size)
             return status, int(version), body
+
+    def prepare_voice(self):
+        self.session.provider.stream = lambda messages, emit: emit("朝だよ。｜早上好。\n昼だよ。｜中午好。\n夜だよ。｜晚上好。")
+        self.link.voice_factory = FixtureVoice
+        self.speaker.factory = FixtureVoice
+        self.speaker.sink = lambda *_: None
+        ticket = self.link.cancel_pc(starting=True)
+        self.act("send", "分三段打招呼")
+        self.assertEqual(len(self.link.blocks), 3)
+        return ticket, self.call("sync")[1]
+
+    def test_duplex_resume_only_drained_sentences(self):
+        ticket, version = self.prepare_voice()
+        second = Event()
+        played = []
+        def sink(samples, rate, stop):
+            played.append("pc")
+            if len(played) == 2:
+                second.set()
+                stop.wait(4)
+        self.speaker.sink = sink
+        for i, line in enumerate(self.link.blocks, 1):
+            self.assertTrue(self.link.outputs.submit(ticket, i, line))
+        self.assertTrue(second.wait(3))
+        status, epoch, position = self.call("take_next", version)
+        self.assertEqual((status, position), ("ok","2"))
+        self.assertTrue(ticket.is_set())
+        self.assertIsNone(self.link.resume_pc()[0])
+        self.assertEqual(self.call("drain",epoch,"2")[0], "stale")
+        self.assertEqual(self.call("next_audio",epoch,"3")[0], "stale")
+        self.assertEqual(self.call("next_audio",epoch,"2")[0], "audio")
+        self.assertEqual(self.call("drain",epoch,"2"), ("next",epoch,"3"))
+        self.assertEqual(self.call("drain",epoch,"2")[0], "stale")
+        self.assertEqual(self.call("next_audio",epoch,"3")[0], "audio")
+        self.assertEqual(self.call("release",epoch)[0], "ok")
+        self.assertEqual(self.call("drain",epoch,"3")[0], "stale")
+        resumed, _ = self.link.resume_pc()
+        self.assertIsNotNone(resumed)
+        for _ in range(100):
+            if self.speaker.drained_for(resumed):
+                break
+            time.sleep(.01)
+        self.assertEqual(self.speaker.drained_for(resumed), {3})
+        self.assertEqual(len(played), 3)
+        self.assertEqual(self.call("take_next",version)[0], "finished")
+        self.assertTrue(self.link.outputs.pc_active)
+        self.assertEqual(self.act("center")["center"].turn_count, 1)
+
+    def test_interrupted_and_expired_audio_never_advances(self):
+        _, version = self.prepare_voice()
+        _, epoch, _ = self.call("take_next",version)
+        self.assertEqual(self.call("next_audio",epoch,"1")[0],"audio")
+        self.assertEqual(self.call("release",epoch)[0],"ok")
+        _, newer, pos = self.call("take_next",version)
+        self.assertEqual(pos, "1")
+        self.assertEqual(self.call("drain",epoch,"1")[0],"stale")
+        for i in ("1","2","3"):
+            self.assertEqual(self.call("next_audio",newer,i)[0],"audio")
+            self.assertEqual(self.call("drain",newer,i)[0],"finished" if i=="3" else "next")
+        self.assertEqual(self.call("release",newer)[0],"ok")
+        self.assertEqual(self.call("take_next",version)[0],"finished")
+        self.act("private")
+        self.assertFalse(self.link.blocks)
+        self.assertEqual(self.call("next_audio",newer,"1")[0],"locked")
+
+    def test_new_turn_rejects_issued_receipt(self):
+        _, version = self.prepare_voice()
+        _, epoch, _ = self.call("take_next",version)
+        self.assertEqual(self.call("next_audio",epoch,"1")[0],"audio")
+        self.act("send", "换一个话题")
+        self.assertEqual(self.call("drain",epoch,"1")[0],"stale")
+        self.assertEqual(self.link.cursor,0)
+        self.assertEqual(self.call("beat",epoch)[0],"stale")
+
+    def test_return_waits_for_stop_and_is_cancelable(self):
+        _, version = self.prepare_voice()
+        _, epoch, _ = self.call("take_next",version)
+        self.assertEqual(self.call("next_audio",epoch,"1")[0],"audio")
+        self.assertEqual(self.call("drain",epoch,"1")[0],"next")
+        claim = self.link.request_return()
+        self.assertIsNotNone(claim)
+        self.assertIsNone(self.link.poll_return(claim))
+        self.assertEqual(self.call("beat",epoch)[0],"stale")
+        self.assertIsNone(self.link.poll_return(claim))
+        self.assertEqual(self.call("release",epoch)[0],"ok")
+        self.assertEqual(self.call("take_next",version)[0],"busy")
+        ticket, _ = self.link.poll_return(claim)
+        self.assertIsNotNone(ticket)
+        for _ in range(100):
+            if 3 in self.speaker.drained_for(ticket):
+                break
+            time.sleep(.01)
+        self.assertEqual(self.speaker.drained_for(ticket), {2,3})
+        self.assertEqual(self.link.poll_return(claim),(None,""))
+        self.act("send","另一轮")
+        version = self.call("sync")[1]
+        _, epoch, _ = self.call("take_next",version)
+        claim = self.link.request_return()
+        self.link.cancel_pc(stop_remote=True)
+        self.assertEqual(self.call("release",epoch)[0],"ok")
+        self.assertEqual(self.link.poll_return(claim),(None,""))
+
+    def test_delete_during_remote_synthesis_rejects_late_clip(self):
+        self.act("send","明天有面试")
+        _, epoch, _ = self.call("take_next",self.call("sync")[1])
+        class WithdrawDuringSynthesis(FixtureVoice):
+            def generate(voice, line):
+                self.act("forget","面试")
+                return Samples()
+        self.link.voice_factory = WithdrawDuringSynthesis
+        self.assertEqual(self.call("next_audio",epoch,"1")[0],"stale")
+        self.assertEqual(self.call("drain",epoch,"1")[0],"stale")
+        self.assertFalse(self.link.blocks)
 
     def wait(self, op, status, **kwargs):
         for _ in range(100):
@@ -82,6 +220,36 @@ class LinkTest(unittest.TestCase):
         self.assertEqual(self.call("sync", rev)[2], "")
         self.assertEqual(self.call(*send)[0], "done")
         self.assertEqual(self.call("sync")[2], "")
+
+    def test_agenda_choices_are_versioned_and_scoped(self):
+        self.act("send","明天有面试")
+        old = self.call("sync")[1]
+        self.assertEqual(self.call("agenda",old,code="wrong")[0],"denied")
+        self.assertEqual(self.call("agenda",old,text="面试")[0],"invalid")
+        status, version, data = self.call("agenda",old)
+        self.assertEqual((status,version),("agenda",old))
+        item, = json.loads(data)
+        self.assertEqual(set(item),{"key","due"})
+        self.assertEqual(item["key"],"面试")
+        self.act("send","面试改到后天")
+        self.assertEqual(self.call("agenda",old)[0],"stale")
+        new = self.call("sync")[1]
+        updated, = json.loads(self.call("agenda",new)[2])
+        self.assertNotEqual(updated["due"],item["due"])
+        self.assertEqual(self.call("send",old,"e"*32,"面试原定哪天，现在呢？")[0],"stale")
+        self.assertEqual(self.call("send",new,"f"*32,"面试原定哪天，现在呢？")[0],"pending")
+        self.wait("result","done",key="f"*32)
+        self.assertEqual(len(self.link.blocks),2)
+        self.assertIn(item["due"],self.link.blocks[0])
+        self.assertIn(updated["due"],self.link.blocks[1])
+        self.act("mute",("面试",True))
+        self.assertEqual(self.call("agenda",self.call("sync")[1])[2],"[]")
+        self.act("private")
+        self.assertEqual(self.call("agenda",new)[0],"locked")
+        self.act("private")
+        self.act("forget","面试")
+        self.assertEqual(self.call("agenda",self.call("sync")[1])[2],"[]")
+        self.assertNotIn("面试",self.call("sync")[2])
 
     def test_isolation(self):
         self.assertEqual(self.call("sync", code="wrong"), ("denied", 0, ""))

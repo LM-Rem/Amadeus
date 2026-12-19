@@ -112,6 +112,8 @@ class PocketActivity : Activity() {
     private lateinit var sync: PocketSync
     private lateinit var connection: Button
     private lateinit var draftButton: Button
+    private var linkedChat: Button? = null
+    private var sharing = false
     private lateinit var sharedAgenda: TextView
     private var foreground = false
     private lateinit var history: LinearLayout
@@ -173,17 +175,37 @@ class PocketActivity : Activity() {
             }
             top.addView(this)
         }
+        val actions = row()
+        if (checkSelfPermission(android.Manifest.permission.INTERNET) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            linkedChat = Button(this).apply {
+                text = "联机对话与朗读"
+                setTextColor(GOLD)
+                setOnClickListener {
+                    if (!this@PocketActivity.foreground || privateMode || job != 0L || unreadable || pendingExport != null) return@setOnClickListener
+                    sync.stop()
+                    startActivity(Intent().setClassName(packageName, "org.amadeus.preview.LinkActivity"))
+                }
+                actions.addView(this, LinearLayout.LayoutParams(0,-2,1f))
+            }
+        }
         export = Button(this).apply {
             text = "导出手机对话"
             setOnClickListener { chooseExport() }
-            row().addView(this)
+            actions.addView(this)
         }
         connection = Button(this).apply { text = "连接电脑记忆" }
-        sharedAgenda = label("",13f,GOLD)
+        sharedAgenda = label("",13f,GOLD).apply {
+            maxLines = 5
+            movementMethod = android.text.method.ScrollingMovementMethod.getInstance()
+            isVerticalScrollBarEnabled = true
+        }
         sync = PocketSync(this,{ if (foreground && !privateMode && !unreadable) turns else null }) { text, connected ->
+            val changed = connected != sharing
+            sharing = connected
             connection.text = if (connected) "断开电脑记忆" else "连接电脑记忆"
             sharedAgenda.text = text
             sharedAgenda.visibility = if (sync.available && text.isNotEmpty() && !privateMode) View.VISIBLE else View.GONE
+            if (changed) controls()
         }
         connection.setOnClickListener { sync.toggle() }
         draftButton = Button(this).apply {
@@ -245,12 +267,14 @@ class PocketActivity : Activity() {
         input.isEnabled = job == 0L
         connection.isEnabled = !privateMode && !unreadable
         draftButton.isEnabled = !privateMode && !unreadable
+        linkedChat?.isEnabled = !privateMode && !unreadable && job == 0L && pendingExport == null
         export.isEnabled = canExport() && pendingExport == null
         status.text = when {
             unreadable -> "记录无法读取，已阻止覆盖。可切换私密或清空"
             file == null -> "首次准备模型 · 约需 500 MB 可用空间"
             job != 0L -> "正在手机上思考…"
             privateMode -> "私密 · 离开页面即清空，不写入记录"
+            sharing -> "本机回答 · 普通对话同步中，切到联机页会断开同步"
             else -> "离线 · 仅在手机加密保留最近 30 轮"
         }
     }

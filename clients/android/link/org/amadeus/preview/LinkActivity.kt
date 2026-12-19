@@ -1,5 +1,6 @@
 package org.amadeus.preview
 
+import android.app.AlertDialog
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -12,6 +13,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import org.amadeus.motion.NativeMotion
+import org.json.JSONArray
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.UUID
@@ -28,6 +30,11 @@ class LinkActivity : MainActivity() {
     private lateinit var draft: EditText
     private lateinit var send: Button
     private lateinit var connect: Button
+    private lateinit var resume: Button
+    private lateinit var dates: Button
+    private var choice: AlertDialog? = null
+    private var fetchingDates = false
+    private var sentence = 0
     private var client: UsbClient? = null
     private var version = 0L
     private var pending = ""
@@ -47,6 +54,19 @@ class LinkActivity : MainActivity() {
         stop.setOnClickListener { finishClip("已停止") }
 
         fun row() = LinearLayout(this).also { layout.addView(it, LinearLayout.LayoutParams(-1,-2)) }
+        val actions = row()
+        if (packageName == "org.amadeus.pocket") {
+            actions.addView(Button(this).apply {
+                text = "返回手机对话"
+                setOnClickListener { disconnect("已停止共享"); finish() }
+            }, LinearLayout.LayoutParams(0,-2,1f))
+        }
+        dates = Button(this).apply {
+            text = "核对日期"
+            isEnabled = false
+            setOnClickListener { chooseDate() }
+            actions.addView(this, LinearLayout.LayoutParams(0,-2,1f))
+        }
         val pairing = row()
         code = EditText(this).apply {
             hint = "电脑端 16 位连接码"
@@ -77,6 +97,12 @@ class LinkActivity : MainActivity() {
                     poll(peer)
                 }
             }
+            pairing.addView(this)
+        }
+        resume = Button(this).apply {
+            text = "接续朗读"
+            isEnabled = false
+            setOnClickListener { resumeReading() }
             pairing.addView(this)
         }
         transcript = TextView(this).apply {
@@ -114,10 +140,15 @@ class LinkActivity : MainActivity() {
         send.isEnabled = online && !sending && pending.isEmpty()
         draft.isEnabled = !sending && pending.isEmpty()
         play.isEnabled = send.isEnabled && !loading && epoch == 0L
+        resume.isEnabled = play.isEnabled
+        dates.isEnabled = play.isEnabled && !fetchingDates
         stop.isEnabled = loading || epoch != 0L
     }
 
     private fun disconnect(reason: String) {
+        choice?.dismiss()
+        choice = null
+        fetchingDates = false
         finishClip(reason)
         client = null
         code.isEnabled = true
@@ -145,6 +176,8 @@ class LinkActivity : MainActivity() {
                         return@post
                     }
                     if (update.status == "snapshot" && update.version > version) {
+                        choice?.dismiss()
+                        choice = null
                         if (epoch != 0L || loading) finishClip("记录已更新")
                         version = update.version
                         transcript.text = update.text.ifBlank { "已连接，开始聊天吧。" }
@@ -174,9 +207,63 @@ class LinkActivity : MainActivity() {
         }.start()
     }
 
-    private fun submit() {
+    private fun chooseDate() {
         val peer = client ?: return
-        val text = draft.text.toString().trim()
+        val base = version
+        if (draft.text.isNotEmpty()) {
+            notice = "请先处理输入框里的草稿"
+            status.text = notice
+            return
+        }
+        fetchingDates = true
+        controls()
+        Thread {
+            val plans = runCatching {
+                val response = peer.call("agenda",base,"","")
+                check(response.status == "agenda" && response.version == base)
+                val items = JSONArray(response.text)
+                check(items.length() <= 20)
+                (0 until items.length()).map {
+                    val row = items.getJSONObject(it)
+                    val key = row.getString("key")
+                    val due = java.time.LocalDate.parse(row.getString("due"))
+                    check(key.matches(Regex("[\\p{L}\\p{N}_-]{1,32}")))
+                    key to "$due  $key"
+                }
+            }.getOrNull()
+            ui.post {
+                if (client !== peer) return@post
+                fetchingDates = false
+                controls()
+                if (version != base || !dates.isEnabled || draft.text.isNotEmpty()) return@post
+                if (plans.isNullOrEmpty()) {
+                    notice = if (plans == null) "无法核对，请刷新电脑连接" else "暂无可核对的近期安排"
+                    status.text = notice
+                    return@post
+                }
+                choice = AlertDialog.Builder(this).setTitle("选择要核对的电脑安排")
+                    .setItems(plans.map { it.second }.toTypedArray()) { _, index ->
+                        if (client !== peer || version != base) return@setItems
+                        val question = plans[index].first + "原定哪天，现在呢？"
+                        choice = AlertDialog.Builder(this).setTitle("向电脑核对日期")
+                            .setMessage("$question\n将作为普通对话保存在电脑。")
+                            .setNegativeButton("取消",null)
+                            .setPositiveButton("发送问题") { _, _ ->
+                                if (client === peer && version == base && draft.text.isEmpty()) submit(question)
+                            }.create().secureShow()
+                    }.setNegativeButton("取消",null).create().secureShow()
+            }
+        }.start()
+    }
+
+    private fun AlertDialog.secureShow() = apply {
+        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        show()
+    }
+
+    private fun submit(question: String? = null) {
+        val peer = client ?: return
+        val text = question ?: draft.text.toString().trim()
         if (!send.isEnabled || text.isEmpty()) return
         if (text.toByteArray().size > 12000) {
             status.text = "消息过长"
@@ -204,7 +291,91 @@ class LinkActivity : MainActivity() {
         }.start()
     }
 
+    private fun resumeReading() {
+        val peer = client ?: return
+        val base = version
+        val job = ++attempt
+        loading = true
+        notice = ""
+        controls()
+        status.text = "等待电脑停止朗读…"
+        Thread {
+            val sent = now()
+            val lease = try { peer.call("take_next",base,"","") } catch (_: Exception) { null }
+            ui.post {
+                val number = lease?.text?.toIntOrNull()
+                if (job != attempt || client !== peer || version != base) {
+                    if (lease?.status == "ok") release(peer,lease.version)
+                    return@post
+                }
+                if (lease?.status != "ok" || number == null || number !in 1..8 ||
+                    !watch.grant(lease.version,sent,now())) {
+                    if (lease?.status == "ok") release(peer,lease.version)
+                    notice = when (lease?.status) {
+                        "finished" -> "本轮已全部播完"
+                        "busy" -> "暂时无法接管，请稍后再试"
+                        else -> "暂无可接续的普通双语回复"
+                    }
+                    finishClip(notice)
+                    return@post
+                }
+                epoch = lease.version
+                beat(peer,job,lease.version)
+                nextAudio(peer,job,lease.version,number)
+            }
+        }.start()
+    }
+
+    private fun nextAudio(peer: UsbClient, job: Int, generation: Long, number: Int) {
+        sentence = number
+        loading = true
+        controls()
+        status.text = "正在准备第 ${number} 句…"
+        Thread {
+            try {
+                val answer = peer.call("next_audio",generation,number.toString(),"")
+                check(answer.status == "audio" && answer.version == generation && answer.audio.isNotEmpty())
+                val data = ShortArray(answer.audio.size/2)
+                ByteBuffer.wrap(answer.audio).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(data)
+                val curve = requireNotNull(NativeMotion.envelope(FloatArray(data.size) { data[it]/32768f },44100))
+                ui.post {
+                    if (job != attempt || client !== peer || epoch != generation) return@post
+                    if (!validAudio()) return@post finishClip("播放权已失效")
+                    loading = false
+                    startRemote(data,curve,generation)
+                    if (epoch == generation) status.text = "接续朗读 · 第 ${number} 句"
+                }
+            } catch (_: Exception) {
+                ui.post { if (job == attempt) finishClip("语音不可用，未确认本句") }
+            }
+        }.start()
+    }
+
+    private fun confirmSentence(peer: UsbClient, job: Int, generation: Long, number: Int) {
+        loading = true
+        controls()
+        status.text = "核对播放进度…"
+        Thread {
+            val result = try { peer.call("drain",generation,number.toString(),"") } catch (_: Exception) { null }
+            ui.post {
+                if (job != attempt || client !== peer || epoch != generation) return@post
+                when {
+                    result == null || result.version != generation || !validAudio() ->
+                        finishClip("进度待核对，接续时可能重读")
+                    result.status == "finished" -> {
+                        notice = "本轮已全部播完"
+                        finishClip(notice)
+                    }
+                    result.status == "next" && number < 8 && result.text == (number+1).toString() ->
+                        nextAudio(peer,job,generation,number+1)
+                    else -> finishClip("播放进度已失效")
+                }
+            }
+        }.start()
+    }
+
     private fun speak() {
+        notice = ""
         val peer = client ?: return
         val base = version
         val job = ++attempt
@@ -269,7 +440,13 @@ class LinkActivity : MainActivity() {
         Thread { try { peer.call("release",generation,"","") } catch (_: Exception) { } }.start()
     }
 
-    override fun stopped() {
+    override fun stopped(drained: Boolean) {
+        val peer = client
+        if (drained && peer != null && sentence > 0 && epoch != 0L) {
+            confirmSentence(peer,attempt,epoch,sentence)
+            return
+        }
+        sentence = 0
         ++attempt
         val old = epoch
         epoch = 0

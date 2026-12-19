@@ -8,13 +8,13 @@ import xml.etree.ElementTree as ET
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from amadeus.phone import PORT, Link, Bridge
+from amadeus.phone import PORT, Link, Bridge, reply
 from amadeus.playback import Speaker
 from amadeus.providers import Mock
 from amadeus.session import Session
 
 
-def run(adb, port, serial):
+def run(adb, port, serial, *, lose_receipt=False, unified=False):
     if not re.fullmatch(r"emulator-\d+",serial):
         raise ValueError("Requires disposable emulator")
     def device(*args, timeout=25):
@@ -41,10 +41,35 @@ def run(adb, port, serial):
     device("shell","am","force-stop",app)
     device("shell","am","start","-W","-n",app+"/.PocketActivity")
     show("What is 2 plus 3?",120)
+    if unified:
+        tap(show("私密"),"私密")
+        page=show("返回普通")
+        assert any(n.get("text")=="联机对话与朗读" and n["enabled"]=="false" for n in page)
+        tap(page,"在手机上提问")
+        device("shell","input","text","What%sis%s3%splus%s4?")
+        if "mInputShown=true" in device("shell","dumpsys","input_method"):
+            device("shell","input","keyevent","KEYCODE_BACK")
+        tap(show("发送"),"发送")
+        page=show("Amadeus",180)
+        assert any("What is 3 plus 4?" in n.get("text","") and n.get("class")=="android.widget.TextView"
+                   for n in page)
+        assert any(n.get("text")=="发送" and n["enabled"]=="true" for n in page)
+        tap(page,"返回普通")
+        assert not any("What is 3 plus 4?" in n.get("text","") for n in show("What is 2 plus 3?"))
+        print("Unified APK: offline inference with no USB, private mode isolated",flush=True)
     with TemporaryDirectory() as tmp:
         speaker=Speaker(lambda *_:None)
         session=Session(Path(tmp)/"connected.sqlite",Mock(0))
         link=Link(session,speaker)
+        hide_receipt=lose_receipt
+        if lose_receipt:
+            handle=link.handle
+            def simulate_missing_receipt(data):
+                result=handle(data)
+                if hide_receipt and result[0].split(b"\t",1)[0] in (b"applied",b"confirmed"):
+                    return reply("unknown")
+                return result
+            link.handle=simulate_missing_receipt
         session.link=link
         def wait():
             events={}
@@ -117,17 +142,76 @@ def run(adb, port, serial):
             pair_phone()
             show("面试")
             session.request("agenda")
-            assert wait()["agenda"][0][0].due!=due
+            original=wait()["agenda"][0][0].due
+            assert original!=due
             print("Draft survived restart without automatic submission",flush=True)
             tap(show("改期草稿"),"改期草稿")
             tap(show("核对并提交"),"核对并提交")
             tap(show("确认提交"),"确认提交")
-            tap(show("电脑已确认"),"知道了")
+            if lose_receipt:
+                tap(show("尚未确认改期"),"知道了")
+                tap(show("断开电脑记忆"),"断开电脑记忆")
+                code=link.authorize_pocket()
+                hide_receipt=False
+                pair_phone()
+                show("电脑已确认上次改期，已清除本机草稿")
+                session.request("center",("facts","面试",None))
+                assert len(wait()["center"].rows)==2
+                print("Missing receipt reconciled after fresh pairing without duplicate revision",flush=True)
+            else:
+                tap(show("电脑已确认"),"知道了")
             session.request("agenda")
             assert wait()["agenda"][0][0].due==due
+            if unified:
+                tap(show("联机对话与朗读"),"联机对话与朗读")
+                page=show("返回手机对话")
+                assert not any("面试" in n.get("text","") for n in page)
+                assert any(n.get("text")=="核对日期" and n["enabled"]=="false" for n in page)
+                field=next(n for n in page if n.get("password")=="true")
+                x,y,r,b=map(int,re.findall(r"\d+",field["bounds"]))
+                device("shell","input","tap",str((x+r)//2),str((y+b)//2))
+                device("shell","input","text",link.code)
+                if "mInputShown=true" in device("shell","dumpsys","input_method"):
+                    device("shell","input","keyevent","KEYCODE_BACK")
+                tap(show("连接"),"连接")
+                tap(show("面试"),"核对日期")
+                tap(show("选择要核对的电脑安排"),due+"  面试")
+                preview=show("发送问题")
+                assert not link.seen and any("原定哪天" in n.get("text","") for n in preview)
+                tap(preview,"发送问题")
+                page=show("现在定在")
+                assert len(link.blocks)==2 and original in link.blocks[0] and due in link.blocks[1]
+                tap(page,"接续朗读")
+                end=time.monotonic()+90
+                while time.monotonic()<end:
+                    if link.cursor==2 and link.outputs.pc_active:
+                        break
+                    time.sleep(.1)
+                assert link.cursor==2 and link.outputs.pc_active
+                tap(show("本轮已全部播完"),"返回手机对话")
+                page=show("连接电脑记忆")
+                assert not any("现在定在" in n.get("text","") for n in page)
+                assert len(link.seen)==1
+                print("Same APK: separate Link authorization, two verified dates read, lease returned",flush=True)
+                pair_phone()
+                show("面试")
+            # Keep a second encrypted draft offline while its PC source disappears.
+            tap(show("改期草稿"),"改期草稿")
+            page=show("选一项安排留作草稿")
+            tap(page,"面试 · "+due)
+            tap(show("保存草稿"),"保存草稿")
+            tap(show("草稿已加密保存"),"知道了")
+            tap(show("断开电脑记忆"),"断开电脑记忆")
             session.request("forget","面试")
             wait()
+            tap(show("改期草稿"),"改期草稿")
+            tap(show("关闭"),"关闭")
+            pair_phone()
+            show("电脑原安排已撤回，已清除本机草稿")
             assert not any("面试" in n.get("text","") for n in show("暂无"))
+            tap(show("改期草稿"),"改期草稿")
+            tap(show("先连接电脑"),"知道了")
+            print("Offline draft removed after verified PC withdrawal on reconnect",flush=True)
             tap(show("私密"),"私密")
             private=show("返回普通")
             assert not any(n.get("text")=="连接电脑记忆" and n["enabled"]=="true" for n in private)
@@ -147,6 +231,8 @@ if __name__=="__main__":
     cli.add_argument("--adb",default=r"D:\Code\AndroidSDK\platform-tools\adb.exe")
     cli.add_argument("--port",type=int,required=True)
     cli.add_argument("--serial",required=True)
+    cli.add_argument("--lose-receipt",action="store_true")
+    cli.add_argument("--unified",action="store_true")
     args=cli.parse_args()
-    run(args.adb,args.port,args.serial)
+    run(args.adb,args.port,args.serial,lose_receipt=args.lose_receipt,unified=args.unified)
 

@@ -8,6 +8,18 @@
 
 |记录|分支|执行方|范围|
 |---|---|---|---|
+|[2026-12-20 · P9 本机授权与撤销故障恢复](2026-12-20-40-p9-restart.md)|feat/plan-history|Dot 子代理|P9 持久试验授权、故障重启与资料门禁|
+|[2026-12-20 · 已安装 Windows 便携预览交付验收](2026-12-20-39-installed-live2d.md)|feat/plan-history|Dot 子代理|P11 实际本机 Gemma/F1/Live2D、版本与档案隔离|
+|[2026-12-20 · P9 临时设备配对与能力撤销](2026-12-20-38-p9-device-pairing.md)|feat/plan-history|Dot 子代理|P9 Windows 许可、Android 设备与凭据时效|
+|[2026-12-19 · Android P9 恢复与主权接续](2026-12-19-37-p9-android-recovery.md)|feat/plan-history|Dot 子代理|P9 Android 合成草稿、撤销与切换|
+|[2026-12-19 · Windows 预览发行与真 Android 合成接续](2026-12-19-36-product-delivery.md)|feat/plan-history|Dot 子代理|P11 Windows 安装回退、P9 Android 合成链路|
+|[2026-12-19 · 双端改期冲突处理](2026-12-19-35-pocket-conflict.md)|feat/plan-history|Codex|P9/P10 手机与电脑分别改期|
+|[2026-12-19 · 日程跟进与改期失效](2026-12-19-34-agenda-followup.md)|feat/plan-history|Codex|日程主动跟进和撤回|
+|[2026-12-19 · 手机统一入口](2026-12-19-33-pocket-link.md)|feat/plan-history|Codex|P10 同包离线、改期和联机语音|
+|[2026-12-19 · 联机语音接续](2026-12-19-32-link-resume.md)|feat/plan-history|Codex|P4/P9 联机播放交接|
+|[2026-12-19 · Pocket 草稿对账](2026-12-19-31-pocket-reconcile.md)|feat/plan-history|Codex|P9/P10 真实连接版重连、撤销与改期|
+|[2026-12-19 · 单主迁移与回退](2026-12-19-30-primary-transfer.md)|feat/plan-history|Codex|P9 冻结、恢复与回退|
+|[2026-12-19 · 双端离线同步](2026-12-19-29-offline-sync.md)|feat/plan-history|Codex|P9 离线队列、撤销和重连|
 |[2026-12-19 · P9 单主同步回环骨架](2026-12-19-28-p9-loopback.md)|feat/plan-history|Dot 子代理|P9 回环开发、合成日程单写与撤销水位|
 |[2026-12-19 · 离线体检入口与经历目录](2026-12-19-27-build-first.md)|feat/plan-history|Dot 子代理|P11 构建预检与 P3/P6 经历目录|
 |[2026-12-19 · 原入口启动诊断与中日多轮恢复](2026-12-19-26-startup-journey.md)|feat/plan-history|Dot 子代理|P6 只读预检、P4 中日多轮与故障恢复|

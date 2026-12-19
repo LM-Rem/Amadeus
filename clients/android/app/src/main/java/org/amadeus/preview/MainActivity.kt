@@ -42,7 +42,7 @@ open class MainActivity : Activity() {
     protected lateinit var stop: Button
     protected open val linked = false
     protected open fun chatControls(layout: LinearLayout) {}
-    protected open fun stopped() {}
+    protected open fun stopped(drained: Boolean) {}
     protected open fun validAudio() = true
     protected fun pauseAudio() {
         try { active?.pause() } catch (_: IllegalStateException) { }
@@ -166,7 +166,7 @@ open class MainActivity : Activity() {
         }
     }
 
-    protected fun finishClip(message: String) {
+    protected fun finishClip(message: String, drained: Boolean = false) {
         gate.stop()
         val track = active
         active = null
@@ -182,7 +182,7 @@ open class MainActivity : Activity() {
         if (linked) {
             pcm = ShortArray(0)
             curve = FloatArray(0)
-            stopped()
+            stopped(drained && track != null && validAudio())
         }
     }
 
@@ -202,9 +202,9 @@ open class MainActivity : Activity() {
         val track = active ?: return
         val pos = track.playbackHeadPosition
         when {
-            pos >= pcm.size -> finishClip("播放结束")
             SystemClock.elapsedRealtime() > deadline -> finishClip("播放进度超时")
             !validAudio() -> finishClip("连接失效，已停播")
+            pos >= pcm.size -> finishClip("播放结束", drained = true)
             !gate.progress(SESSION,OWNER,epoch,sequence.toString(),pos*1000L/RATE) -> finishClip("播放进度异常")
         }
     }

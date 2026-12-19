@@ -128,6 +128,8 @@ class CatalogEntry:
     latest_seq: int
     recorded: int
     records: int
+    first_id: str
+    latest_id: str
 
 
 def catalog(db, scope, query, before=None, *, limit=PAGE + 1):
@@ -148,8 +150,10 @@ def catalog(db, scope, query, before=None, *, limit=PAGE + 1):
             FROM anchors a JOIN retained r ON r.label=a.label AND r.seq>=a.first_seq
             GROUP BY a.label
         )
-        SELECT e.label,e.first_seq,e.latest_seq,r.recorded,e.records
+        SELECT e.label,e.first_seq,e.latest_seq,r.recorded,e.records,first_turn.id,last_turn.id
         FROM episodes e JOIN retained r ON r.seq=e.latest_seq
+        JOIN turns first_turn ON first_turn.seq=e.first_seq
+        JOIN turns last_turn ON last_turn.seq=e.latest_seq
         WHERE e.latest_seq<? ORDER BY e.latest_seq DESC LIMIT ?
         """, (scope,*ACK.values(),needle,before or 2**63-1,limit))
     return tuple(CatalogEntry(*row) for row in rows)

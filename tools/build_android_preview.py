@@ -36,15 +36,20 @@ def build(sdk, studio, linked=False, abi="arm64-v8a", pocket=False, connected=Fa
             raise ValueError("Unexpected offline model")
     else:
         prepare()
-    sources = APP / ("pocket" if pocket else "link" if linked else "app/src/main/java")
+    modules = []
+    if pocket:
+        modules.append(APP/"pocket")
+    if linked or connected:
+        modules.append(APP/"link")
+    if not pocket or connected:
+        modules.extend([APP/"motion/src/main/java", APP/"app/src/main/java"])
     with TemporaryDirectory(dir=out) as classes:
-        if not pocket:
-            run(java_bin / "javac.exe","--release","17","-d",classes,
-                *sorted((APP/"motion/src/main/java").rglob("*.java")), *sorted(sources.rglob("*.java")))
+        java_sources = sorted(f for module in modules for f in module.rglob("*.java"))
+        if java_sources:
+            run(java_bin / "javac.exe","--release","17","-d",classes,*java_sources)
         run(java,"-cp",kotlin/"*","org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
             "-no-stdlib","-no-reflect","-jvm-target","17","-classpath",f"{classes};{platform};{stdlib}",
-            "-d",classes,*sorted(sources.rglob("*.kt")),
-            *(sorted((APP/"app/src/main/java").rglob("*.kt")) if linked else []))
+            "-d",classes,*sorted(f for module in modules for f in module.rglob("*.kt")))
         run(java_bin / "jar.exe","cf",out/"app.jar","-C",classes,".")
     run(java,"-cp",tools/"lib/d8.jar","com.android.tools.r8.D8","--min-api","30",
         "--lib",platform,"--output",out,out/"app.jar",stdlib)
@@ -52,6 +57,7 @@ def build(sdk, studio, linked=False, abi="arm64-v8a", pocket=False, connected=Fa
     native = out / abi
     run(cmake/"cmake.exe","-G","Ninja","-S",ROOT/("native/pocket" if pocket else "native/performance"),"-B",native,
         *(["-DLLAMA_SOURCE="+(BUILD/"llama.cpp-b5046").as_posix()] if pocket else []),
+        *(["-DAMADEUS_LINK="+("ON" if connected else "OFF")] if pocket else []),
         "-DCMAKE_MAKE_PROGRAM="+(cmake/"ninja.exe").as_posix(),
         "-DCMAKE_TOOLCHAIN_FILE="+(ndk/"build/cmake/android.toolchain.cmake").as_posix(),
         "-DCMAKE_BUILD_TYPE=Release","-DANDROID_ABI="+abi,"-DANDROID_PLATFORM=android-30",
@@ -66,6 +72,11 @@ def build(sdk, studio, linked=False, abi="arm64-v8a", pocket=False, connected=Fa
         manifest.find("application").set(f"{{{android}}}label","Amadeus · 离线")
         manifest.find("application/activity").set(f"{{{android}}}name","org.amadeus.pocket.PocketActivity")
     if connected:
+        manifest.find("application").set(f"{{{android}}}label","Amadeus · Pocket")
+        ET.SubElement(manifest.find("application"), "activity", {
+            f"{{{android}}}name":"org.amadeus.preview.LinkActivity",
+            f"{{{android}}}exported":"false",
+            f"{{{android}}}label":"Amadeus · 联机"})
         manifest.getroot().insert(0,ET.Element("uses-permission",{f"{{{android}}}name":"android.permission.INTERNET"}))
     if linked:
         manifest.getroot().set("package","org.amadeus.link")
@@ -88,6 +99,8 @@ def build(sdk, studio, linked=False, abi="arm64-v8a", pocket=False, connected=Fa
             apk.write(BUILD/"llama.cpp-b5046/LICENSE","assets/llama-LICENSE")
             apk.write(BUILD/"Qwen-Apache-2.0.txt","assets/Qwen-LICENSE")
             libraries = [native/"libamadeus_pocket.so"]
+            if connected:
+                libraries.extend([native/"motion/libamadeus_motion.so", native/"motion/libamadeus_motion_jni.so"])
         else:
             apk.write(APP/"private/voice/greeting.pcm","assets/greeting.pcm")
             libraries = [native/"libamadeus_motion.so",native/"libamadeus_motion_jni.so"]

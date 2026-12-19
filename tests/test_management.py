@@ -6,7 +6,7 @@ import unittest
 
 from amadeus.core import Chat, Store
 from amadeus.extraction import ZONE
-from amadeus.management import page, PAGE
+from amadeus.management import page, PAGE, source_text
 from amadeus.providers import Mock
 from amadeus.session import Session
 
@@ -45,6 +45,19 @@ class ProjectionTests(unittest.TestCase):
         self.assertFalse(self.view("timeline","面试").rows)
         self.assertEqual(self.view("system").turn_count,0)
         self.assertTrue(self.db.memory.versions("ollama","面试"))
+
+    def test_stable_source_after_delete_and_rebuild(self):
+        self.say("经历「北辰」：完成了草稿")
+        row, = self.view("episodes").rows
+        (_, original), = row.sources
+        self.assertIn("完成了草稿", source_text(self.db, "mock", original))
+        with self.assertRaises(ValueError):
+            source_text(self.db, "ollama", original)
+        self.db.timeline.erase("mock", self.db.timeline.preview("mock", 1))
+        self.say("经历「北辰」：新计划")
+        self.db.timeline.build()
+        with self.assertRaises(ValueError):
+            source_text(self.db, "mock", original)
 
     def test_graph_loses_deleted_base_even_on_reuse(self):
         self.say("经历「北辰」：完成了草稿")
@@ -99,12 +112,15 @@ class ManagementSessionTest(unittest.TestCase):
 
     def test_private_and_stale_delete(self):
         self.act("send","明天有面试")
+        source = self.act("center", ("facts",))["center"].rows[0].sources[0][1]
+        self.assertIn("明天有面试", self.act("center_source", source)["center_source"])
         key,rows,count,*_ = self.act("detail","面试")["detail"]
         previous = key,tuple(f.revision for f,_ in rows),count
         self.act("send","面试改到后天")
         self.assertIn("error",self.act("forget",previous))
         self.assertEqual(self.act("center")["center"].revision_count,2)
         self.act("private")
+        self.assertIn("error", self.act("center_source", source))
         for op,value in [("center",None),("maintenance","BACKUP"),("maintenance","verify")]:
             self.assertIn("error",self.act(op,value))
         self.act("private")

@@ -1,5 +1,7 @@
 """Ordinary-mode work rail. Suggestions and drafts are local and never sent."""
 import tkinter as tk
+from datetime import datetime
+from .extraction import ZONE
 from .desktop import BG, PANEL, FG, GOLD, MUTED
 
 
@@ -66,9 +68,17 @@ class WorkSidebar:
                 label("原文 " + "、".join("#"+str(seq) for seq in item.sources),MUTED)
             if view.has_item:
                 link("核对原文","work_source",view.token)
+                if view.can_wait_hour:
+                    link("一小时后再看","work_defer",("hour",view.token))
+                if view.can_wait_day:
+                    link("当天再看","work_defer",("day",view.token))
                 link("忽略这条","work_dismiss",view.token)
+            for hold in view.holds:
+                when = datetime.fromtimestamp(hold.until, ZONE).strftime("%m月%d日 %H:%M")
+                label(f"原文 #{hold.entry.seq} · 暂缓至北京时间 {when}",MUTED)
+                link("撤销暂缓","work_defer",("undo",hold.token))
         link("刷新建议","work_peek")
-        label("应用内展示。不会推送、提醒或发送。",MUTED)
+        label("暂缓结束后，回到窗口或刷新时再核对。静默时段不展示，不发通知。",MUTED)
         link("近期安排","agenda")
         link("记忆管理中心","center")
         link("手机原文","center",("pocket","",None))

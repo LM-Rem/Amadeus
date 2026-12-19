@@ -23,6 +23,60 @@ def marker(turn_id):
     return sha256(turn_id.encode("utf-8")).hexdigest()
 
 
+@dataclass(frozen=True)
+class Probe:
+    revision: int
+    source: str
+    binding: str
+    operation: str
+
+
+def parse_probe(text):
+    if len(text.encode()) > 384:
+        raise ValueError("Oversize agenda probe.")
+    data = json.loads(text, object_pairs_hook=unique)
+    if not isinstance(data, dict) or set(data) != {"revision", "source", "binding", "operation"}:
+        raise ValueError("Invalid probe fields.")
+    if type(data["revision"]) is not int or not 0 < data["revision"] < 2**63:
+        raise ValueError("Invalid revision.")
+    for key, length in (("binding", 64), ("source", 64), ("operation", 32)):
+        value = data[key]
+        if not isinstance(value, str) or len(value) != length or not re.fullmatch("[a-f0-9]+", value):
+            raise ValueError("Invalid probe reference.")
+    return Probe(**data)
+
+
+def binding(generation, scope, revision, source):
+    # A missing row is evidence of removal only in the original archive and scope.
+    return marker(f"pocket-agenda-v1:{generation}:{scope}:{revision}:{source}")
+
+
+def check(chat, probe):
+    scope, store = chat.provider.name, chat.store
+    if chat.private is not None or scope not in ("mock", "ollama"):
+        return "locked"
+    if not store.archive.active:
+        return "backup"
+    store.archive.check()
+    generation, = store.db.execute("SELECT token FROM main.backup_anchor").fetchone()
+    row = store.db.execute("""SELECT f.name, x.source FROM facts f
+        JOIN extraction x USING(revision) JOIN turns t ON t.id=x.source
+        WHERE f.scope=? AND f.revision=? AND t.provider=f.scope AND t.status='done'""",
+        (scope, probe.revision)).fetchone()
+    if not row or marker(row[1]) != probe.source:
+        expected = binding(generation, scope, probe.revision, probe.source)
+        return "retired" if expected == probe.binding else "unverified"
+    topic, source = row
+    if store.db.execute("""SELECT 1 FROM turns t JOIN quote_links q ON q.child=t.id
+            WHERE t.id=? AND t.provider=? AND t.status='done' AND q.parent=?""",
+            ("pocket-plan-" + probe.operation, scope, source)).fetchone():
+        return "confirmed"
+    if topic in store.memory.hidden(scope):
+        return "paused"
+    history = store.memory.plan_history(scope, topic)
+    return "current" if history and history[0].revision == probe.revision else "changed"
+
+
 def date_field(value):
     if not isinstance(value,str) or not re.fullmatch(r"\d{4}-\d\d-\d\d",value):
         raise ValueError("Date must be an absolute ISO calendar day.")

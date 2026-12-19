@@ -35,8 +35,9 @@ class Preview:
     reason: str
 
 
-def preview(store, scope, now):
-    groups = review_threads(store.db, scope, now)
+def preview(store, scope, now, *, groups=None, reserved=()):
+    if groups is None:
+        groups = review_threads(store.db, scope, now)
     preference = store.memory.versions(scope, "交流偏好")
     if preference and preference[0].value == "只倾听":
         return Preview(None, "当前选择只倾听，暂不提问。")
@@ -48,6 +49,8 @@ def preview(store, scope, now):
             continue
         anchor = state.report.anchor or state.seq
         chain = [i for i in items if i.seq >= anchor]
+        if any(key in canonical(i.text) for key in reserved for i in chain):
+            continue
         if any(key in canonical(i.text) for key in hidden for i in chain):
             continue
         if any(i.report.kind.startswith(("预计延期", "先前猜测")) for i in chain if i.seq > state.seq):

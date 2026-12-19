@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import subprocess
 from tempfile import TemporaryDirectory
+from threading import Event
 import time
 import xml.etree.ElementTree as ET
 
@@ -15,7 +16,7 @@ from amadeus.providers import Mock
 from amadeus.session import Session
 
 
-def run(adb, serial, port, provider):
+def run(adb, serial, port, provider, *, resume=False, reclaim=False):
     if not re.fullmatch(r"emulator-\d+", serial):
         raise ValueError("requires a test emulator")
 
@@ -108,6 +109,61 @@ def run(adb, serial, port, provider):
 
         link.outputs.control = observe
         try:
+            if resume:
+                stalled = False
+                check(isinstance(provider, Mock), "fixture provider required")
+                provider.stream = lambda messages, emit: emit(
+                    "今日はいい天気ね。｜今天天气不错。\n"
+                    "庭で紙飛行機を飛ばしましょう。｜我们去院子里放纸飞机吧。\n"
+                    "風の向きをよく見てから、紙飛行機の翼をゆっくり調整して、もう一度飛ばしてみて。"
+                    "｜先看看风向，慢慢调整纸飞机的机翼，再试着飞一次。")
+                second = Event()
+                calls = []
+                def silent_sink(samples, rate, stop):
+                    calls.append(len(samples))
+                    if len(calls)==2:
+                        second.set()
+                        stop.wait(70)
+                speaker.sink = silent_sink
+                ticket = link.cancel_pc(starting=True)
+                action("send", "讲讲纸飞机")
+                check(len(link.blocks)==3, "three delivered sentences")
+                nodes = connect()
+                for i,line in enumerate(link.blocks,1):
+                    check(link.outputs.submit(ticket,i,line), "PC queue")
+                check(second.wait(60), "second sentence started")
+                tap(nodes,"接续朗读")
+                deadline=time.monotonic()+80
+                while time.monotonic()<deadline:
+                    if link.cursor==2 and link.issued and link.issued[1]=="3":
+                        break
+                    time.sleep(.05)
+                else:
+                    raise AssertionError(f"missing phone receipt or third clip: {link.cursor}, {link.issued}")
+                check(ticket.is_set() and len(calls)==2 and not link.outputs.pc_active,"single owner")
+                time.sleep(.45)
+                nodes=ui()
+                check(contains(nodes,"第 3 句"),"third sentence UI")
+                claim = None
+                if reclaim:
+                    claim = link.request_return()
+                    check(claim is not None and link.poll_return(claim) is None,"return must wait")
+                else:
+                    tap(nodes,"停止")
+                for _ in range(100):
+                    if releases:
+                        break
+                    time.sleep(.03)
+                check(releases and link.cursor==2, "partial sentence not acknowledged")
+                resumed, _ = link.poll_return(claim) if reclaim else link.resume_pc()
+                check(resumed is not None, "PC resumed")
+                for _ in range(600):
+                    if speaker.drained_for(resumed):
+                        break
+                    time.sleep(.05)
+                check(speaker.drained_for(resumed)=={3} and len(calls)==3,"PC only needed third sentence")
+                print("PC drained 1, Android drained 2, Android interrupted 3, PC drained only 3",flush=True)
+                return
             action("send", "明天有面试")
             action("memory")
             nodes = connect()
@@ -179,12 +235,15 @@ if __name__ == "__main__":
     parser.add_argument("--serial", required=True)
     parser.add_argument("--port", type=int, default=5037)
     parser.add_argument("--gemma", action="store_true")
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--reclaim", action="store_true")
     options = parser.parse_args()
     service = LocalOllama() if options.gemma else None
     try:
         if service and not service.start():
             raise RuntimeError("local Ollama not available")
-        run(options.adb, options.serial, options.port, Ollama(GEMMA) if service else Mock(0))
+        run(options.adb, options.serial, options.port, Ollama(GEMMA) if service else Mock(0),
+            resume=options.resume or options.reclaim, reclaim=options.reclaim)
     finally:
         if service:
             service.close()

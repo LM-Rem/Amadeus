@@ -36,7 +36,7 @@ public final class UsbClient {
         if (request.length > 12500) throw new IOException("request size");
         try (Socket socket = new Socket()) {
             socket.connect(new InetSocketAddress("127.0.0.1", port), 900);
-            socket.setSoTimeout(op.equals("audio") ? 60000 : 1800);
+            socket.setSoTimeout(op.equals("audio") || op.equals("next_audio") ? 60000 : 1800);
             DataOutputStream out = new DataOutputStream(socket.getOutputStream());
             out.writeInt(request.length);
             out.write(request);

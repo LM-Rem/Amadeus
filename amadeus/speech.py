@@ -39,11 +39,11 @@ def spoken(line, language):
 
 
 class JapaneseVoice:
-    def __init__(self, style="F1", *, allow_cancel=False):
+    def __init__(self, style="F1", *, allow_cancel=False, model_dir=None):
         if style not in VOICES:
             raise ValueError("未知固定声")
         from supertonic import TTS
-        self.engine = TTS(model_dir=TTS_DIR, auto_download=False, intra_op_num_threads=4)
+        self.engine = TTS(model_dir=TTS_DIR if model_dir is None else model_dir, auto_download=False, intra_op_num_threads=4)
         self.style = self.engine.get_voice_style(voice_name=style)
         self.rate = self.engine.sample_rate
         self._run_options = None

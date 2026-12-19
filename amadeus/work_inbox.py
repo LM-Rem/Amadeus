@@ -6,9 +6,19 @@ from datetime import date, datetime, time, timedelta
 from .core import Refused
 from .followup import Candidate, preview
 from .extraction import ZONE, day_at
-from .threads import ALLOWED, detect
+from .threads import ALLOWED, detect, paused, review_threads
 from .timeline import canonical
-from .work_brief import Entry, recent
+from .work_brief import Entry, entries
+
+
+@dataclass(frozen=True)
+class Hold:
+    entry: Entry
+    until: int
+
+    @property
+    def token(self):
+        return (*self.entry.token, self.until)
 
 
 @dataclass(frozen=True)
@@ -20,6 +30,9 @@ class Inbox:
     agenda: Entry | None = None
     source_ids: tuple[str, ...] = ()
     valid_until: int | None = None
+    holds: tuple[Hold, ...] = ()
+    can_wait_hour: bool = False
+    can_wait_day: bool = False
 
     @property
     def has_item(self):
@@ -63,6 +76,53 @@ def set_enabled(store, scope, enabled, *, private=False):
             db.execute("INSERT OR IGNORE INTO work_inbox_preferences VALUES(?)", (scope,))
         elif _exists(db):
             db.execute("DELETE FROM work_inbox_preferences WHERE scope=?", (scope,))
+            if _has_holds(db):
+                db.execute("DELETE FROM work_inbox_holds WHERE scope=?", (scope,))
+
+
+def _has_holds(db):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='work_inbox_holds'").fetchone()
+
+
+def _midnight(day):
+    return int(datetime.combine(day, time(), ZONE).timestamp())
+
+
+def defer(store, scope, now, token, mode, *, private=False):
+    """Revalidate the live card before changing a device-local visibility bound."""
+    _local(scope, private)
+    db = store.db
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        view = inspect(store, scope, now)
+        if mode == "undo":
+            hold = next((h for h in view.holds if h.token == token), None)
+            if not hold:
+                return False
+            db.execute("DELETE FROM work_inbox_holds WHERE scope=? AND revision=? AND source=? AND until=?",
+                       (scope, *hold.token))
+            return True
+        if not view.agenda or token != view.token:
+            return False
+        if mode == "hour" and view.can_wait_hour:
+            until = now + 3600
+        elif mode == "day" and view.can_wait_day:
+            until = _midnight(date.fromisoformat(view.agenda.due))
+        else:
+            return False
+        db.execute("""CREATE TABLE IF NOT EXISTS work_inbox_holds(
+                   scope TEXT NOT NULL, revision INTEGER NOT NULL, source TEXT NOT NULL, until INTEGER NOT NULL,
+                   PRIMARY KEY(scope,revision,source))""")
+        db.execute("""CREATE TRIGGER IF NOT EXISTS work_inbox_prune_hold AFTER DELETE ON turns
+                   BEGIN DELETE FROM work_inbox_holds WHERE scope=old.provider AND source=old.id; END""")
+        db.execute("""CREATE TRIGGER IF NOT EXISTS work_inbox_replace_hold AFTER INSERT ON facts
+                   BEGIN DELETE FROM work_inbox_holds WHERE scope=new.scope AND revision IN
+                   (SELECT revision FROM facts WHERE scope=new.scope AND name=new.name AND revision<new.revision);
+                   END""")
+        db.execute("DELETE FROM work_inbox_holds WHERE scope=? AND until<=?", (scope, now))
+        db.execute("INSERT OR REPLACE INTO work_inbox_holds VALUES(?,?,?,?)",
+                   (scope, *view.agenda.token, until))
+        return True
 
 
 def _sources(db, scope, candidate):
@@ -73,7 +133,7 @@ def _sources(db, scope, candidate):
     return tuple(found[i] for i in candidate.sources) if len(found) == len(candidate.sources) else ()
 
 def _agenda_hidden(db, scope, item, now):
-    # A quiet topic is already filtered by work_brief.recent(). Respect the same
+    # A quiet topic is already filtered by work_brief.entries(). Respect the same
     # explicit spoken boundaries, and avoid resurfacing a recently discussed plan.
     source = db.execute("SELECT recorded FROM episode_time WHERE turn=?", (item.source,)).fetchone()
     if not source or now - source[0] < 3600:
@@ -120,21 +180,51 @@ def inspect(store, scope, now, *, private=False):
     window = min(now + 15 * 60, int(datetime.combine(local.date(), time(22)).timestamp()))
     today = day_at(now)
     dates = {today.isoformat(), (today+timedelta(days=1)).isoformat()}
-    for agenda in recent(store, scope, now):
-        if agenda.due not in dates or _agenda_dismissed(db, scope, agenda) or _agenda_hidden(db, scope, agenda, now):
+    holds = []
+    waiting = {(r, s): t for r, s, t in db.execute(
+        "SELECT revision,source,until FROM work_inbox_holds WHERE scope=? AND until>?",
+        (scope, now))} if _has_holds(db) else {}
+    selected = None
+    groups = review_threads(db, scope, now)
+    for agenda in entries(store, scope, now):
+        if agenda.due not in dates:
+            break
+        if selected and not waiting:
+            break
+        if selected and agenda.token not in waiting:
             continue
-        expires = int(datetime.combine(date.fromisoformat(agenda.due)+timedelta(days=1), time(), ZONE).timestamp())
-        return Inbox(True, None, "今天或明天有安排，可以先做准备。", ("agenda",str(agenda.revision),agenda.source),
-                     agenda=agenda, source_ids=(agenda.source,), valid_until=min(window,expires))
-    view = preview(store, scope, now)
+        if (paused(groups.get(canonical(agenda.key), ())) or _agenda_dismissed(db, scope, agenda)
+                or _agenda_hidden(db, scope, agenda, now)):
+            continue
+        if agenda.token in waiting:
+            holds.append(Hold(agenda, waiting.pop(agenda.token)))
+            continue
+        selected = agenda
+    held = tuple(holds)
+    if selected:
+        agenda = selected
+        due = date.fromisoformat(agenda.due)
+        expires = _midnight(due + timedelta(days=1))
+        return Inbox(True, None, "今天有安排。" if due == today else "明天有安排，可以先做准备。",
+                     ("agenda",str(agenda.revision),agenda.source), agenda=agenda, source_ids=(agenda.source,),
+                     valid_until=min(window,expires), holds=held, can_wait_day=due > today,
+                     can_wait_hour=now+3600 < expires and (due > today or local.hour < 21))
+    # A fallback thread such as "面试资料" must not bypass a deferred,
+    # dismissed or rescheduled "面试" through a different suggestion type.
+    reserved = {canonical(f.key) for f in store.memory.agenda(scope, now, include_muted=True)}
+    reserved.update(canonical(name) for name, in db.execute(
+        """SELECT DISTINCT f.name FROM facts f JOIN extraction x USING(revision)
+           WHERE f.scope=? AND f.recorded BETWEEN ? AND ? AND f.value='已取消'""",
+        (scope, now-7*86400, now)))
+    view = preview(store, scope, now, groups=groups, reserved=reserved)
     item = view.candidate
     if item is None or now - item.stamp < 3600:
-        return Inbox(True, None, view.reason)
+        return Inbox(True, None, "建议已暂缓。" if held else view.reason, holds=held)
     token = _sources(db, scope, item)
     if not token or db.execute("SELECT 1 FROM work_inbox_dismissals WHERE source=?", (token[-1],)).fetchone():
-        return Inbox(True, None, "当前没有新的建议。")
+        return Inbox(True, None, "当前没有新的建议。", holds=held)
     return Inbox(True, item, view.reason, token, source_ids=token,
-                 valid_until=min(window,item.stamp+7*86400+1))
+                 valid_until=min(window,item.stamp+7*86400+1), holds=held)
 
 
 def dismiss(store, scope, now, token, *, private=False):
