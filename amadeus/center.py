@@ -1,0 +1,167 @@
+"""Independent management window. All database work stays on the Session thread."""
+import tkinter as tk
+from tkinter import simpledialog
+from .desktop import BG, PANEL, RED, FG, GOLD, MUTED, FONT
+
+SECTIONS = {"timeline":"时间线","facts":"记忆与修订","graph":"经历图谱","system":"版本与恢复"}
+
+
+class Center:
+    def __init__(self, owner):
+        self.owner = owner
+        self.win = win = owner.dialog("Amadeus · 记忆管理中心")
+        win.geometry("960x610")
+        win.minsize(750,455)
+        self.notice = tk.StringVar()
+        self.page = None
+        self.pages = []
+        head = tk.Frame(win,bg=BG)
+        head.pack(fill="x")
+        tk.Label(head,text="记忆管理中心",bg=BG,fg=FG,font=(FONT,16,"bold")).pack(side="left")
+        self.info = tk.Label(head,bg=BG,fg=MUTED)
+        self.info.pack(side="left",padx=20)
+        owner.button(head,"返回聊天",win.destroy).pack(side="right")
+        tk.Label(win,textvariable=self.notice,bg=BG,fg=GOLD,anchor="w",wraplength=720).pack(side="bottom",fill="x",pady=8)
+        rail = tk.Frame(win,bg=BG)
+        rail.pack(side="left",fill="y",padx=(0,14),pady=12)
+        self.tabs = {}
+        for section,title in SECTIONS.items():
+            btn = owner.button(rail,title,lambda s=section:self.goto(s,"",None))
+            btn.pack(fill="x",pady=2)
+            self.tabs[section] = btn
+        tk.Frame(rail,bg=PANEL,height=2).pack(fill="x",pady=10)
+        for title,op,value in (("近期安排","agenda",None),("记忆回顾","review",("week",None)),
+                               ("日记预览","diary",None),("自然经历","threads",None),("主题管理","memory",None)):
+            owner.button(rail,title,lambda a=op,v=value:owner.start(a,v)).pack(fill="x",pady=2)
+        self.body = tk.Frame(win,bg=BG)
+        self.body.pack(side="left",expand=True,fill="both",pady=12)
+
+    def refresh(self):
+        p = self.page
+        if p and self.win.winfo_exists() and not self.owner.busy:
+            self.owner.start("center",(p.section,p.query,p.before))
+
+    def resume(self):
+        if not self.win.winfo_exists() or self.win.grab_current() not in (None,self.win):
+            return
+        self.win.grab_set()
+        if not self.owner.busy:
+            self.refresh()
+
+    def goto(self,section,query,before,history=False):
+        if self.owner.busy:
+            return
+        if not history:
+            self.pages.clear()
+        self.owner.start("center",(section,query,before))
+
+    def display(self,p):
+        self.page = p
+        for widget in self.body.winfo_children():
+            widget.destroy()
+        for name,btn in self.tabs.items():
+            btn.configure(bg=RED if name==p.section else PANEL,fg=FG if name==p.section else MUTED)
+        self.info.configure(text=f"{p.scope}   /   {p.turn_count} 轮对话   ·   {p.revision_count} 条修订")
+        self.notice.set("手动查看含已暂停记录。历史原文仅说明当时的说法。")
+        if p.section=="system":
+            self.system(p)
+            return
+        if p.section=="graph":
+            self.notice.set("仅列有双方原文的明确关联。用「关联经历「甲」「乙」：说明」建立关系。")
+        bar = tk.Frame(self.body,bg=BG)
+        bar.pack(fill="x",pady=(0,10))
+        search = tk.Entry(bar,relief="flat",bg=PANEL,fg=FG,insertbackground=FG)
+        search.insert(0,p.query)
+        search.pack(side="left",expand=True,fill="x",ipady=6)
+        search.bind("<Return>",lambda _:self.goto(p.section,search.get(),None))
+        self.owner.button(bar,"搜索",lambda:self.goto(p.section,search.get(),None)).pack(side="left",padx=5)
+        self.owner.button(bar,"全部",lambda:self.goto(p.section,"",None)).pack(side="left")
+        self.owner.button(bar,"刷新",self.refresh).pack(side="left",padx=(5,0))
+        footer = tk.Frame(self.body,bg=BG)
+        footer.pack(fill="x",side="bottom",pady=(10,0))
+        def older():
+            if not self.owner.busy:
+                self.pages.append(p.before)
+                self.goto(p.section,p.query,p.older,True)
+        def newer():
+            if not self.owner.busy and self.pages:
+                self.goto(p.section,p.query,self.pages.pop(),True)
+        if self.pages:
+            self.owner.button(footer,"上一页",newer).pack(side="left")
+        if p.older is not None:
+            self.owner.button(footer,"下一页",older).pack(side="left",padx=6)
+        pane = tk.PanedWindow(self.body,orient="horizontal",bg=BG,sashwidth=8,bd=0)
+        pane.pack(expand=True,fill="both")
+        listing = tk.Frame(pane,bg=PANEL)
+        pane.add(listing,width=310,minsize=175)
+        rows = tk.Listbox(listing,bg=PANEL,fg=FG,selectbackground=RED,relief="flat",
+                          highlightthickness=0,exportselection=False,activestyle="none")
+        scrollbar = tk.Scrollbar(listing,command=rows.yview)
+        rows.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right",fill="y")
+        rows.pack(expand=True,fill="both")
+        for item in p.rows:
+            rows.insert("end","  "+item.title.replace("\n"," "))
+        box = tk.Text(pane,wrap="char",bg=PANEL,fg=FG,relief="flat",padx=15,pady=15,spacing3=6,width=30)
+        pane.add(box,minsize=220)
+        actions = tk.Frame(footer,bg=BG)
+        actions.pack(side="right")
+        def button(title,op,value,danger=False):
+            self.owner.button(actions,title,lambda:self.owner.start(op,value),RED if danger else PANEL).pack(side="left",padx=3)
+        def select(event=None):
+            for widget in actions.winfo_children():
+                widget.destroy()
+            item = p.rows[rows.curselection()[0]] if rows.curselection() else None
+            box.configure(state="normal")
+            box.delete("1.0","end")
+            box.insert("end",item.text if item else "没有符合条件的记录。")
+            box.configure(state="disabled")
+            if not item:
+                return
+            if item.action=="detail":
+                button("查看来源与管理","detail",item.value)
+            elif item.action=="edge":
+                for key in item.value:
+                    button(key[:10],"experiences",(key,None))
+                button("删除关联…","preview",item.seq,True)
+            else:
+                if item.value.picture:
+                    button("图片副本","view_picture",item.seq)
+                button("删除原文…","preview",item.seq,True)
+        if p.rows:
+            rows.selection_set(0)
+        rows.bind("<<ListboxSelect>>",select)
+        select()
+
+    def system(self,p):
+        self.notice.set("本机备份包含所有普通模式。私密内容不入库。")
+        actions = tk.Frame(self.body,bg=BG)
+        actions.pack(side="bottom",fill="x",pady=8)
+        def export():
+            confirm = simpledialog.askstring("启用或更新同机加密备份",
+                "导出所有普通记录、图片和账本，启用增量记录。旧快照仍可能保留。输入 BACKUP 确认。",parent=self.win)
+            if confirm=="BACKUP":
+                self.owner.start("maintenance","BACKUP")
+        self.owner.button(actions,"导出加密快照",export).pack(side="left")
+        verify = self.owner.button(actions,"恢复演练",lambda:self.owner.start("maintenance","verify"))
+        verify.pack(side="left",padx=8)
+        if not p.archived:
+            verify.configure(state="disabled")
+        self.owner.button(actions,"重建原文索引",lambda:self.owner.start("maintenance","index")).pack(side="left")
+        state = "已启用同机增量备份" if p.archived else "未启用备份"
+        cards = "\n".join(f"{card}    {count} 轮" for card,count in p.card_counts) or "暂无对话"
+        body = (f"当前人格   {p.persona}\n{cards}\n\n"
+                f"账本   本月及待核预留共 {p.usage[0]/1000000:.4f} 元   ·   待核 {p.usage[1]} 项\n"
+                "此窗口不申请采集、工具或付费权限。\n\n"
+                f"归档 v1   ·   {state}\n"
+                "恢复演练在内存重放最新快照、增量和删除记录，并与当前库逐表核对。\n\n"
+                "迁移与恢复\n"
+                "仅限同机同一 Windows 用户。升级前先运行演练，保留主库、备份目录和独立恢复凭据。"
+                "换机直接导入不可用。主库丢失后关闭所有窗口，在仓库根执行 python -m amadeus --restore，"
+                "只恢复到空白库。不要回滚恢复凭据。\n\n"
+                "删除只清除本机当前库的关联记录。已启用的备份通过增量重放撤销，历史快照没有物理擦除。"
+                "手机 USB 视图重连后刷新，独立手机应用的记录需在该应用内清空。")
+        box = tk.Text(self.body,bg=PANEL,fg=FG,relief="flat",wrap="char",padx=18,pady=15,spacing3=5)
+        box.pack(fill="both",expand=True)
+        box.insert("end",body)
+        box.configure(state="disabled")

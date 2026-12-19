@@ -15,7 +15,7 @@ from .pictures import ask
 from .self_view import statements
 from .reflection import diary, generate
 from .threads import review_threads
-from . import followup
+from . import followup, management
 
 
 class Session:
@@ -23,11 +23,14 @@ class Session:
         self.path, self.provider = path, provider
         self.persona = persona
         self.motion = motion
+        self.link = None
         self.commands, self.events = Queue(), Queue()
         self.worker = Thread(target=self._run, daemon=True)
         self.worker.start()
 
     def request(self, action, value=None):
+        if self.link and action in ("private", "exit", "erase", "forget"):
+            self.link.suspend()
         stop = Event()
         self.commands.put((action, value, stop))
         return stop
@@ -40,6 +43,9 @@ class Session:
             self.events.put(("fatal", str(exc)))
         except Exception:
             self.events.put(("fatal", "无法继续本地会话，请检查数据库和文件权限。"))
+        finally:
+            if self.link:
+                self.link.suspend()
 
     def _serve(self, store):
         chat = Chat(store, self.provider, "dual", persona=self.persona)
@@ -56,11 +62,20 @@ class Session:
         last_opening = None
         while True:
             action, value, stop = self.commands.get()
-            if action != "send":
+            if action not in ("send", "phone", "link"):
                 chat.project_focus = None
             previous, last_opening = last_opening, None
             if action == "exit":
                 return
+            if action == "phone":
+                try:
+                    self.link.execute(chat, value, stop)
+                except Exception:
+                    self.events.put(("phone_error", None))
+                continue
+            if action == "link":
+                self.link.publish(chat)
+                continue
             try:
                 if action == "send":
                     def display(piece):
@@ -81,6 +96,25 @@ class Session:
                     self.events.put(("history", chat.history()))
                 elif chat.private is not None:
                     raise Refused("私密模式不可用。")
+                elif action == "center":
+                    try:
+                        snapshot = management.page(store,scope,chat.card["version"],*(value or ()))
+                    except ValueError as exc:
+                        raise Refused(str(exc)) from exc
+                    self.events.put(("center",snapshot))
+                elif action == "maintenance":
+                    if value == "BACKUP":
+                        path = store.archive.export()
+                        result = f"已导出并验证同机加密快照。\n{path}\n请同时保留原位置的增量记录和独立恢复凭据。"
+                    elif value == "verify" and store.archive.active:
+                        count = store.archive.verify()
+                        result = f"内存恢复演练通过。已核对 {count} 条增量和当前库摘要。"
+                    elif value == "index":
+                        store.timeline.build()
+                        result = "已从保留的原文重建全文索引。"
+                    else:
+                        raise Refused("请先启用备份或确认操作。")
+                    self.events.put(("maintained", result))
                 elif action == "picture":
                     answer = ask(chat, *value, stop)
                     if answer:
@@ -101,6 +135,9 @@ class Session:
                                 self.events.put(("draft", draft))
                 elif action == "memory":
                     self.events.put(("memory", memory.versions(scope)))
+                elif action == "agenda":
+                    plans = memory.agenda(scope, int(chat.clock()), include_muted=True)
+                    self.events.put(("agenda", (plans, memory.hidden(scope))))
                 elif action == "review":
                     try:
                         result = review(memory, scope, int(chat.clock()), *value)
@@ -207,6 +244,11 @@ class Session:
                     chat.last_plan = None
                     self.events.put(("memory", memory.versions(scope)))
                 elif action == "forget":
+                    if isinstance(value,tuple):
+                        value, expected, count = value
+                        current = tuple(f.revision for f in memory.versions(scope,value))
+                        if expected != current or memory.impact(scope,value) != count:
+                            raise Refused("修订或关联对话已变化，请重新核对后删除。")
                     memory.forget(scope, value)
                     chat.last_plan = None
                     self.events.put(("history", chat.history()))
@@ -220,6 +262,10 @@ class Session:
             except Exception:
                 self.events.put(("error", "操作失败，请检查本地文件、模型或依赖。"))
             finally:
+                if self.link and action in ("send", "picture", "private", "erase", "forget", "correct", "mute"):
+                    self.link.publish(chat)
+                    if action in ("private", "erase", "forget") and chat.private is None:
+                        self.link.disabled.clear()
                 if action in ("followup", "draft_followup", "rehearse_followup"):
                     value = argument = wording = expected = result = None
                 previous = None

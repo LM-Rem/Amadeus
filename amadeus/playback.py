@@ -55,6 +55,7 @@ class Speaker:
         self.pending = deque()
         self.prefetch = None
         self.ticket = Event()
+        self.output_active = False
         self.closed = False
         self.worker = Thread(target=self._run, name="local-speech", daemon=True)
         self.worker.start()
@@ -66,6 +67,16 @@ class Speaker:
             self.prefetch = None
             self.ticket = Event()
             return self.ticket
+
+    def stop_and_wait(self, ticket, timeout):
+        """Invalidate this producer and wait for the output sink to return."""
+        with self.condition:
+            if ticket is not self.ticket:
+                return False
+            ticket.set()
+            self.pending.clear()
+            self.prefetch = None
+            return self.condition.wait_for(lambda: not self.output_active, timeout) and ticket is self.ticket
 
     def prepare_next(self, ticket):
         """Optionally load an interruptible voice while text is still being generated."""
@@ -137,9 +148,16 @@ class Speaker:
                         if ticket.is_set():
                             break
                         samples = interruptible(text, ticket) if interruptible else voice.generate(text)
-                        if ticket.is_set():
-                            break
-                        self.sink(samples, voice.rate, ticket)
+                        with self.condition:
+                            if ticket.is_set():
+                                break
+                            self.output_active = True
+                        try:
+                            self.sink(samples, voice.rate, ticket)
+                        finally:
+                            with self.condition:
+                                self.output_active = False
+                                self.condition.notify_all()
                     status = "drained"
                 except Exception:
                     status = "unavailable"

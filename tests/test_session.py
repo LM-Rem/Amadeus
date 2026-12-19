@@ -49,6 +49,22 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(self.act("forget", "咖啡"), {"memory": [], "history": []})
         self.assertIn("error", self.act("correct", ("面试", "下周一")))
 
+    def test_agenda(self):
+        self.act("send", "后天有考试")
+        self.act("send", "明天有面试")
+        plans, hidden = self.act("agenda")["agenda"]
+        self.assertEqual([f.key for f in plans], ["面试", "考试"])
+        self.assertFalse(hidden)
+        self.act("send", "面试取消了")
+        self.act("mute", ("考试", True))
+        plans, hidden = self.act("agenda")["agenda"]
+        self.assertEqual([f.key for f in plans], ["考试"])
+        self.assertEqual(hidden, {"考试"})
+        self.act("mute", ("考试", False))
+        self.assertFalse(self.act("agenda")["agenda"][1])
+        self.act("private")
+        self.assertIn("error", self.act("agenda"))
+
     def test_review(self):
         self.act("send", "我喜欢咖啡")
         self.assertEqual(self.act("review", ("week", None))["review"].topics[0].key, "咖啡")

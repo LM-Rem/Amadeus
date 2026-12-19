@@ -17,7 +17,11 @@ class Preview(tk.Canvas):
         self.center = 131
         self.bind("<Configure>", self.resize)
         self.draw_grid()
-        self.after(25, self.tick)
+        self.timer = self.after(25, self.tick)
+
+    def destroy(self):
+        self.after_cancel(self.timer)
+        super().destroy()
 
     def resize(self, event):
         self.center = event.height // 2
@@ -48,7 +52,7 @@ class Preview(tk.Canvas):
     def tick(self):
         if self.visible and self.winfo_ismapped():
             self.render(perf_counter())
-        self.after(16 if self.visible and self.winfo_ismapped() else 180,self.tick)
+        self.timer = self.after(16 if self.visible and self.winfo_ismapped() else 180,self.tick)
 
     def render(self, now):
         elapsed = max(0,int((now-self.start)*1000))
@@ -101,4 +105,4 @@ class Preview(tk.Canvas):
         if clip and not clip.ticket.is_set():
             title = "朗读"
         self.create_text(131,2*self.center-25,text=title+"   ·   表现预览",
-                         fill="#bac3cc",font=("Microsoft YaHei UI",10),tags="rig")
+                         fill="#bac3cc",font=("Microsoft YaHei UI",10),tags=("rig","caption"))

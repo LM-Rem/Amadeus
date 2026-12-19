@@ -1,5 +1,17 @@
 # Amadeus
 
+**Windows 桌面陪伴**　关闭其他 Amadeus 客户端，双击 [Amadeus-Companion.cmd](Amadeus-Companion.cmd)。透明机器人与聊天窗口共用本机 Gemma 和播放器。拖动贴边、滚轮缩放、双击聊天，右键可以收起或穿透。穿透时按 Ctrl+Alt+F10 恢复，Ctrl+Alt+F11 退出。见[桌面操作](doc/Windows客户端设计.md)。
+
+**记忆管理中心**　在普通聊天点「管理中心」，或关闭其他客户端后双击 [Amadeus-Memory.cmd](Amadeus-Memory.cmd)。可以从时间线查原文、按修订核对来源、浏览经历关联和日记，也可以导出同机加密快照、演练恢复。见[管理说明](doc/P1使用手册.md)。
+
+**手机独立对话**　安装本机生成的 `build/Amadeus-Pocket.apk`，首次打开等待模型准备。电脑关机、没有网络时也能用手机 CPU 生成文字回复。普通模式仅在手机保留最近 30 轮，和 USB 版的电脑记录分开。见[安装和边界](doc/Android客户端设计.md)。
+
+**手机和电脑接着聊**　首次安装 `build/Amadeus-Link.apk`，用 USB 连接一台可信手机后双击 [Amadeus-Link.cmd](Amadeus-Link.cmd)。电脑端点「手机」，在手机输入本次连接码。两端共用本机 Gemma 对话、近期安排和修订，手机可以朗读最新回复的日语首句。请先看[安装、连接和撤销](doc/Android客户端设计.md)。电脑须保持运行。
+
+**近期安排**　在普通聊天中说「周五有面试」，紧接着说「改到下周一了」。打开「记忆 → 近期安排」，选中面试后点「查看详情」核对原计划和改期来源。终端用 `/agenda`。只在本机查看，不发送提醒。
+
+**跨端接续离线演练**　Windows 在仓库根运行 `python -m research.clients.continuity`，用合成日程和临时备份演练改期、打断、换端与删除恢复。两个设备由程序模拟，尚未连接手机。见[验收范围](doc/测试与验收标准.md)。
+
 **0.6B Kurisu 音色实验**　[本机盲听](Amadeus-Kurisu-BlindListen.cmd)可比较两种 0.6B、已有 1.7B 与 F1。[新 Live2D 入口](Amadeus-Live2D-KurisuPilot.cmd)仅可选，模型只在 CPU 推理，不改 F1 默认。见[本机训练、验证与回退](doc/Kurisu小模型本机训练.md)。
 
 **可选 Kurisu 音色**　[Amadeus-Live2D-Kurisu.cmd](Amadeus-Live2D-Kurisu.cmd) 用 CPU 读取本机转换的角色音色，不抢 Gemma 的独显。本机短日语通常多等几秒，原入口的 F1 默认不变、速度更快。见[本机试听与复建](doc/Kurisu语音CPU试用.md)。
@@ -32,7 +44,7 @@
 
 **记忆回顾**　Windows 打开「记忆 → 记忆回顾」，按日、周、月、年查看变化，点击主题核对来源。也可在命令行输入 `/review week`。试试「明天有面试」「因为场地维修，所以改到后天」「面试为什么改期？」。详见[使用手册](doc/P1使用手册.md)。
 
-面向 Windows 与 Android 的个人数字陪伴与研究助手。Windows 支持本机模型对话、混合记忆检索与固定声实验。[Android 预览版](doc/Android客户端设计.md)仅验证表现与问候，尚未接入完整对话或完成真机验收。
+面向 Windows 与 Android 的个人数字陪伴与研究助手。Windows 支持本机模型对话、混合记忆检索与固定声实验。[Android](doc/Android客户端设计.md) 有独立的离线表现预览和 USB 联机版，尚待真机验收。
 
 **经历时间线**　在聊天框输入「经历「北辰」：今天完成了第一版原型」。之后继续用同一标签，可在「记忆 → 经历时间线」输入「北辰」查看带编号的原文；更正用「更正经历「北辰」：那天完成的是草稿」。可用「关联经历「北辰」「港湾」：北辰的草稿用于港湾的评审」连接两件已有原文的经历。原文不自动进入模型。详见[经历记录边界](doc/长期记忆系统设计.md)。
 

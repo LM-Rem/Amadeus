@@ -8,6 +8,10 @@
 
 |记录|分支|执行方|范围|
 |---|---|---|---|
+|[2026-12-19 · 陪伴、独立手机与管理中心](2026-12-19-15-companion.md)|feat/plan-history|Codex|P6、P10|
+|[2026-12-19 · 手机对话与同步](2026-12-19-14-link.md)|feat/plan-history|Codex|失联自停、手机对话、跨端同步|
+|[2026-12-19 · 跨端接续](2026-12-19-13-transfer.md)|feat/plan-history|Codex|优先补齐功能与验收|
+|[2026-12-19 · 完整雏形复评](2026-12-19-12-assessment.md)|feat/plan-history|Codex|复核 08–11、路线图与验收差距|
 |[2026-12-19 · Kurisu 0.6B 本机训练](2026-12-19-11-kurisu-pilot.md)|feat/plan-history|Dot 子代理|Base 小模型、日语语料及可回退微调试验|
 |[2026-12-19 · Kurisu 本地语音与显存](2026-12-19-10-kurisu-tts.md)|feat/plan-history|Dot 子代理|Qwen3-TTS 本机运行与可选集成|
 |[2026-12-19 · Live2D、语音与本机对话](2026-12-19-09-live2d.md)|feat/plan-history|Dot 子代理|Windows 角色、F1、Gemma 集成|

@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 import xml.etree.ElementTree as ET
 from zipfile import ZIP_STORED, ZipFile
 
-from check_android import inspect
+from check_android import inspect, MODEL, MODEL_HASH, file_hash
 from prepare_preview import prepare
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,7 +19,7 @@ def run(*args):
     subprocess.run([str(a) for a in args], cwd=ROOT, check=True)
 
 
-def build(sdk, studio):
+def build(sdk, studio, linked=False, abi="arm64-v8a", pocket=False):
     java_bin = studio / "jbr/bin"
     java = java_bin / "java.exe"
     kotlin = PACKAGES / "gradle-9.1.0/lib"
@@ -28,57 +28,88 @@ def build(sdk, studio):
     platform = PACKAGES / "android-36/android.jar"
     cmake = PACKAGES / "cmake/bin"
     ndk = PACKAGES / "android-ndk-r28c"
-    out = BUILD / "android-preview"
+    out = BUILD / ("android-pocket" if pocket else "android-link" if linked else "android-preview")
     out.mkdir(parents=True,exist_ok=True)
-    prepare()
+    if pocket:
+        if file_hash(BUILD/MODEL) != MODEL_HASH:
+            raise ValueError("Unexpected offline model")
+    else:
+        prepare()
+    sources = APP / ("pocket" if pocket else "link" if linked else "app/src/main/java")
     with TemporaryDirectory(dir=out) as classes:
-        run(java_bin / "javac.exe","--release","17","-d",classes,
-            *sorted((APP/"motion/src/main/java").rglob("*.java")))
+        if not pocket:
+            run(java_bin / "javac.exe","--release","17","-d",classes,
+                *sorted((APP/"motion/src/main/java").rglob("*.java")), *sorted(sources.rglob("*.java")))
         run(java,"-cp",kotlin/"*","org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
             "-no-stdlib","-no-reflect","-jvm-target","17","-classpath",f"{classes};{platform};{stdlib}",
-            "-d",classes,*sorted((APP/"app/src/main/java").rglob("*.kt")))
+            "-d",classes,*sorted(sources.rglob("*.kt")),
+            *(sorted((APP/"app/src/main/java").rglob("*.kt")) if linked else []))
         run(java_bin / "jar.exe","cf",out/"app.jar","-C",classes,".")
     run(java,"-cp",tools/"lib/d8.jar","com.android.tools.r8.D8","--min-api","30",
         "--lib",platform,"--output",out,out/"app.jar",stdlib)
 
-    native = out / "arm64-v8a"
-    run(cmake/"cmake.exe","-G","Ninja","-S",ROOT/"native/performance","-B",native,
+    native = out / abi
+    run(cmake/"cmake.exe","-G","Ninja","-S",ROOT/("native/pocket" if pocket else "native/performance"),"-B",native,
+        *(["-DLLAMA_SOURCE="+(BUILD/"llama.cpp-b5046").as_posix()] if pocket else []),
         "-DCMAKE_MAKE_PROGRAM="+(cmake/"ninja.exe").as_posix(),
         "-DCMAKE_TOOLCHAIN_FILE="+(ndk/"build/cmake/android.toolchain.cmake").as_posix(),
-        "-DCMAKE_BUILD_TYPE=Release","-DANDROID_ABI=arm64-v8a","-DANDROID_PLATFORM=android-30",
+        "-DCMAKE_BUILD_TYPE=Release","-DANDROID_ABI="+abi,"-DANDROID_PLATFORM=android-30",
         "-DANDROID_STL=c++_shared","-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON")
-    run(cmake/"cmake.exe","--build",native)
+    run(cmake/"cmake.exe","--build",native,"--parallel","6")
     android = "http://schemas.android.com/apk/res/android"
     ET.register_namespace("android",android)
     manifest = ET.parse(APP/"app/src/main/AndroidManifest.xml")
     manifest.getroot().set("package","org.amadeus.preview")
+    if pocket:
+        manifest.getroot().set("package","org.amadeus.pocket")
+        manifest.find("application").set(f"{{{android}}}label","Amadeus · 离线")
+        manifest.find("application/activity").set(f"{{{android}}}name","org.amadeus.pocket.PocketActivity")
+    if linked:
+        manifest.getroot().set("package","org.amadeus.link")
+        permission = ET.Element("uses-permission", {f"{{{android}}}name":"android.permission.INTERNET"})
+        manifest.getroot().insert(0,permission)
+        manifest.find("application").set(f"{{{android}}}label","Amadeus · USB")
+        manifest.find("application/activity").set(f"{{{android}}}name","org.amadeus.preview.LinkActivity")
     manifest.find("application").set(f"{{{android}}}extractNativeLibs","false")
     manifest.write(out/"AndroidManifest.xml",encoding="utf-8",xml_declaration=True)
     raw = out/"raw.apk"
     run(tools/"aapt2.exe","link","-o",raw,"-I",platform,"--manifest",out/"AndroidManifest.xml",
         "--min-sdk-version","30","--target-sdk-version","36","--version-code","1",
         "--version-name","0.1-preview")
-    runtime = ndk/"toolchains/llvm/prebuilt/windows-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
+    arch = "aarch64" if abi == "arm64-v8a" else "x86_64"
+    runtime = ndk/f"toolchains/llvm/prebuilt/windows-x86_64/sysroot/usr/lib/{arch}-linux-android/libc++_shared.so"
     with ZipFile(raw,"a",compression=ZIP_STORED) as apk:
         apk.write(out/"classes.dex","classes.dex")
-        apk.write(APP/"private/voice/greeting.pcm","assets/greeting.pcm")
-        for lib in (native/"libamadeus_motion.so",native/"libamadeus_motion_jni.so",runtime):
-            apk.write(lib,"lib/arm64-v8a/"+lib.name)
+        if pocket:
+            apk.write(BUILD/MODEL,"assets/model.gguf")
+            apk.write(BUILD/"llama.cpp-b5046/LICENSE","assets/llama-LICENSE")
+            apk.write(BUILD/"Qwen-Apache-2.0.txt","assets/Qwen-LICENSE")
+            libraries = [native/"libamadeus_pocket.so"]
+        else:
+            apk.write(APP/"private/voice/greeting.pcm","assets/greeting.pcm")
+            libraries = [native/"libamadeus_motion.so",native/"libamadeus_motion_jni.so"]
+        for lib in [*libraries,runtime]:
+            apk.write(lib,f"lib/{abi}/"+lib.name)
     run(tools/"zipalign.exe","-f","-P","16","4",raw,out/"aligned.apk")
     key = out/"debug.keystore"
     if not key.exists():
         run(java_bin/"keytool.exe","-genkeypair","-keystore",key,"-alias","androiddebugkey",
             "-storepass","android","-keypass","android","-keyalg","RSA","-keysize","2048",
             "-validity","3650","-dname","CN=Android Debug,O=Android,C=US")
-    target = BUILD/"Amadeus-Preview.apk"
+    name = "Amadeus-Pocket" if pocket else "Amadeus-Link" if linked else "Amadeus-Preview"
+    target = BUILD/(name + ("" if abi == "arm64-v8a" else "-x86_64") + ".apk")
     run(java,"-jar",tools/"lib/apksigner.jar","sign","--ks",key,"--ks-pass","pass:android",
         "--out",target,out/"aligned.apk")
-    inspect(target,sdk,java)
+    inspect(target,sdk,java,linked,abi,pocket)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
+    variant = parser.add_mutually_exclusive_group()
+    variant.add_argument("--link",action="store_true")
+    variant.add_argument("--pocket",action="store_true")
+    parser.add_argument("--abi",choices=("arm64-v8a","x86_64"),default="arm64-v8a")
     parser.add_argument("--sdk",type=Path,required=True)
     parser.add_argument("--studio",type=Path,required=True)
     args = parser.parse_args()
-    build(args.sdk.resolve(),args.studio.resolve())
+    build(args.sdk.resolve(),args.studio.resolve(),args.link,args.abi,args.pocket)

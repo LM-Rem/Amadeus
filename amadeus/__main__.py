@@ -146,11 +146,12 @@ def memory_command(chat, line):
             return
         print(mem.source(scope,int(rev)) or "没有对应记录。")
     elif line == "/agenda":
-        today = day_at(chat.clock()).isoformat()
-        agenda = sorted((f.due, f.key) for f in mem.versions(scope) if f.due and f.due >= today)
+        agenda = mem.agenda(scope, int(chat.clock()), include_muted=True)
+        hidden = mem.hidden(scope)
         print("北京时间 · 仅显示日期，不发送提醒" if agenda else "暂无待办日期。")
-        for due, key in agenda:
-            print(due, key)
+        for fact in agenda:
+            suffix = " · 已暂停召回" if fact.key in hidden else ""
+            print(fact.due, fact.key, f"#{fact.revision}{suffix}")
     elif parts[0] == "/remember" and len(parts) == 3:
         rev = mem.put(scope, parts[1], parts[2], int(chat.clock()))
         print(f"已保存用户陈述 #{rev}。同键再次保存即可更正。")

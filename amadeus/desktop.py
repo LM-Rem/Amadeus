@@ -34,8 +34,12 @@ FONT = "Microsoft YaHei UI"
 
 
 class Window:
-    def __init__(self, root, session, style="F1", *, live2d=False, qwen_voice=None):
+    def __init__(self, root, session, style="F1", *, live2d=False, qwen_voice=None, companion=False):
         self.root, self.session = root, session
+        self.bridge = None
+        self.companion = None
+        self.center = None
+        self.open_center = False
         self.qwen_voice = qwen_voice
         self.label = getattr(session.provider, "model", "离线模拟")
         self.busy, self.private, self.stopped = True, False, False
@@ -86,14 +90,17 @@ class Window:
         self.library.pack(side="right", padx=6)
         self.search = self.button(top, "查原文", self.find)
         self.search.pack(side="right")
+        self.manage = self.button(top, "管理中心", lambda: self.start("center"))
+        self.manage.pack(side="right",padx=4)
         if self.avatar:
             self.button(top, "打开角色", self.show_avatar).pack(side="right", padx=6)
         elif self.avatar_problem:
             tk.Label(top, text="角色未就绪", fg=GOLD, bg=BG).pack(side="right", padx=6)
-        if output and not live2d:
+        if output and not live2d and not companion:
             self.toggle_btn = self.button(top, "隐藏预览", self.toggle_preview)
             self.toggle_btn.pack(side="right", padx=6)
             root.minsize(850,520)
+        self.top = top
         bar = tk.Frame(root, bg=BG)
         bar.pack(side="bottom", fill="x", pady=(9,0))
         voice_name = "Kurisu 0.6B 试验" if qwen_voice == "pilot" else qwen_voice
@@ -129,7 +136,7 @@ class Window:
         scroll = tk.Scrollbar(root, command=self.log.yview)
         scroll.pack(side="right", fill="y")
         self.log.configure(yscrollcommand=scroll.set)
-        if output and not live2d:
+        if output and not live2d and not companion:
             self.preview = Preview(root, output, self.activity)
             self.preview.pack(side="left", fill="y", padx=(0,14))
         self.log.pack(expand=True, fill="both")
@@ -138,12 +145,35 @@ class Window:
         self.log.tag_configure("note", foreground=MUTED, font=(FONT,10))
         self.log.tag_configure("user", justify="right", background=PANEL, rmargin=10, spacing1=10, spacing3=10)
         root.protocol("WM_DELETE_WINDOW", self.close)
+        if companion and output:
+            from .companion import Companion
+            self.companion = Companion(self, output)
+            self.button(top, "桌面", self.companion.show).pack(side="right",padx=5)
+            self.button(top, "退出", self.close).pack(side="right")
+        elif companion:
+            self.write("桌面陪伴未加载，请用 python tools/build_motion.py 构建控制器。","note")
         self.entry.focus_set()
+        self.poll_timer = None
         self.poll()
         if self.avatar:
             root.after_idle(self.show_avatar)
         elif self.avatar_problem:
             self.write(self.avatar_problem, "note")
+
+    def enable_phone(self):
+        from .phone import Bridge, Link
+        link = Link(self.session, self.speaker)
+        self.bridge = Bridge(link)
+        self.session.link = link
+        self.session.request("link")
+
+        def pairing():
+            if not self.private:
+                messagebox.showinfo("手机连接 · 仅限可信 USB",
+                    "本次连接码  " + link.code + "\n手机将能读取近期普通对话、安排并发送消息。"
+                    "\n关闭本窗口所在的桌面程序可让连接码失效。", parent=self.root)
+
+        self.button(self.top, "手机", pairing).pack(side="right", padx=4)
 
     def show_avatar(self):
         if self.avatar:
@@ -204,7 +234,7 @@ class Window:
         self.send_btn.configure(state="disabled")
         if self.picture_btn:
             self.picture_btn.configure(state="disabled")
-        for widget in (self.privacy, self.library, self.file_btn, self.search, self.talk):
+        for widget in (self.privacy, self.library, self.manage, self.file_btn, self.search, self.talk):
             widget.configure(state="disabled")
 
     def send(self, event=None):
@@ -342,6 +372,8 @@ class Window:
             self.close()
             return
         if kind == "affect":
+            if self.companion:
+                self.companion.rig.reflect(value)
             if self.preview:
                 self.preview.reflect(value)
             if self.avatar and not self.private:
@@ -365,11 +397,16 @@ class Window:
                 self.status.set("麦克风关闭 · 本地转写中")
         elif kind == "ready":
             self.busy = False
+            if self.open_center:
+                self.open_center = False
+                self.root.after_idle(self.manage.invoke)
+            elif self.action in ("erase","mute","correct","forget") and self.center and self.center.win.winfo_exists():
+                self.root.after_idle(self.center.resume)
             if self.picture_btn:
                 self.picture_btn.configure(state="disabled" if self.private else "normal")
             self.send_btn.configure(state="normal")
             self.privacy.configure(state="normal")
-            for widget in (self.library, self.file_btn, self.search, self.talk):
+            for widget in (self.library, self.manage, self.file_btn, self.search, self.talk):
                 widget.configure(state="disabled" if self.private else "normal")
             if self.stopped:
                 self.status.set("已停止输出")
@@ -388,7 +425,8 @@ class Window:
             self.answer(value.strip())
             if self.voiced.get() and not self.private:
                 self.index += 1
-                if not self.speaker.submit(self.ticket, self.index, pair(value)[0]):
+                output = self.bridge.link.outputs if self.bridge else self.speaker
+                if not output.submit(self.ticket, self.index, pair(value)[0]):
                     self.status.set("本句仅显示文字")
         elif kind == "recall_sources" and not self.private and not self.stopped:
             self.write(value, "note")
@@ -411,8 +449,19 @@ class Window:
                 self.status.set("转写草稿，请核对后发送")
             else:
                 self.write("未发送的转写草稿 · " + value, "note")
+        elif kind == "center" and not self.private:
+            from .center import Center
+            if not self.center or not self.center.win.winfo_exists():
+                self.center = Center(self)
+            self.center.display(value)
+        elif kind == "maintained":
+            messagebox.showinfo("本机数据维护",value,parent=self.root)
+            if self.center and self.center.win.winfo_exists():
+                self.root.after_idle(self.center.refresh)
         elif kind == "memory":
             self.show_memory(value)
+        elif kind == "agenda" and not self.private:
+            self.show_agenda(*value)
         elif kind == "review":
             self.show_review(value)
         elif kind == "threads" and not self.private:
@@ -455,9 +504,13 @@ class Window:
         elif kind == "error":
             self.speaker.cancel()
             self.write(value, "note")
+            if self.center and self.center.win.winfo_exists():
+                self.center.notice.set(value)
         elif kind == "voice_fallback":
             self.voice.configure(text="日语朗读 " + value)
             self.write("本机角色声暂不可用，本次已回退固定声 " + value + "。", "note")
+        elif kind == "phone_error":
+            self.status.set("手机请求未完成，请核对最近记录")
         elif kind == "audio_error" and value is self.ticket:
             self.status.set("朗读不可用，请检查语音环境")
         elif kind == "saved":
@@ -520,7 +573,8 @@ class Window:
         message = (f"#{plan.seq}    {plan.question[:180]}\n\n"
                    f"删除该轮及明确引用链，共 {len(plan.ids)} 轮？\n"
                    "本机操作无法撤销。历史备份和独立复述可能仍有副本。")
-        if messagebox.askyesno("删除本机原文", message, parent=self.root, default="no"):
+        parent = self.center.win if self.center and self.center.win.winfo_exists() else self.root
+        if messagebox.askyesno("删除本机原文", message, parent=parent, default="no"):
             self.start("erase", plan)
 
     def show_review(self, result):
@@ -740,6 +794,28 @@ class Window:
             box.insert("end", "\n")
         box.configure(state="disabled")
 
+    def show_agenda(self, facts, hidden):
+        win = self.dialog("近期安排 · 北京时间")
+        hint = "按日期排列，选择一项查看修订和来源。不会发送提醒。" if facts else "暂无待办日期。"
+        tk.Label(win, text=hint, fg=MUTED, bg=BG).pack(pady=8)
+        rows = tk.Listbox(win, bg=PANEL, fg=FG, selectbackground=RED, relief="flat", width=52, height=14)
+        rows.pack(expand=True, fill="both")
+        for fact in facts:
+            suffix = " · 已暂停召回" if fact.key in hidden else ""
+            rows.insert("end", f"  {fact.value}    {fact.key}    #{fact.revision}{suffix}")
+
+        def select(event=None):
+            if rows.curselection():
+                key = facts[rows.curselection()[0]].key
+                win.destroy()
+                self.start("detail", key)
+
+        if facts:
+            rows.selection_set(0)
+            rows.bind("<Double-1>", select)
+            rows.bind("<Return>", select)
+            self.button(win, "查看详情", select).pack(pady=8)
+
     def show_memory(self, facts):
         win = self.dialog("当前记忆")
         def open_review():
@@ -770,6 +846,10 @@ class Window:
         previews.pack(pady=4)
         self.button(previews, "日记预览", open_diary).pack(side="left")
         self.button(previews, "自然经历", open_threads).pack(side="left", padx=4)
+        def open_agenda():
+            win.destroy()
+            self.start("agenda")
+        self.button(previews, "近期安排", open_agenda).pack(side="left")
         tk.Label(win, text="选择一条查看修订和来源" if facts else "暂无记录", fg=MUTED, bg=BG).pack(pady=10)
         rows = tk.Listbox(win, bg=PANEL, fg=FG, selectbackground=RED, relief="flat", width=52, height=14)
         rows.pack(expand=True, fill="both")
@@ -790,6 +870,13 @@ class Window:
         win.transient(self.root)
         win.grab_set()
         win.bind("<Escape>", lambda e: win.destroy())
+        if self.center and self.center.win.winfo_exists():
+            center = self.center
+            win.transient(center.win)
+            def returned(event):
+                if event.widget is win and center.win.winfo_exists():
+                    self.root.after_idle(center.resume)
+            win.bind("<Destroy>",returned)
         return win
 
     def show_detail(self, key, rows, count, muted, archived):
@@ -805,7 +892,7 @@ class Window:
             if messagebox.askyesno("删除本机记录", f"删除「{key}」的 {len(rows)} 个版本和 {count} 条关联对话？无法撤销。" + note,
                                    parent=win, default="no"):
                 win.destroy()
-                self.start("forget", key)
+                self.start("forget", (key,tuple(f.revision for f,_ in rows),count))
         def correct():
             updated = simpledialog.askstring("更正记录", key, initialvalue=rows[0][0].value, parent=win)
             if updated is not None:
@@ -822,6 +909,7 @@ class Window:
         self.button(win, "删除全部版本及关联对话", forget, RED).pack(pady=8)
 
     def poll(self):
+        self.poll_timer = None
         try:
             while True:
                 kind, value = self.session.events.get_nowait()
@@ -829,10 +917,16 @@ class Window:
                 if kind == "fatal":
                     return
         except Empty:
-            self.root.after(25, self.poll)
+            self.poll_timer = self.root.after(25, self.poll)
 
     def close(self):
+        if self.poll_timer:
+            self.root.after_cancel(self.poll_timer)
+            self.poll_timer = None
         self.stop()
+        if self.companion:
+            self.companion.close()
+            self.companion = None
         if self.recorder:
             self.recorder.worker.join(timeout=1)
             if not self.recorder.worker.is_alive():
@@ -843,17 +937,40 @@ class Window:
         self.root.destroy()
 
 
+def recover_missing(root, path):
+    """Offer the existing verified recovery path before the normal writer opens."""
+    from .core import cli_store
+    if path.exists() or not Path(str(path)+".recovery.sqlite3").exists():
+        return True
+    confirm = simpledialog.askstring("主库缺失",
+        "检测到同机恢复凭据。输入 RESTORE 从最新快照和增量恢复全部普通记录与账本。取消将退出。",parent=root)
+    if confirm != "RESTORE":
+        return False
+    try:
+        with cli_store(path,recover=True) as store:
+            store.archive.verify()
+    except (OSError,ValueError,Refused) as exc:
+        messagebox.showerror("恢复未完成",str(exc),parent=root)
+        return False
+    return True
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--local", action="store_true", help="使用本机 Ollama")
+    parser.add_argument("--phone", action="store_true", help="启用 USB 手机对话与同步")
     parser.add_argument("--model", choices=MODELS, help="选择已安装的本机模型")
     presentation = parser.add_mutually_exclusive_group()
+    presentation.add_argument("--manage", action="store_true", help="打开记忆管理中心")
+    presentation.add_argument("--companion", action="store_true", help="Windows 透明桌面陪伴")
     presentation.add_argument("--preview", action="store_true", help="启用原创表现测试载体，需要先编译控制器")
     presentation.add_argument("--live2d", action="store_true", help="打开本机 Live2D 角色窗并启用固定声朗读")
     parser.add_argument("--voice", choices=VOICES, default="F1", help="选择固定声，仍需勾选朗读")
     parser.add_argument("--qwen-voice", choices=QWEN_VOICES, help="可选 CPU 角色声，仅限 Live2D；默认仍是固定声 F1")
     parser.add_argument("--persona", choices=CARDS, default=CARDS[0], help="本次启动使用的角色卡")
     args = parser.parse_args()
+    if args.companion and os.name != "nt":
+        parser.error("桌面陪伴需要 Windows")
     if args.model and not args.local:
         parser.error("--model 仅与 --local 配合使用")
     if args.live2d and not args.local:
@@ -861,17 +978,33 @@ def main():
     if args.qwen_voice and not args.live2d:
         parser.error("--qwen-voice 仅与 --live2d 配合使用")
     base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share")
-    service = LocalOllama() if args.live2d else None
+    service = LocalOllama() if args.live2d or ((args.phone or args.companion) and args.local) else None
     session = window = None
     try:
         connected = service.start() if service else True
         root = tk.Tk()
-        session = Session(base / "Amadeus" / "p1.sqlite3", Ollama(args.model or MODELS[0]) if args.local else Mock(),
-                          motion=args.preview or args.live2d, persona=args.persona)
+        path = base / "Amadeus" / "p1.sqlite3"
+        if args.manage and not recover_missing(root,path):
+            root.destroy()
+            return
+        session = Session(path, Ollama(args.model or MODELS[0]) if args.local else Mock(),
+                          motion=args.preview or args.live2d or args.companion, persona=args.persona)
         options = {"live2d": True} if args.live2d else {}
+        if args.companion:
+            options["companion"] = True
         if args.qwen_voice:
             options["qwen_voice"] = args.qwen_voice
         window = Window(root, session, args.voice, **options)
+        if args.manage:
+            if window.busy:
+                window.open_center = True
+            else:
+                root.after_idle(window.manage.invoke)
+        if args.phone:
+            try:
+                window.enable_phone()
+            except OSError:
+                window.write("手机端口不可用，未开启跨端同步。", "note")
         if args.preview and not window.preview:
             window.write("未加载表现组件。请运行 python tools/build_motion.py 后重启。","note")
         if not connected:
@@ -879,6 +1012,8 @@ def main():
         root.mainloop()
     finally:
         if window:
+            if window.bridge:
+                window.bridge.close()
             window.speaker.close()
         if session:
             session.worker.join(timeout=1)

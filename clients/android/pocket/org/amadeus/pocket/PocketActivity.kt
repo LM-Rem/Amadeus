@@ -1,0 +1,299 @@
+package org.amadeus.pocket
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.os.Bundle
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.AtomicFile
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.widget.*
+import org.json.JSONArray
+import java.io.File
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicLong
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+private const val GOLD = 0xffffb36b.toInt()
+private const val BG = 0xff101317.toInt()
+private const val CARD = 0xff222932.toInt()
+private const val INK = 0xfff3eee8.toInt()
+private const val HASH = "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
+private const val ALIAS = "amadeus.pocket.history.1"
+
+object Engine {
+    init { System.loadLibrary("amadeus_pocket") }
+    val ids = AtomicLong()
+    external fun generate(job: Long, path: ByteArray, input: ByteArray): ByteArray?
+    external fun cancel(job: Long)
+
+    @Synchronized fun prepare(dir: File, context: android.content.Context): File {
+        val model = File(dir,"model-$HASH.gguf")
+        if (model.length() == 491400032L) return model
+        val temp = File(dir,"model.partial")
+        val digest = MessageDigest.getInstance("SHA-256")
+        context.assets.open("model.gguf").use { src ->
+            temp.outputStream().use { dst ->
+                val buffer = ByteArray(256*1024)
+                while (true) {
+                    val n = src.read(buffer)
+                    if (n < 0) break
+                    digest.update(buffer,0,n)
+                    dst.write(buffer,0,n)
+                }
+            }
+        }
+        check(digest.digest().joinToString("") { "%02x".format(it) } == HASH)
+        check(temp.renameTo(model))
+        return model
+    }
+}
+
+private data class Turn(val at: Long, val question: String, val answer: String)
+
+private class Journal(dir: File) {
+    private val file = AtomicFile(File(dir,"recent.ama"))
+    private fun key(create: Boolean): SecretKey {
+        val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (keys.getKey(ALIAS,null) as? SecretKey)?.let { return it }
+        check(create)
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore")
+        gen.init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+        return gen.generateKey()
+    }
+    fun read(): List<Turn> {
+        if (!file.baseFile.exists()) return emptyList()
+        val data = file.readFully()
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE,key(false),GCMParameterSpec(128,data,0,12))
+        val rows = JSONArray(String(cipher.doFinal(data,12,data.size-12),Charsets.UTF_8))
+        return List(rows.length()) {
+            val item = rows.getJSONArray(it)
+            Turn(item.getLong(0),item.getString(1),item.getString(2))
+        }
+    }
+    fun write(turns: List<Turn>) {
+        val data = JSONArray()
+        for (turn in turns) data.put(JSONArray().put(turn.at).put(turn.question).put(turn.answer))
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE,key(true))
+        val body = cipher.doFinal(data.toString().toByteArray())
+        check(cipher.iv.size == 12)
+        val stream = file.startWrite()
+        try {
+            stream.write(cipher.iv)
+            stream.write(body)
+            file.finishWrite(stream)
+        } catch (e: Exception) {
+            file.failWrite(stream)
+            throw e
+        }
+    }
+    fun clear() {
+        file.delete()
+        check(!file.baseFile.exists())
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(ALIAS) }
+    }
+}
+
+class PocketActivity : Activity() {
+    private lateinit var status: TextView
+    private lateinit var history: LinearLayout
+    private lateinit var scroll: ScrollView
+    private lateinit var send: Button
+    private lateinit var mode: Button
+    private lateinit var erase: Button
+    private lateinit var input: EditText
+    private val journal by lazy { Journal(noBackupFilesDir) }
+    private var turns = emptyList<Turn>()
+    private var privateMode = false
+    private var unreadable = false
+    private var job = 0L
+    private var file: File? = null
+    private val Int.dp get() = (this * resources.displayMetrics.density).toInt()
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(BG)
+            setOnApplyWindowInsetsListener { v, i ->
+                val bars = i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                v.setPadding(bars.left+14.dp,bars.top+12.dp,bars.right+14.dp,bars.bottom+10.dp)
+                i
+            }
+        }
+        fun row() = LinearLayout(this).also { body.addView(it,LinearLayout.LayoutParams(-1,-2)) }
+        val top = row()
+        top.addView(label("AMADEUS",19f,GOLD),LinearLayout.LayoutParams(0,-2,1f))
+        mode = Button(this).apply {
+            text = "私密"
+            setOnClickListener {
+                cancel()
+                privateMode = !privateMode
+                input.text.clear()
+                reload()
+            }
+            top.addView(this)
+        }
+        erase = Button(this).apply {
+            text = "清空"
+            setOnClickListener {
+                AlertDialog.Builder(this@PocketActivity).setTitle("清空当前模式？")
+                    .setMessage("删除本机当前模式的对话和输入草稿。无法撤销。")
+                    .setNegativeButton("取消",null).setPositiveButton("删除") { _,_ ->
+                        cancel()
+                        try {
+                            if (!privateMode) journal.clear()
+                            input.text.clear()
+                            reload()
+                        } catch (_: Exception) { status.text = "未能确认删除，请重试" }
+                    }.show()
+            }
+            top.addView(this)
+        }
+        status = label("正在准备离线模型…",13f,0xffbac3cc.toInt())
+        body.addView(status)
+        history = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll = ScrollView(this).apply { addView(history) }
+        body.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        val compose = row()
+        input = EditText(this).apply {
+            hint = "在手机上提问"
+            maxLines = 4
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            compose.addView(this,LinearLayout.LayoutParams(0,-2,1f))
+        }
+        send = Button(this).apply {
+            setOnClickListener { if (job == 0L) ask() else cancel() }
+            compose.addView(this)
+        }
+        setContentView(body)
+        reload()
+        Thread {
+            val ready = try { Engine.prepare(noBackupFilesDir,applicationContext) }
+                catch (_: LinkageError) { null } catch (_: Exception) { null }
+            runOnUiThread {
+                if (!isDestroyed) {
+                    file = ready
+                    controls()
+                    if (ready == null) status.text = "模型未就绪，请检查安装和可用空间后重新打开"
+                }
+            }
+        }.start()
+    }
+
+    private fun label(value: String, size: Float, color: Int) = TextView(this).apply {
+        text = value
+        textSize = size
+        setTextColor(color)
+        setPadding(5.dp,7.dp,5.dp,7.dp)
+        isSaveEnabled = false
+    }
+
+    private fun controls() {
+        mode.text = if (privateMode) "返回普通" else "私密"
+        send.text = if (job != 0L) "停止" else "发送"
+        send.isEnabled = file != null && !unreadable
+        input.isEnabled = job == 0L
+        status.text = when {
+            unreadable -> "记录无法读取，已阻止覆盖。可切换私密或清空"
+            file == null -> "首次准备模型 · 约需 500 MB 可用空间"
+            job != 0L -> "正在手机上思考…"
+            privateMode -> "私密 · 离开页面即清空，不写入记录"
+            else -> "离线 · 仅在手机加密保留最近 30 轮"
+        }
+    }
+
+    private fun reload() {
+        unreadable = false
+        turns = if (privateMode) emptyList() else try { journal.read() }
+            catch (_: Exception) { unreadable = true; emptyList() }
+        redraw()
+        controls()
+    }
+
+    private fun redraw() {
+        history.removeAllViews()
+        if (turns.isEmpty()) {
+            history.addView(label("今天想聊点什么？",21f,INK))
+            history.addView(label("Qwen2.5 0.5B 在本机运行。可以接着上一句聊，也可以起草文字。无法访问电脑记忆或执行操作。",15f,0xffbac3cc.toInt()))
+        }
+        for (t in turns) {
+            val whenText = android.text.format.DateFormat.format("MM-dd HH:mm",t.at)
+            history.addView(label("你  ·  $whenText\n"+t.question,16f,INK).apply { setBackgroundColor(CARD) })
+            history.addView(label("Amadeus",13f,GOLD))
+            history.addView(label(t.answer,17f,INK))
+        }
+        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun prompt(q: String): ByteArray {
+        fun safe(s: String) = s.replace("<|","＜|")
+        val context = StringBuilder()
+        for (turn in turns.takeLast(5).reversed()) {
+            val pair = "<|im_start|>user\n"+safe(turn.question)+"<|im_end|>\n<|im_start|>assistant\n"+safe(turn.answer)+"<|im_end|>\n"
+            if (pair.toByteArray().size + context.toString().toByteArray().size > 760) break
+            context.insert(0,pair)
+        }
+        return ("<|im_start|>system\n你是Amadeus，手机离线助手。简短准确地用中文回答。没有联网或执行工具的能力，不编造经历。<|im_end|>\n"+
+                context+"<|im_start|>user\n"+safe(q)+"<|im_end|>\n<|im_start|>assistant\n").toByteArray()
+    }
+
+    private fun ask() {
+        val model = file ?: return
+        val q = input.text.toString().trim()
+        if (q.isEmpty() || unreadable) return
+        if (q.toByteArray().size > 480) { status.text = "请将消息缩短至 480 字节以内"; return }
+        val token = Engine.ids.incrementAndGet()
+        val bytes = prompt(q)
+        job = token
+        controls()
+        Thread {
+            val answer = Engine.generate(token,model.path.toByteArray(),bytes)?.toString(Charsets.UTF_8)?.trim()
+            runOnUiThread {
+                if (job != token || isDestroyed || isFinishing) return@runOnUiThread
+                job = 0
+                controls()
+                if (answer.isNullOrBlank()) {
+                    status.text = "本次生成失败，草稿已保留"
+                    return@runOnUiThread
+                }
+                val updated = (turns + Turn(System.currentTimeMillis(),q,answer)).takeLast(30)
+                if (!privateMode) try { journal.write(updated) }
+                    catch (_: Exception) { status.text = "保存失败，未追加本轮"; return@runOnUiThread }
+                turns = updated
+                input.text.clear()
+                redraw()
+            }
+        }.start()
+    }
+
+    private fun cancel() {
+        if (job == 0L) return
+        Engine.cancel(job)
+        job = 0
+        controls()
+    }
+
+    override fun onPause() {
+        cancel()
+        if (privateMode) {
+            turns = emptyList()
+            input.text.clear()
+            redraw()
+        }
+        super.onPause()
+    }
+}

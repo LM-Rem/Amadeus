@@ -185,6 +185,19 @@ class Memory:
                 WHERE scope=? AND name=? ORDER BY revision DESC""", (scope, normalize(key)))
         return [Fact(*row) for row in rows]
 
+    def agenda(self, scope, now, *, include_muted=False):
+        """Current delivered plans, ordered by Beijing date. Manual views may include muted topics."""
+        rows = self.db.execute("""
+            SELECT f.revision,f.name,f.value,f.recorded,x.due
+            FROM extraction x JOIN facts f USING(revision)
+            JOIN turns t ON t.id=x.source AND t.provider=f.scope AND t.status='done'
+            WHERE f.scope=? AND x.due>=? AND f.recorded<=?
+            AND (? OR NOT EXISTS (SELECT 1 FROM quiet_topics WHERE scope=f.scope AND name=f.name))
+            AND NOT EXISTS (SELECT 1 FROM facts newer WHERE newer.scope=f.scope
+                            AND newer.name=f.name AND newer.revision>f.revision)
+            ORDER BY x.due,f.name""", (scope, day_at(now).isoformat(), now, include_muted))
+        return [Fact(*row, "auto") for row in rows]
+
     def plan_reason(self, scope, revision):
         row = self.db.execute("""
             SELECT t.question FROM facts f JOIN extraction x USING(revision)

@@ -27,18 +27,26 @@ private const val GOLD = 0xffffb36b.toInt()
 private const val TEXT = 0xfff3eee8.toInt()
 private const val DARK = 0xff101317.toInt()
 
-class MainActivity : Activity() {
-    private val gate = PlaybackGate(SESSION)
+open class MainActivity : Activity() {
+    private var gate = PlaybackGate(SESSION)
+    private var epoch = 1L
     private var sequence = 0L
-    private var active: AudioTrack? = null
+    @Volatile private var active: AudioTrack? = null
     private var pcm = ShortArray(0)
     private var curve = FloatArray(0)
     private var deadline = 0L
     private lateinit var scene: Instrument
-    private lateinit var status: TextView
+    protected lateinit var status: TextView
     private lateinit var caption: TextView
-    private lateinit var play: Button
-    private lateinit var stop: Button
+    protected lateinit var play: Button
+    protected lateinit var stop: Button
+    protected open val linked = false
+    protected open fun chatControls(layout: LinearLayout) {}
+    protected open fun stopped() {}
+    protected open fun validAudio() = true
+    protected fun pauseAudio() {
+        try { active?.pause() } catch (_: IllegalStateException) { }
+    }
     private val loaded get() = pcm.isNotEmpty() && curve.isNotEmpty()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -47,7 +55,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(DARK)
             setOnApplyWindowInsetsListener { view, insets ->
-                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
                 val pad = (resources.displayMetrics.density * 16).toInt()
                 view.setPadding(bars.left + pad, bars.top + pad, bars.right + pad, bars.bottom + pad)
                 insets
@@ -60,10 +68,10 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             layout.addView(this, LinearLayout.LayoutParams(-1, -2))
         }
-        label("AMADEUS   /   MOTION 01", 18f, GOLD)
+        label(if (linked) "AMADEUS   /   USB" else "AMADEUS   /   MOTION 01", 18f, GOLD)
         status = label("本地预览 · 准备中", 14f, TEXT)
         scene = Instrument(this)
-        layout.addView(scene, LinearLayout.LayoutParams(-1,0,1f))
+        layout.addView(scene, LinearLayout.LayoutParams(-1,0,if (linked) 0.32f else 1f))
         caption = label("点击试听日语问候\n不会打开麦克风", 17f, TEXT)
         val bar = LinearLayout(this)
         layout.addView(bar, LinearLayout.LayoutParams(-1,-2))
@@ -76,6 +84,12 @@ class MainActivity : Activity() {
         play = control("播放问候") { startClip() }
         stop = control("停止") { finishClip("已停止") }
         setContentView(layout)
+        if (linked) {
+            caption.visibility = View.GONE
+            scene.enabledMotion = true
+            chatControls(layout)
+            return
+        }
         gate.grant(SESSION, OWNER, 1)
         Thread {
             try {
@@ -109,11 +123,21 @@ class MainActivity : Activity() {
         }
     }
 
+    protected fun startRemote(data: ShortArray, envelope: FloatArray, generation: Long) {
+        gate = PlaybackGate(SESSION)
+        epoch = generation
+        check(gate.grant(SESSION, OWNER, epoch))
+        pcm = data
+        curve = envelope
+        startClip()
+        if (active == null) finishClip("未能开始播放")
+    }
+
     private fun startClip() {
         if (!loaded || active != null || !hasWindowFocus()) return
         val duration = (pcm.size*1000L + RATE-1)/RATE
         sequence++
-        if (!gate.begin(SESSION,OWNER,1,sequence.toString(),curve,duration)) {
+        if (!gate.begin(SESSION,OWNER,epoch,sequence.toString(),curve,duration)) {
             status.text = "播放参数不匹配"
             return
         }
@@ -130,6 +154,7 @@ class MainActivity : Activity() {
                 .build()
             active = track
             check(track.write(pcm,0,pcm.size) == pcm.size)
+            check(validAudio())
             track.play()
             deadline = SystemClock.elapsedRealtime()+duration+2000
             play.isEnabled = false
@@ -141,7 +166,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun finishClip(message: String) {
+    protected fun finishClip(message: String) {
         gate.stop()
         val track = active
         active = null
@@ -154,6 +179,11 @@ class MainActivity : Activity() {
         play.isEnabled = loaded
         stop.isEnabled = false
         status.text = message
+        if (linked) {
+            pcm = ShortArray(0)
+            curve = FloatArray(0)
+            stopped()
+        }
     }
 
     override fun onResume() {
@@ -174,7 +204,8 @@ class MainActivity : Activity() {
         when {
             pos >= pcm.size -> finishClip("播放结束")
             SystemClock.elapsedRealtime() > deadline -> finishClip("播放进度超时")
-            !gate.progress(SESSION,OWNER,1,sequence.toString(),pos*1000L/RATE) -> finishClip("播放进度异常")
+            !validAudio() -> finishClip("连接失效，已停播")
+            !gate.progress(SESSION,OWNER,epoch,sequence.toString(),pos*1000L/RATE) -> finishClip("播放进度异常")
         }
     }
 
