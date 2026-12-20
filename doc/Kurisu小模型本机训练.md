@@ -50,5 +50,5 @@ uv pip install --python .\.venv\Scripts\python.exe --target build/kurisu-pilot-d
 
 比较相同的短句：带固定参考向量的未训练 0.6B、同样参考的微调版、既有 1.7B CPU 和 F1。参考、训练和留出以场景、规范化台词与音频哈希严格隔离。模型改进以留出发音和同句盲听为准，不以训练损失下降、一个 ASR 分数或节奏主观猜测定胜负。新样本用原创台词；留出原始台词、参考 WAV、训练 manifest 和生成音频均不入 Git。粉丝模型/数据不是任何官方授权，也不能用来冒充表演者本人。
 
-[验证记录、当前实测及后续](handoff/2026-12-19-11-kurisu-pilot.md)。
+[验证记录、当前实测及后续](archive/handoff/2026-12-19-11-kurisu-pilot.md)。
 

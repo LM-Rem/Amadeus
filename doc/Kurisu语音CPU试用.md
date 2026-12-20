@@ -27,4 +27,4 @@ uv pip install --target build/kurisu-export-torch --only-binary ':all:' --no-dep
 
 [复建工具](../tools/prepare_kurisu_cpu.py)仅接受本机 12Hz CustomVoice safetensors，禁用远程代码、联网查找和其它权重格式。它在已固定官方轮包上只处理未使用的 25 Hz 和参考音频导入，用 Intel 已发布的 CPU 导出和 NNCF 转换。输出的 `.bin` 是本机产生的 OpenVINO 纯张量布局，有同名 `.xml` 及完整性清单，不是 Python pickle。运行选择前检查生成包及组件路径、摘要和类型，不读取模型目录的 README 或运行附带脚本。
 
-源码、运行包和实际权重独立。再次复建不会覆盖现有 `build/kurisu-ov-cpu`，可在手动移走旧产物后重建。旧入口或 F1 不依赖这些新文件。见[交接与复测](handoff/2026-12-19-10-kurisu-tts.md)。
+源码、运行包和实际权重独立。再次复建不会覆盖现有 `build/kurisu-ov-cpu`，可在手动移走旧产物后重建。旧入口或 F1 不依赖这些新文件。见[交接与复测](archive/handoff/2026-12-19-10-kurisu-tts.md)。

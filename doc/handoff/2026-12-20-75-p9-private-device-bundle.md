@@ -4,7 +4,7 @@
 
 ## 任务与基线
 
-- Dot 子代理，`feat/plan-history`、HEAD `92eef11`，无暂存；承接 [#69 隔离私域](2026-12-20-69-p9-private-trial-candidate.md)、[#70 实体同 Wi-Fi](2026-12-20-70-p9-private-selection-recovery.md)、[#74 单回包](2026-12-20-74-p9-approval-bundle.md)。额外未见同项覆盖，保留所有已有并行工作。
+- Dot 子代理，`feat/plan-history`、HEAD `92eef11`，无暂存；承接 [#69 隔离私域](../archive/handoff/2026-12-20-69-p9-private-trial-candidate.md)、[#70 实体同 Wi-Fi](../archive/handoff/2026-12-20-70-p9-private-selection-recovery.md)、[#74 单回包](../archive/handoff/2026-12-20-74-p9-approval-bundle.md)。额外未见同项覆盖，保留所有已有并行工作。
 - Q33/Q50，向成品推进直到需外部真实资源。只用合成和无外路虚拟网络；没有授权启动现场 LAN、接用户实体手机、读取或搬用户证书、改路由/防火墙、上线或推送。
 
 ## 改动与决定

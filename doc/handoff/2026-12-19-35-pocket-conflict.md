@@ -4,7 +4,7 @@
 
 ## 任务与基线
 
-Codex，feat/plan-history，747e07d，承接[34](2026-12-19-34-agenda-followup.md)，保留 47 个未暂存和 17 个未跟踪文件，无暂存。按成品目标处理手机和电脑分别改期。
+Codex，feat/plan-history，747e07d，承接[34](../archive/handoff/2026-12-19-34-agenda-followup.md)，保留 47 个未暂存和 17 个未跟踪文件，无暂存。按成品目标处理手机和电脑分别改期。
 
 ## 改动与决定
 
