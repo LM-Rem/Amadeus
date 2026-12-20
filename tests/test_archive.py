@@ -27,6 +27,27 @@ class ArchiveTests(unittest.TestCase):
     def say(self, chat, question):
         self.assertEqual(chat.send(question, lambda _: None), "done")
 
+    def test_favorites_follow_deletion_and_unstar_across_restore(self):
+        with cli_store(self.path) as store:
+            chat = Chat(store, Mock(0), "dual")
+            for q in ("合成星图", "合成轨迹", "合成星云"):
+                self.say(chat, q)
+            a,b,c = [r[0] for r in store.db.execute("SELECT id FROM turns ORDER BY seq")]
+            store.timeline.set_favorite("mock",a,True)
+            store.timeline.set_favorite("mock",b,True)
+            store.archive.export()
+            store.timeline.erase("mock",store.timeline.preview("mock",1))
+            store.timeline.set_favorite("mock",b,False)
+            store.timeline.set_favorite("mock",c,True)
+            store.archive.verify()
+        self.lose_main()
+        with cli_store(self.path,recover=True) as restored:
+            restored.timeline.build()
+            self.assertFalse(restored.timeline.find("mock","星图"))
+            self.assertTrue(restored.timeline.find("mock","轨迹"))
+            self.assertEqual([e.question for e in restored.timeline.find("mock","合成",favorites=True)],
+                             ["合成星云"])
+
     def test_recovery_after_corrections_deletion_and_new_billing(self):
         with cli_store(self.path) as store:
             # A fixed Thursday keeps "tomorrow" and "next Monday" distinct.

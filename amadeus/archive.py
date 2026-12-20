@@ -13,11 +13,13 @@ from .protection import transform
 TABLES = {
     "turns": "seq,id,provider,question,answer,status,card,lang",
     "episode_time": "turn,recorded",
+    "favorites": "turn",
     "pictures": "turn,png",
     "quote_links": "child,parent",
     "ledger": "id,period,amount,pending",
     "facts": "revision,scope,name,value,recorded",
     "preferences": "scope,auto",
+    "pocket_cache": "identity,scope,state,checked",
     "pins": "revision",
     "muted": "revision",
     "extraction": "revision,source,due",

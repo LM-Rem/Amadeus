@@ -53,6 +53,18 @@ class Report:
     reason: str = ""
 
 
+def control(clause, topic=TOPIC):
+    withdrawal = re.fullmatch(rf"我?撤回关于({topic})的说法", clause)
+    if withdrawal:
+        return Report(canonical(withdrawal[1]), "撤回", False)
+    pause = re.fullmatch(rf"(?:请)?(?:别再问|不要再问|别再提|不要再提)({topic}?)(?:了)?", clause)
+    if pause:
+        return Report(canonical(pause[1]), "暂停跟进", None)
+    resume = re.fullmatch(rf"可以继续问({topic}?)(?:了)?", clause)
+    if resume:
+        return Report(canonical(resume[1]), "恢复跟进", None)
+
+
 def detect(text):
     text = text.strip()
     if len(text) > 160 or not text.isprintable():
@@ -62,15 +74,9 @@ def detect(text):
         return None
     if re.search(r"[？?。！!；;「」“”]", clause):
         return None
-    withdrawal = re.fullmatch(rf"我?撤回关于({TOPIC})的说法", clause)
-    if withdrawal:
-        return Report(canonical(withdrawal[1]), "撤回", False)
-    pause = re.fullmatch(rf"(?:请)?(?:别再问|不要再问|别再提|不要再提)({TOPIC}?)(?:了)?", clause)
-    if pause:
-        return Report(canonical(pause[1]), "暂停跟进", None)
-    resume = re.fullmatch(rf"可以继续问({TOPIC}?)(?:了)?", clause)
-    if resume:
-        return Report(canonical(resume[1]), "恢复跟进", None)
+    instruction = control(clause)
+    if instruction:
+        return instruction
     comment = COMMENT.fullmatch(clause)
     if comment:
         kind = "推测" if re.search("猜|估计|可能|大概|应该", clause) else "评价"

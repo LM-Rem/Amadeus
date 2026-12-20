@@ -9,6 +9,7 @@ from threading import Event, Lock, RLock, Thread
 from time import monotonic
 
 from .handoff import Coordinator
+from .episodes import review_requested
 from .persona import pair
 from .phone_memory import OPS as POCKET_OPS, PocketChannel
 from .speech import JapaneseVoice
@@ -316,6 +317,8 @@ class Link:
                     return reply("stale")
                 return reply("agenda", version, self.agenda_choices)
             if op == "send":
+                if review_requested(text):
+                    return reply("invalid")
                 if not re.fullmatch("[0-9a-f]{32}", key) or not text.strip() or len(text.encode()) > 12000:
                     return reply("invalid")
                 digest = sha256(text.encode()).digest()

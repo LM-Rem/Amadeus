@@ -89,6 +89,12 @@ class LinkTest(unittest.TestCase):
         self.assertEqual(len(self.link.blocks), 3)
         return ticket, self.call("sync")[1]
 
+    def test_local_note_review_not_forwarded(self):
+        _, version, _ = self.call("sync")
+        for query in ("回顾经历「北辰」"," 振り返る「北辰」","回忆经历「北辰」","「北辰」后来有更正吗？"):
+            self.assertEqual(self.call("send",version,"a"*32,query)[0],"invalid")
+            self.assertIsNone(self.link.pending)
+
     def test_duplex_resume_only_drained_sentences(self):
         ticket, version = self.prepare_voice()
         second = Event()

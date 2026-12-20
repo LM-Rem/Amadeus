@@ -29,7 +29,14 @@ def recovery_state(path):
             if any(name == "backup_anchor" for _, name, _, _ in actual):
                 return "normal"
             with closing(Store(":memory:").db) as blank:
-                if actual != _schema(blank):
+                expected = _schema(blank)
+                # An unsuccessful pre-index restore can leave an empty preview.7
+                # schema. Accept exactly that schema, never arbitrary subsets.
+                added = {"by_control_candidates","by_provider_card","note_labels","by_label",
+                         "label_insert","label_update","label_delete"}
+                indexed = tuple(row for row in expected if row[2] != "pocket_cache")
+                previous = tuple(row for row in indexed if row[1] not in added)
+                if actual not in (expected, indexed, previous):
                     return "unrecognized"
             for kind, name, _, _ in actual:
                 if kind == "table":

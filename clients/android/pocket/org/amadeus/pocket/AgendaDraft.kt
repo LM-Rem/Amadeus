@@ -45,7 +45,11 @@ internal class AgendaDraftStore(dir:File) {
         return generator.generateKey()
     }
     fun read():AgendaDraft? {
-        if (!file.baseFile.exists() && !File(file.baseFile.path+".bak").exists()) return null
+        if (!file.baseFile.exists() && !File(file.baseFile.path+".bak").exists()) {
+            check(!File(file.baseFile.path+".new").exists())
+            check(file.baseFile.parentFile?.list()?.none { it==file.baseFile.name || it==file.baseFile.name+".bak" || it==file.baseFile.name+".new" }==true)
+            return null
+        }
         val data=file.openRead().use { stream ->
             val buffer=ByteArray(4097)
             var used=0
@@ -78,7 +82,7 @@ internal class AgendaDraftStore(dir:File) {
     }
     fun clear() {
         file.delete()
-        check(!file.baseFile.exists())
+        check(read()==null)
         KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(alias) }
     }
 }

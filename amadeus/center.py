@@ -5,7 +5,7 @@ from datetime import datetime
 from .extraction import ZONE
 from .desktop import BG, PANEL, RED, FG, GOLD, MUTED, FONT
 
-SECTIONS = {"timeline":"时间线","facts":"记忆与修订","episodes":"经历目录",
+SECTIONS = {"timeline":"时间线","favorites":"我的收藏","facts":"记忆与修订","episodes":"经历目录",
             "graph":"经历图谱","pocket":"手机原文","system":"版本与恢复"}
 
 
@@ -59,13 +59,19 @@ class Center:
         self.owner.start("center",(section,query,before))
 
     def display(self,p):
+        previous = self.page
         self.page = p
         for widget in self.body.winfo_children():
             widget.destroy()
         for name,btn in self.tabs.items():
-            btn.configure(bg=RED if name==p.section else PANEL,fg=FG if name==p.section else MUTED)
+            active = name==p.section or (name=="timeline" and p.section=="day")
+            btn.configure(bg=RED if active else PANEL,fg=FG if active else MUTED)
         self.info.configure(text=f"{p.scope}   /   {p.turn_count} 轮对话   ·   {p.revision_count} 条修订")
         self.notice.set("手动查看含已暂停记录。历史原文仅说明当时的说法。")
+        if p.section=="favorites":
+            self.notice.set("按原文编号倒序，含已暂停记录。取消收藏保留原文，删除原文同时移除收藏。")
+        if p.section=="day":
+            self.notice.set("北京时间 · 当天已完成对话，含已暂停记录。可输入其他日期，按原文编号倒序。")
         if p.section=="system":
             self.system(p)
             return
@@ -87,8 +93,9 @@ class Center:
         search.insert(0,p.query)
         search.pack(side="left",expand=True,fill="x",ipady=6)
         search.bind("<Return>",lambda _:self.goto(p.section,search.get(),None))
-        self.owner.button(bar,"搜索",lambda:self.goto(p.section,search.get(),None)).pack(side="left",padx=5)
-        self.owner.button(bar,"全部",lambda:self.goto(p.section,"",None)).pack(side="left")
+        self.owner.button(bar,"查日期" if p.section=="day" else "搜索",
+                          lambda:self.goto(p.section,search.get(),None)).pack(side="left",padx=5)
+        self.owner.button(bar,"全部",lambda:self.goto("timeline" if p.section=="day" else p.section,"",None)).pack(side="left")
         self.owner.button(bar,"刷新",self.refresh).pack(side="left",padx=(5,0))
         footer = tk.Frame(self.body,bg=BG)
         footer.pack(fill="x",side="bottom",pady=(10,0))
@@ -116,6 +123,7 @@ class Center:
         for item in p.rows:
             rows.insert("end","  "+item.title.replace("\n"," "))
         box = tk.Text(pane,wrap="char",bg=PANEL,fg=FG,relief="flat",padx=15,pady=15,spacing3=6,width=30)
+        box.tag_configure("trail",foreground=GOLD,spacing1=6)
         pane.add(box,minsize=220)
         actions = tk.Frame(footer,bg=BG)
         actions.pack(side="right")
@@ -124,10 +132,24 @@ class Center:
         def select(event=None):
             for widget in actions.winfo_children():
                 widget.destroy()
-            item = p.rows[rows.curselection()[0]] if rows.curselection() else None
+            self.selected = rows.curselection()[0] if rows.curselection() else None
+            item = p.rows[self.selected] if self.selected is not None else None
             box.configure(state="normal")
             box.delete("1.0","end")
-            box.insert("end",item.text if item else "没有符合条件的记录。")
+            if item and item.trails:
+                for trail in item.trails:
+                    box.insert("end",trail.summary+"\n","trail")
+                    if trail.action:
+                        op, arg, title = "detail", trail.key, "核对修订"
+                        if trail.action=="experiences":
+                            op, arg, title = "experiences", (trail.key,None), "核对经历与关联"
+                        link = self.owner.button(box,title,lambda a=op,v=arg:self.owner.start(a,v),BG,GOLD)
+                        box.window_create("end",window=link)
+                        box.insert("end","\n")
+                box.insert("end","\n以下为当时的原文\n")
+            empty = "在时间线选中已完成的对话，点「收藏原文」留作回顾。" if p.section=="favorites" and not p.query and not p.before else "没有符合条件的记录。"
+            box.insert("end",item.text if item else empty)
+            box.yview_moveto(0)
             box.configure(state="disabled")
             if not item:
                 return
@@ -142,11 +164,26 @@ class Center:
                     button(key[:10],"experiences",(key,None))
                 button("删除关联…","preview",item.seq,True)
             else:
+                if item.turn_id:
+                    button("取消收藏" if item.favorite else "收藏原文", "favorite",
+                           (item.turn_id, not item.favorite, (p.section,p.query,p.before)))
+                    if p.section!="day" and item.value.stamp is not None:
+                        date = datetime.fromtimestamp(item.value.stamp,ZONE).date().isoformat()
+                        self.owner.button(actions,"回看当天",lambda:self.goto("day",date,None)).pack(side="left",padx=3)
                 if item.value.picture:
                     button("图片副本","view_picture",item.seq)
                 button("删除原文…","pocket_remove" if p.section=="pocket" else "preview",item.seq,True)
         if p.rows:
-            rows.selection_set(0)
+            index = 0
+            if previous and (previous.section,previous.query,previous.before)==(p.section,p.query,p.before):
+                old = getattr(self,"selected",None)
+                if old is not None and old < len(previous.rows):
+                    uid = previous.rows[old].turn_id
+                    if uid:
+                        index = next((i for i,r in enumerate(p.rows) if r.turn_id==uid),
+                                     min(old,len(p.rows)-1))
+            rows.selection_set(index)
+            rows.see(index)
         rows.bind("<<ListboxSelect>>",select)
         select()
 
@@ -181,6 +218,21 @@ class Center:
             confirm.configure(state="disabled")
         self.owner.show_report(win,"\n\n".join(lines))
 
+    def show_index_progress(self,state,done):
+        if not self.page or self.page.section!="system":
+            return
+        titles = {"absent":"准备索引","running":"暂停准备","paused":"继续准备",
+                  "failed":"重试准备","ready":"已就绪"}
+        messages = {"absent":"可在窗口空闲时分批准备，关闭后下次接续。",
+                    "running":f"已分批处理 {done:,} 轮，可继续聊天。",
+                    "paused":f"已暂停，已分批处理 {done:,} 轮。",
+                    "failed":"准备中断，请检查磁盘空间和 SQLite 版本。",
+                    "ready":"查原文和项目回忆已使用本机全文索引。"}
+        self.index_info.configure(text=messages[state])
+        action = "pause" if state=="running" else "resume"
+        self.index_button.configure(text=titles[state], state="disabled" if state=="ready" else "normal",
+                                    command=lambda:self.owner.start("index_control",action))
+
     def system(self,p):
         self.notice.set("本机备份包含所有普通模式。私密内容不入库。")
         actions = tk.Frame(self.body,bg=BG)
@@ -196,9 +248,22 @@ class Center:
         if not p.archived:
             verify.configure(state="disabled")
         self.owner.button(actions,"重建原文索引",lambda:self.owner.start("maintenance","index")).pack(side="left")
+        progress = tk.Frame(self.body,bg=BG)
+        progress.pack(fill="x",pady=(0,8))
+        self.index_button = self.owner.button(progress,"检查索引",lambda:None)
+        self.index_button.configure(state="disabled")
+        self.index_button.pack(side="right")
+        tk.Label(progress,text="全文索引",bg=BG,fg=GOLD).pack(side="left")
+        self.index_info = tk.Label(progress,bg=BG,fg=FG,anchor="w",wraplength=390)
+        self.index_info.pack(side="left",padx=10)
         state = "已启用同机增量备份" if p.archived else "未启用备份"
         cards = "\n".join(f"{card}    {count} 轮" for card,count in p.card_counts) or "暂无对话"
-        body = (f"当前人格   {p.persona}\n{cards}\n\n"
+        self.owner.button(actions,"刷新状态",self.refresh).pack(side="right")
+        body = (f"{p.history_status}\n"
+                "按安装统计最近 30 轮。发现撤回项时，请在手机点「核对撤回」。不含导出文件或独立复述。\n\n"
+                f"{p.cache_status}\n"
+                "重连后点刷新。仅表示各安装上次核对时的草稿文件，不含聊天、旧版、未登记安装或备份。\n\n"
+                f"当前人格   {p.persona}\n{cards}\n\n"
                 f"账本   本月及待核预留共 {p.usage[0]/1000000:.4f} 元   ·   待核 {p.usage[1]} 项\n"
                 "此窗口不申请采集、工具或付费权限。\n\n"
                 f"归档 v1   ·   {state}\n"

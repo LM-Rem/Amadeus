@@ -7,7 +7,7 @@ kurisu_tts kurisu_voice_worker local_readiness local management mobile_agenda mo
 persona phone_memory phone pictures playback pocket_import preview protection providers readiness_panel
 recall recovery reflection retrieval review screenshot_qa self_view session speech_resume speech
 startup_check startup_dependencies threads timeline voice_fast work_brief work_inbox work_sidebar
-windows_material windows_release windows_release_policy"""
+mini video_input video_panel video_qa windows_material windows_release windows_release_policy"""
 _LAUNCHERS = ("Amadeus","Amadeus-Gemma","Amadeus-Live2D","Amadeus-Memory","Amadeus-Companion","Amadeus-Check")
 REQUIRED = frozenset([*(f"{name}.cmd" for name in _LAUNCHERS),"README.md",
                       "amadeus/desktop.py","amadeus/__init__.py","amadeus/cards/kurisu-v3.json"])
@@ -19,7 +19,7 @@ ALLOWED = REQUIRED | frozenset([
     "requirements-voice.txt","requirements-pictures.txt","requirements-kurisu-tts.txt","requirements-kurisu-pilot.txt",
     "tools/build_motion.py","tools/prepare_live2d.py","tools/prepare_kurisu_cpu.py","tools/build_windows_preview.py",
     "doc/P1使用手册.md","doc/Windows客户端设计.md","doc/Live2D表现系统设计.md","doc/语音依赖记录.md",
-    "doc/Kurisu语音CPU试用.md","doc/Kurisu小模型本机训练.md","doc/Windows-preview-release.md",
+    "doc/Kurisu语音CPU试用.md","doc/Kurisu小模型本机训练.md","doc/Windows-preview-release.md", "doc/Windows-local-video-mini.md",
 ])
 
 

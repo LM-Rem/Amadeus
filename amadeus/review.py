@@ -85,11 +85,8 @@ def projects(memory, scope, start, stop, now):
     # never bring subsequent project progress into an earlier summary.
     controls = project_rows(db.execute("""
         SELECT t.seq, et.recorded, t.question
-        FROM turns t JOIN episode_time et ON et.turn=t.id
-        WHERE t.provider=? AND t.status='done' AND et.recorded<=?
-          AND (instr(t.question,'撤回关于') OR instr(t.question,'别再问')
-            OR instr(t.question,'别再提') OR instr(t.question,'不要再问')
-            OR instr(t.question,'不要再提') OR instr(t.question,'可以继续问'))
+        FROM control_candidates t CROSS JOIN episode_time et ON et.turn=t.id
+        WHERE t.provider=? AND et.recorded<=?
           AND NOT EXISTS (SELECT 1 FROM pictures p WHERE p.turn=t.id)
         ORDER BY t.seq""", (scope, now)))
 

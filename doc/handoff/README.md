@@ -8,6 +8,16 @@
 
 |记录|分支|执行方|范围|
 |---|---|---|---|
+|[2026-12-20 · Pocket 撤回日程草稿的重连短回路](2026-12-20-50-pocket-draft-revoke.md)|feat/plan-history|Dot 子代理|Q33/Q50 已撤销草稿、未撤销草稿与重连核验|
+|[2026-12-20 · 首验故事的语音打断与接续](2026-12-20-49-voice-resume-story.md)|feat/plan-history|Dot 子代理|P4/P10 三句语音打断、跨端接续及整链恢复|
+|[2026-12-20 · 首验故事本机接续与交付关卡](2026-12-20-48-first-story-gate.md)|feat/plan-history|Dot 子代理|首验接续、P11 成品资格与恢复|
+|[2026-12-20 · 本机短视频感知与迷你陪伴](2026-12-20-47-local-video-mini.md)|feat/plan-history|Dot 子代理|P7 短视频手动确认，P6 迷你陪伴|
+|[2026-12-20 · Pocket 原文撤回](2026-12-20-46-pocket-history.md)|feat/plan-history|Codex|双端普通原文撤销与重连|
+|[2026-12-20 · Pocket 离线撤销核对](2026-12-20-45-pocket-clear.md)|feat/plan-history|Codex|Q33、Q50、M3 双端删除状态|
+|[2026-12-20 · 普通聊天项目回忆](2026-12-20-44-natural.md)|feat/plan-history|Codex|Q42、Q45 自然经历检索与撤回|
+|[2026-12-20 · 大库回顾与查询性能](2026-12-20-43-retrieval.md)|feat/plan-history|Codex|Q42、Q48、Q50 检索与重建|
+|[2026-12-20 · 原文与后续修订](2026-12-20-42-evidence.md)|feat/plan-history|Codex|Q15、Q45、Q48 追溯更正和关联|
+|[2026-12-20 · 成品功能推进](2026-12-20-41-product.md)|feat/plan-history|Codex|按需求规格补齐日常体验|
 |[2026-12-20 · P9 本机授权与撤销故障恢复](2026-12-20-40-p9-restart.md)|feat/plan-history|Dot 子代理|P9 持久试验授权、故障重启与资料门禁|
 |[2026-12-20 · 已安装 Windows 便携预览交付验收](2026-12-20-39-installed-live2d.md)|feat/plan-history|Dot 子代理|P11 实际本机 Gemma/F1/Live2D、版本与档案隔离|
 |[2026-12-20 · P9 临时设备配对与能力撤销](2026-12-20-38-p9-device-pairing.md)|feat/plan-history|Dot 子代理|P9 Windows 许可、Android 设备与凭据时效|

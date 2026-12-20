@@ -13,6 +13,24 @@ LINK_ACK = {"zh": "已记下两条经历之间的关联。", "ja": "ふたつの
 LINK_COMMAND = re.compile(r"关联经历「([^」]+)」「([^」]+)」[：:] *(.*)")
 PAGE = 12
 LINK_LIMIT = 12
+REVIEW_PREFIXES = ("回顾经历「", "回忆经历「", "振り返る「")
+REVIEW_QUESTION = re.compile(
+    r"(?:我(?:后来)?怎么更正(?:了)?「([^」]+)」的?|"
+    r"「([^」]+)」(?:后来怎么更正的|后来有更正吗|の記録を振り返って|の記録はどう訂正した))[。？！?!]?")
+
+
+def review_requested(question):
+    return question.lstrip().startswith(REVIEW_PREFIXES) or bool(REVIEW_QUESTION.fullmatch(question.strip()))
+
+
+def review_label(question):
+    natural = REVIEW_QUESTION.fullmatch(question.strip())
+    if natural:
+        return label_key(natural[1] or natural[2])
+    match = re.fullmatch(r"(?:回顾经历|回忆经历|振り返る)「([^」]+)」[。？！?!]?", question.strip())
+    if not match:
+        raise ValueError("请按 回顾经历「标签」 输入。")
+    return label_key(match[1])
 
 
 def label_key(text):
@@ -102,13 +120,24 @@ def entries(db, scope, label, before=None, *, limit=PAGE + 1, base=False):
     # No copied prose, model calls, or additional backup records. The original
     # must have been completed by the note path, not a fuzzy/assistant match.
     bound = before if before is not None else 9223372036854775807
+    # A surviving correction cannot establish its own history. A later
+    # reuse of the same label must start after that orphaned correction.
+    first = db.execute("""
+        SELECT t.seq FROM note_candidates t CROSS JOIN episode_time et ON et.turn=t.id
+        WHERE t.provider=? AND t.seq<? AND t.status='done'
+          AND t.answer IN (?,?,?) AND t.label=? AND t.original
+          AND NOT EXISTS (SELECT 1 FROM pictures p WHERE p.turn=t.id)
+        ORDER BY t.seq LIMIT 1""", (scope,bound,*ACK.values(),key)).fetchone() if not base else None
+    if not base and not first:
+        return []
     rows = db.execute("""
         SELECT t.seq, et.recorded, t.question, t.answer, t.status
-        FROM turns t JOIN episode_time et ON et.turn=t.id
-        WHERE t.provider=? AND t.seq<? AND t.status='done'
-          AND t.answer IN (?, ?, ?) AND experience_tag(t.question, ?)=?
+        FROM note_candidates t CROSS JOIN episode_time et ON et.turn=t.id
+        WHERE t.provider=? AND t.seq<? AND t.seq>=? AND t.status='done'
+          AND t.answer IN (?, ?, ?) AND t.label=? AND (NOT ? OR t.original)
           AND NOT EXISTS (SELECT 1 FROM pictures p WHERE p.turn=t.id)
-        ORDER BY t.seq DESC LIMIT ?""", (scope, bound, *ACK.values(), base, key, limit))
+        ORDER BY t.seq DESC LIMIT ?""", (scope, bound, first[0] if first else 0,
+                                        *ACK.values(), key, base, limit))
     return [Entry(Episode(*row), parse(row[2])) for row in rows]
 
 
@@ -136,25 +165,26 @@ def catalog(db, scope, query, before=None, *, limit=PAGE + 1):
     """Group retained explicitly labelled turns before applying the page boundary."""
     needle = unicodedata.normalize("NFKC",query).casefold()
     rows = db.execute("""
-        WITH retained AS (
-            SELECT t.seq, et.recorded, experience_tag(t.question,0) AS label,
-                experience_tag(t.question,1) AS original
-            FROM turns t JOIN episode_time et ON et.turn=t.id
+        WITH retained AS MATERIALIZED (
+            SELECT t.seq,t.label,t.original
+            FROM note_candidates t CROSS JOIN episode_time et ON et.turn=t.id
             WHERE t.provider=? AND t.status='done' AND t.answer IN (?,?,?)
               AND NOT EXISTS(SELECT 1 FROM pictures p WHERE p.turn=t.id)
         ), anchors AS (
             SELECT label, min(seq) AS first_seq FROM retained
-            WHERE original IS NOT NULL AND instr(label,?) > 0 GROUP BY label
-        ), episodes AS (
+            WHERE original AND instr(label,?) > 0 GROUP BY label
+        ), episodes AS MATERIALIZED (
             SELECT a.label, a.first_seq, max(r.seq) AS latest_seq, count(*) AS records
             FROM anchors a JOIN retained r ON r.label=a.label AND r.seq>=a.first_seq
             GROUP BY a.label
+            HAVING max(r.seq)<? ORDER BY latest_seq DESC LIMIT ?
         )
-        SELECT e.label,e.first_seq,e.latest_seq,r.recorded,e.records,first_turn.id,last_turn.id
-        FROM episodes e JOIN retained r ON r.seq=e.latest_seq
+        SELECT e.label,e.first_seq,e.latest_seq,et.recorded,e.records,first_turn.id,last_turn.id
+        FROM episodes e
         JOIN turns first_turn ON first_turn.seq=e.first_seq
         JOIN turns last_turn ON last_turn.seq=e.latest_seq
-        WHERE e.latest_seq<? ORDER BY e.latest_seq DESC LIMIT ?
+        JOIN episode_time et ON et.turn=last_turn.id
+        ORDER BY e.latest_seq DESC
         """, (scope,*ACK.values(),needle,before or 2**63-1,limit))
     return tuple(CatalogEntry(*row) for row in rows)
 
@@ -165,17 +195,17 @@ def connections(db, scope, label):
         WITH candidates AS (
             SELECT t.seq, et.recorded, t.question, t.answer, t.status,
                    experience_other(t.question, ?) AS other
-            FROM turns t JOIN episode_time et ON et.turn=t.id
-            WHERE t.provider=? AND t.status='done' AND t.answer IN (?, ?, ?)
+            FROM note_candidates t CROSS JOIN episode_time et ON et.turn=t.id
+            WHERE t.provider=? AND t.label IS NULL AND t.answer IN (?, ?, ?)
               AND NOT EXISTS (SELECT 1 FROM pictures p WHERE p.turn=t.id))
         SELECT * FROM candidates c WHERE c.other IS NOT NULL AND
-            EXISTS (SELECT 1 FROM turns s JOIN episode_time st ON st.turn=s.id
+            EXISTS (SELECT 1 FROM note_candidates s CROSS JOIN episode_time st ON st.turn=s.id
                 WHERE s.provider=? AND s.status='done' AND s.seq<c.seq
-                  AND s.answer IN (?, ?, ?) AND experience_tag(s.question, 1)=?
+                  AND s.answer IN (?, ?, ?) AND s.original AND s.label=?
                   AND NOT EXISTS (SELECT 1 FROM pictures p WHERE p.turn=s.id)) AND
-            EXISTS (SELECT 1 FROM turns s JOIN episode_time st ON st.turn=s.id
+            EXISTS (SELECT 1 FROM note_candidates s CROSS JOIN episode_time st ON st.turn=s.id
                 WHERE s.provider=? AND s.status='done' AND s.seq<c.seq
-                  AND s.answer IN (?, ?, ?) AND experience_tag(s.question, 1)=c.other
+                  AND s.answer IN (?, ?, ?) AND s.original AND s.label=c.other
                   AND NOT EXISTS (SELECT 1 FROM pictures p WHERE p.turn=s.id))
         ORDER BY c.seq DESC LIMIT ?""",
         (key, scope, *LINK_ACK.values(), scope, *ACK.values(), key,

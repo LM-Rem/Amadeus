@@ -1,4 +1,5 @@
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
@@ -34,6 +35,66 @@ class TimelineTest(TestCase):
         for text in ("", "  ", "啊"*65):
             with self.assertRaises(ValueError):
                 self.timeline.find("mock",text)
+
+    def test_progressive_search_pause_reopen_and_live_changes(self):
+        for i in range(6):
+            self.say(f"合成ＡＢＣ{i}")
+        self.assertEqual(self.timeline.prepare_batch(2),("running",2))
+        self.timeline.set_paused(True)
+        self.assertFalse(self.timeline.needs_preparation())
+        self.store.db.close()
+        reopened = Store(self.path)
+        self.addCleanup(reopened.db.close)
+        timeline = reopened.timeline
+        self.assertEqual(timeline.prepare_batch(2),("paused",2))
+        self.assertEqual([e.seq for e in timeline.find("mock","abc",limit=4)],[6,5,4,3])
+        self.assertEqual([e.seq for e in timeline.find("mock","abc",before=5)],[4,3,2,1])
+        self.assertFalse(timeline.indexed())
+        for seq in (6,1):
+            timeline.erase("mock",timeline.preview("mock",seq))
+        Chat(reopened,Mock(0)).send("合成补录",lambda _:None)
+        with reopened.db:
+            reopened.db.execute("UPDATE turns SET answer='补录回答' WHERE seq IN (2,5)")
+        self.assertEqual([e.seq for e in timeline.find("mock","补录")],[6,5,2])
+        self.assertFalse(timeline.find("mock","abc5"))
+        timeline.set_paused(False)
+        self.assertEqual(timeline.prepare_batch(2),("running",4))
+        self.assertEqual(timeline.prepare_batch(2),("ready",5))
+        self.assertEqual([e.seq for e in timeline.find("mock","补录")],[6,5,2])
+        self.assertEqual([e.seq for e in timeline.find("mock","abc")],[5,4,3,2])
+        timeline.erase("mock",timeline.preview("mock",5))
+        self.assertEqual([e.seq for e in timeline.find("mock","补录")],[6,2])
+
+    def test_preparation_byte_budget_and_full_clear(self):
+        for i in range(3):
+            self.say(f"合成记录{i}")
+        with patch("amadeus.timeline.PREPARE_BYTES",1):
+            self.assertEqual(self.timeline.prepare_batch(),("running",1))
+        self.store.clear("mock")
+        self.say("新合成条目")
+        self.assertEqual([r.seq for r in self.timeline.find("mock","合成")],[1])
+        self.assertEqual(self.timeline.prepare_batch()[0],"ready")
+        self.assertEqual([r.seq for r in self.timeline.find("mock","合成")],[1])
+        self.assertFalse(self.timeline.find("mock","合成记录"))
+
+    def test_interrupted_batch_rolls_back_and_manual_rebuild_replaces_stage(self):
+        for i in range(4):
+            self.say(f"模拟回滚{i}")
+        self.timeline.prepare_batch(1)
+        db = self.store.db
+        db.create_function("episode_postings",2,lambda *_:1/0)
+        with self.assertRaises(sqlite3.OperationalError):
+            self.timeline.prepare_batch(2)
+        self.assertEqual(self.timeline.preparation(),("running",1))
+        self.assertEqual(db.execute("SELECT rowid FROM episode_stage").fetchall(),[(4,)])
+        db.close()
+        reopened = Store(self.path)
+        self.addCleanup(reopened.db.close)
+        self.assertEqual(reopened.timeline.prepare_batch(1),("running",2))
+        reopened.timeline.build()
+        self.assertEqual(len(reopened.timeline.find("mock","模拟回滚")),4)
+        self.assertFalse(reopened.db.execute(
+            "SELECT name FROM sqlite_schema WHERE name LIKE 'episode_stage%' OR name='episode_progress'").fetchall())
 
     def test_previous_pages_and_rebuild(self):
         for i in range(25):

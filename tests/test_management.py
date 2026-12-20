@@ -72,6 +72,77 @@ class ProjectionTests(unittest.TestCase):
         self.db.timeline.build()
         self.assertFalse(self.view("graph").rows)
 
+    def test_favorite_tracks_newer_revision_and_context_without_changing_source(self):
+        self.say("明天有面试")
+        uid = self.view("timeline").rows[0].turn_id
+        self.db.timeline.set_favorite("mock",uid,True)
+        self.say("面试是哪天")
+        self.say("面试改到下周一")
+        self.db.memory.mute("mock","面试",True)
+        saved, = self.view("favorites","明天").rows
+        self.assertIn("有更新",saved.title)
+        self.assertIn("提取来源 #1",saved.trails[0].summary)
+        self.assertIn("已暂停",saved.trails[0].summary)
+        self.assertIn("2027-01-04",saved.trails[0].summary)
+        self.assertNotIn("2027-01-04",saved.text)
+        context = self.view("timeline").rows[1]
+        self.assertIn("关联修订",context.trails[0].summary)
+        self.assertEqual(context.trails[0].action,"detail")
+        self.db.memory.forget("mock","面试")
+        self.db.timeline.build()
+        self.assertFalse(self.view("favorites").rows)
+
+    def test_favorite_links_correction_and_both_ends_only_while_anchored(self):
+        self.say("经历「星图Ａ」：草稿")
+        self.say("经历「港湾」：合成评审")
+        self.say("关联经历「星图a」「港湾」：评审草稿")
+        self.say("更正经历「星图a」：只有底图")
+        for row in self.view("timeline").rows:
+            self.db.timeline.set_favorite("mock",row.turn_id,True)
+        correction, link, _, original = self.view("favorites").rows
+        self.assertIn("后续更正 #4",original.trails[0].summary)
+        self.assertFalse(correction.trails[0].changed)
+        self.assertEqual([t.key for t in link.trails],["星图a","港湾"])
+        self.db.timeline.erase("mock",self.db.timeline.preview("mock",1))
+        self.say("经历「星图A」：另起一段")
+        self.db.timeline.build()
+        for row in self.view("favorites").rows[:2]:
+            self.assertFalse(row.trails[0].action)
+            self.assertIn("缺少",row.trails[0].summary)
+
+    def test_day_uses_beijing_midnight_and_live_sources(self):
+        self.now = int(datetime(2026,12,31,23,59,tzinfo=ZONE).timestamp())
+        self.say("合成跨年前")
+        self.say("合成跨年后")
+        self.assertEqual([r.seq for r in self.view("day","2026-12-31").rows],[1])
+        self.assertEqual([r.seq for r in self.view("day","2027-01-01").rows],[2])
+        with self.assertRaises(ValueError):
+            self.view("day","2027-02-29")
+        self.db.timeline.erase("mock",self.db.timeline.preview("mock",2))
+        self.assertFalse(self.view("day","2027-01-01").rows)
+
+    def test_favorites_search_before_paging(self):
+        for i in range(PAGE+2):
+            self.say(f"合成案例{i}")
+            uid = self.view("timeline").rows[0].turn_id
+            self.db.timeline.set_favorite("mock", uid, True)
+        for i in range(PAGE+1):
+            self.say(f"合成未收藏{i}")
+        first = self.view("favorites","合成")
+        self.assertEqual(len(first.rows),PAGE)
+        self.assertTrue(all(r.favorite for r in first.rows))
+        self.assertEqual([r.seq for r in self.view("favorites","合成",first.older).rows],[2,1])
+        self.assertFalse(self.db.timeline.indexed())
+        self.assertEqual([r.seq for r in self.view("favorites","案例０").rows],[1])
+        self.assertFalse(self.db.timeline.indexed())
+        with self.assertRaises(ValueError):
+            self.db.timeline.set_favorite("ollama",uid,False)
+        self.db.timeline.erase("mock",self.db.timeline.preview("mock",first.rows[0].seq))
+        self.db.timeline.build()
+        with self.assertRaises(ValueError):
+            self.db.timeline.set_favorite("mock",uid,True)
+        self.assertNotIn(uid,[r.turn_id for r in self.view("favorites").rows])
+
     def test_paging_and_private(self):
         for i in range(PAGE+2):
             self.say(f"合成案例{i}")
@@ -109,6 +180,19 @@ class ManagementSessionTest(unittest.TestCase):
                 return results
             self.assertNotEqual(kind,"fatal")
             results[kind]=data
+
+    def test_favorite_is_explicit_private_safe_and_reversible(self):
+        self.act("send","合成星图")
+        uid = self.act("center")["center"].rows[0].turn_id
+        for _ in range(2):
+            result = self.act("favorite",(uid, True, ("favorites","星图",None)))
+            self.assertEqual([r.turn_id for r in result["center"].rows],[uid])
+        self.act("private")
+        self.assertIn("error", self.act("favorite",(uid,False,("favorites",))))
+        self.act("private")
+        self.assertTrue(self.act("center")["center"].rows[0].favorite)
+        self.assertFalse(self.act("favorite",(uid,False,("favorites",)))["center"].rows)
+        self.assertEqual(self.act("center")["center"].rows[0].turn_id,uid)
 
     def test_private_and_stale_delete(self):
         self.act("send","明天有面试")

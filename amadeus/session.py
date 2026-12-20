@@ -1,5 +1,6 @@
 """Serialize desktop commands on the SQLite owner thread."""
 from queue import Queue
+import sqlite3
 from threading import Thread, Event
 from time import monotonic
 
@@ -24,10 +25,11 @@ def work_deadline(state, now):
 
 
 class Session:
-    def __init__(self, path, provider, *, motion=False, persona=CARDS[0]):
+    def __init__(self, path, provider, *, motion=False, persona=CARDS[0], idle_index=False):
         self.path, self.provider = path, provider
         self.persona = persona
         self.motion = motion
+        self.idle_index = idle_index
         self.notify_speech_complete = False
         self.link = None
         self.capture_warmup = DecoderWarmup(lambda: Transcriber())
@@ -70,7 +72,26 @@ class Session:
         self.events.put(("history", chat.history()))
         self.events.put(("ready", None))
         last_opening = None
+        checked_at = -1
+        preparing = failed = False
+        next_update = 0
         while True:
+            # Yield to foreground commands between bounded transactions.
+            if self.idle_index and not failed and chat.private is None and self.commands.empty():
+                try:
+                    if not preparing and checked_at != store.db.total_changes:
+                        preparing = store.timeline.needs_preparation()
+                        checked_at = store.db.total_changes
+                    if preparing:
+                        state, done = store.timeline.prepare_batch()
+                        preparing = state == "running"
+                        if not preparing or monotonic() >= next_update:
+                            self.events.put(("index_progress",(state,done)))
+                            next_update = monotonic() + .5
+                        continue
+                except (sqlite3.Error,ValueError):
+                    failed = True
+                    self.events.put(("index_progress",("failed",0)))
             action, value, stop, prepare_voice = self.commands.get()
             # Foreground projections/copy checks must not reset conversation
             # focus, operate the speaker, or emit the normal command-ready event.
@@ -194,12 +215,29 @@ class Session:
                     except ValueError as exc:
                         raise Refused(str(exc)) from exc
                     self.events.put(("center_source", text))
-                elif action == "center":
+                elif action in ("center", "favorite"):
                     try:
+                        if action == "favorite":
+                            turn_id, enabled, value = value
+                            store.timeline.set_favorite(scope, turn_id, enabled)
                         snapshot = management.page(store,scope,chat.card["version"],*(value or ()))
                     except ValueError as exc:
                         raise Refused(str(exc)) from exc
                     self.events.put(("center",snapshot))
+                    if snapshot.section=="system":
+                        progress = ("failed",0) if failed else store.timeline.preparation()
+                        self.events.put(("index_progress",progress))
+                elif action == "index_control":
+                    if value not in ("resume","pause"):
+                        raise Refused("请选择暂停或继续准备索引。")
+                    try:
+                        store.timeline.set_paused(value=="pause")
+                    except (sqlite3.Error,ValueError) as exc:
+                        raise Refused("无法准备本机索引，请检查可用空间与 SQLite 版本。") from exc
+                    self.idle_index = True
+                    preparing = failed = False
+                    checked_at = -1
+                    self.events.put(("index_progress",store.timeline.preparation()))
                 elif action == "maintenance":
                     if value == "BACKUP":
                         path = store.archive.export()
@@ -209,6 +247,7 @@ class Session:
                         result = f"内存恢复演练通过。已核对 {count} 条增量和当前库摘要。"
                     elif value == "index":
                         store.timeline.build()
+                        preparing = failed = False
                         result = "已从保留的原文重建全文索引。"
                     else:
                         raise Refused("请先启用备份或确认操作。")

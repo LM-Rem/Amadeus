@@ -57,6 +57,8 @@ class Window:
         self.work_dirty = True
         self.readiness_panel = None
         self.document_panel = None
+        self.video_panel = None
+        self.mini = None
         self.readiness_jobs = ReadinessJobs()
         self.wait_notice = None
         self.pending_local_draft = None
@@ -130,6 +132,8 @@ class Window:
             self.toggle_btn = self.button(top, "隐藏预览", self.toggle_preview)
             self.toggle_btn.pack(side="right", padx=6)
             root.minsize(850,520)
+        self.mini_btn = self.button(top, "迷你窗", self.open_mini)
+        self.mini_btn.pack(side="right", padx=4)
         self.top = top
         bar = tk.Frame(root, bg=BG)
         bar.pack(side="bottom", fill="x", pady=(9,0))
@@ -166,7 +170,7 @@ class Window:
         self.send_btn = self.button(compose, "发送  ↵", self.send, GOLD, BG)
         self.send_btn.pack(side="right", padx=8, pady=8)
         self.picture_btn = None
-        self.document_btn = self.screenshot_btn = None
+        self.document_btn = self.screenshot_btn = self.video_btn = None
         if self.label == GEMMA:
             self.picture_btn = self.button(compose, "选图片", self.choose_picture)
             self.picture_btn.pack(side="right", pady=8)
@@ -175,6 +179,8 @@ class Window:
                 self.document_btn.pack(side="right", padx=5, pady=8)
                 self.screenshot_btn = self.button(compose, "贴截图", self.open_screenshot)
                 self.screenshot_btn.pack(side="right", padx=(0,4), pady=8)
+                self.video_btn = self.button(compose, "问视频", self.open_video)
+                self.video_btn.pack(side="right", padx=(0,4), pady=8)
         self.entry = tk.Entry(compose, bg=PANEL, fg=FG, insertbackground=GOLD, relief="flat", font=(FONT,13))
         self.entry.pack(fill="x", expand=True, padx=14, pady=12)
         self.entry.bind("<Return>", self.send)
@@ -241,7 +247,7 @@ class Window:
                 if self.private:
                     return
                 if messagebox.askyesno("开启 Pocket 同步",
-                       "仅对此 USB 连接授权：Pocket 普通已完成原文写入此电脑，近期安排在手机临时显示。需要同机加密备份。开启？",
+                       "仅对此 USB 连接授权：Pocket 普通已完成原文写入此电脑，近期安排在手机临时显示。需同机加密备份。新版将按安装登记原文撤回核对结果和改期草稿状态，保留随机标识摘要及核对时间。每码限一个登记安装。开启？",
                        parent=win,default="no"):
                     code = link.authorize_pocket()
                     status.set(code or "未开启；请先在版本与恢复中启用备份。")
@@ -384,10 +390,48 @@ class Window:
         return self.work_copy_counter
 
     def document_inference(self):
-        return self.document_panel is not None and self.document_panel.inferring
+        return ((self.document_panel is not None and self.document_panel.inferring)
+                or (self.video_panel is not None and self.video_panel.inferring))
+
+    def open_mini(self):
+        if self.private or self.recorder or self.document_panel or self.video_panel:
+            return
+        if self.mini is None:
+            from .mini import MiniWindow
+            self.mini = MiniWindow(self)
+        self.mini.show()
+
+    def video_model(self):
+        if (self.private or self.busy or self.recorder or self.bridge or
+                self.video_panel is None or not isinstance(self.session.provider, Ollama)
+                or self.session.provider.model != GEMMA):
+            raise Refused("短视频问答仅可在普通、空闲的本机 Gemma 使用。")
+        return self.session.provider
+
+    def open_video(self):
+        if self.busy or self.private or self.recorder or self.bridge or not self.video_btn:
+            return
+        if self.document_panel:
+            self.document_panel.win.lift()
+            self.status.set("请先关闭另一个临时问答窗口。")
+            return
+        if self.video_panel:
+            self.video_panel.win.lift()
+            return
+        from .video_panel import VideoPanel
+        self.video_panel = VideoPanel(self)
+        self.video_panel.choose()
+
+    def close_video(self):
+        panel, self.video_panel = self.video_panel, None
+        if panel:
+            panel.close()
 
     def open_document(self):
         if self.busy or self.private or self.recorder or not self.document_btn:
+            return
+        if self.video_panel:
+            self.video_panel.win.lift()
             return
         if self.document_panel:
             self.document_panel.win.lift()
@@ -400,6 +444,9 @@ class Window:
 
     def open_screenshot(self):
         if self.busy or self.private or self.recorder or not self.screenshot_btn:
+            return
+        if self.video_panel:
+            self.video_panel.win.lift()
             return
         if self.document_panel:
             self.document_panel.win.lift()
@@ -445,10 +492,18 @@ class Window:
     def start(self, action, value=None):
         if self.busy or self.recorder:
             return
+        if self.video_panel and self.video_panel.inferring and action != "private":
+            self.status.set("请等待视频问答，或关闭其窗口。")
+            return
+        if self.mini:
+            self.mini.clear()
         self._clear_wait_notice()
         if action in WORK_WRITES:
             self._invalidate_work()
         if action == "private":
+            self.close_video()
+            if self.mini and self.mini.visible:
+                self.mini.restore()
             self.close_document()
             self.close_readiness()
             if self.readiness_btn:
@@ -482,6 +537,8 @@ class Window:
             self.document_btn.configure(state="disabled")
         if self.screenshot_btn:
             self.screenshot_btn.configure(state="disabled")
+        if self.video_btn:
+            self.video_btn.configure(state="disabled")
         for widget in (self.privacy, self.library, self.manage, self.file_btn, self.search, self.talk, self.work_btn):
             widget.configure(state="disabled")
 
@@ -547,7 +604,10 @@ class Window:
 
     def stop(self, event=None):
         self.pending_local_draft = None
+        self.close_video()
         self.close_document()
+        if self.mini:
+            self.mini.clear()
         self._clear_wait_notice()
         self.stopped = True
         if self.recorder:
@@ -569,7 +629,7 @@ class Window:
         self.status.set("已停止输出，等待本轮结束" if self.busy else "已停止朗读")
 
     def press(self, event=None):
-        if self.busy or self.private or self.recorder:
+        if self.busy or self.private or self.recorder or self.video_panel:
             return "break"
         if self.entry.get():
             self.status.set("请先处理输入框中的草稿")
@@ -732,6 +792,9 @@ class Window:
                 self.document_btn.configure(state="disabled" if self.private else "normal")
             if self.screenshot_btn:
                 self.screenshot_btn.configure(state="disabled" if self.private else "normal")
+            if self.video_btn:
+                self.video_btn.configure(state="disabled" if self.private or self.bridge else "normal")
+            self.mini_btn.configure(state="disabled" if self.private else "normal")
             self.send_btn.configure(state="normal")
             self.privacy.configure(state="normal")
             if self.readiness_btn:
@@ -760,6 +823,13 @@ class Window:
             self.pending_local_draft = None
             self._clear_wait_notice()
             self.answer(value.strip())
+            if self.mini and self.action == "send" and not self.private:
+                try:
+                    ja, zh = pair(value)
+                except ValueError:
+                    self.mini.clear()
+                else:
+                    self.mini.caption(ja, zh)
             if self.bridge and not self.voiced.get():
                 # Muted lines still occupy their original position in the shared reply.
                 self.index += 1
@@ -782,7 +852,12 @@ class Window:
         elif kind == "private":
             self.pending_local_draft = None
             self.private = value
+            if self.mini:
+                self.mini.clear()
+                if value and self.mini.visible:
+                    self.mini.restore()
             if value:
+                self.close_video()
                 self.close_document()
                 self.close_readiness()
             if value and self.work:
@@ -856,6 +931,9 @@ class Window:
         elif kind == "work_source" and self.work and not self.private and not self.stopped:
             self.work_source = self.dialog("工作侧栏 · 原文")
             self.show_report(self.work_source,value)
+        elif kind == "index_progress" and not self.private:
+            if self.center and self.center.win.winfo_exists():
+                self.center.show_index_progress(*value)
         elif kind == "maintained":
             messagebox.showinfo("本机数据维护",value,parent=self.root)
             if self.center and self.center.win.winfo_exists():
@@ -1007,6 +1085,8 @@ class Window:
         message = (f"#{plan.seq}    {plan.question[:180]}\n\n"
                    f"删除该轮及明确引用链，共 {len(plan.ids)} 轮？\n"
                    "本机操作无法撤销。历史备份和独立复述可能仍有副本。")
+        if plan.scope == "pocket":
+            message += "\n电脑将阻止再次导入。新版手机重连后，需在「核对撤回」中确认删除手机副本。"
         parent = self.center.win if self.center and self.center.win.winfo_exists() else self.root
         if messagebox.askyesno("删除本机原文", message, parent=parent, default="no"):
             self.start("erase", plan)
@@ -1327,6 +1407,8 @@ class Window:
         box.configure(state="disabled")
         def forget():
             note = "\n恢复会重放撤销，已有加密备份中的旧内容尚未物理清除。" if archived else ""
+            if any(f.due for f, _ in rows):
+                note += "\n离线 Pocket 可能仍有草稿。重连后请在「版本与恢复」核对。"
             if messagebox.askyesno("删除本机记录", f"删除「{key}」的 {len(rows)} 个版本和 {count} 条关联对话？无法撤销。" + note,
                                    parent=win, default="no"):
                 win.destroy()
@@ -1369,6 +1451,9 @@ class Window:
             self.root.after_cancel(self.poll_timer)
             self.poll_timer = None
         self.stop()
+        if self.mini:
+            self.mini.close()
+            self.mini = None
         if self.companion:
             self.companion.close()
             self.companion = None
@@ -1452,7 +1537,8 @@ def main():
             root.destroy()
             return
         session = Session(path, Ollama(args.model or MODELS[0]) if args.local else Mock(),
-                          motion=args.preview or args.live2d or args.companion, persona=args.persona)
+                          motion=args.preview or args.live2d or args.companion, persona=args.persona,
+                          idle_index=True)
         options = {"live2d": True} if args.live2d else {}
         if args.companion:
             options["companion"] = True

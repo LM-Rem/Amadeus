@@ -150,6 +150,7 @@ class Store:
         self.memory.invalidate()
         with self.db:
             self.db.execute("DELETE FROM turns WHERE provider=?", (provider,))
+            self.db.execute("UPDATE pocket_cache SET state='pending',checked=0 WHERE scope=?", (provider,))
             self.db.execute("DELETE FROM facts WHERE scope=?", (provider,))
 
 
@@ -214,7 +215,10 @@ class Chat:
             raise Refused("私密会话只支持本地模拟。")
         now = int(self.clock())
         follow = followup_intent(question) if focus else None
-        query = (follow, focus.topic) if follow else parse_query(question)
+        try:
+            query = (follow, focus.topic) if follow else parse_query(question)
+        except ValueError as exc:
+            raise Refused(str(exc)) from exc
         if query:
             if ephemeral or provider.name not in self_view.ALLOWED:
                 raise Refused("经历回忆只在普通本机模式下可用。")
@@ -224,7 +228,21 @@ class Chat:
             if follow and not focus.valid(self.store, provider.name, now):
                 result = Recall(localized("どの話か、もう一度教えて。", "请再说一下你指的是哪个项目。", self.lang), ())
             else:
-                result = recall(self.store, provider.name, now, query, self.lang, first=first)
+                db = self.store.db
+                # A large uncovered range may take seconds. Interrupt only
+                # this read, never an archive or a subsequent write.
+                if cancelled is not None:
+                    db.set_progress_handler(cancelled.is_set, 2000)
+                try:
+                    result = recall(self.store, provider.name, now, query, self.lang, first=first)
+                except sqlite3.OperationalError as exc:
+                    if (getattr(exc,"sqlite_errorcode",None)==sqlite3.SQLITE_INTERRUPT
+                            and cancelled is not None and cancelled.is_set()):
+                        return "stopped"
+                    raise
+                finally:
+                    if cancelled is not None:
+                        db.set_progress_handler(None, 0)
             if cancelled is not None and cancelled.is_set():
                 return "stopped"
             try:

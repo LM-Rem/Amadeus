@@ -27,7 +27,58 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
     private var running = false
     private var revision = 0L
     private var agendaText = ""
-    private val acknowledged = mutableSetOf<Turn>()
+    private var inspected:List<Turn>? = null
+    var withdrawn:Set<Turn> = emptySet()
+        private set
+    private var conflicts = 0
+
+    // Match pocket_import.key: compact UTF-8 JSON with literal non-ASCII and slash.
+    private fun fingerprint(turn:Turn,answer:Boolean):String {
+        fun quote(s:String) = "\"" + s.replace("\\","\\\\").replace("\"","\\\"")
+            .replace("\n","\\n").replace("\r","\\r").replace("\t","\\t")
+            .replace("\b","\\b").replace("\u000C","\\f") + "\""
+        val suffix = if(answer) "," + quote(turn.answer) else ""
+        val json = "[${turn.at},${quote(turn.question)}$suffix]"
+        return java.security.MessageDigest.getInstance("SHA-256").digest(json.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+    }
+
+    private fun submit(stamp:Long,token:String,version:Long,op:String,body:JSONObject):String {
+        val key = UUID.randomUUID().toString().replace("-","")
+        var result = call(stamp,token,op,key,body.toString(),version).first
+        repeat(12) {
+            if (result=="pending") {
+                Thread.sleep(150)
+                result = call(stamp,token,"pocket_result",key,"").first
+            }
+        }
+        return result
+    }
+
+    private fun syncHistory(stamp:Long,token:String,version:Long,current:List<Turn>):String? {
+        val pairs = org.json.JSONArray()
+        for (turn in current) {
+            pairs.put(org.json.JSONArray().put(fingerprint(turn,false)).put(fingerprint(turn,true)))
+        }
+        val body = JSONObject().put("client",installation).put("rows",pairs)
+        val receipt = submit(stamp,token,version,"pocket_history",body)
+        if (receipt in setOf("pending","busy","stale","revoked")) return null
+        val flags = receipt.removePrefix("history_").toCharArray()
+        check(receipt.startsWith("history_") && flags.size==current.size && flags.all { it in "NCDR" }) {
+            if (receipt=="denied" || receipt=="invalid") "upgrade" else receipt
+        }
+        for ((i,turn) in current.withIndex()) {
+            if (flags[i]!='N') continue
+            val row = JSONObject().put("at",turn.at).put("question",turn.question).put("answer",turn.answer)
+            flags[i] = when(val result=submit(stamp,token,version,"pocket_add",row)) {
+                "new","duplicate" -> 'D'
+                "conflict" -> 'C'
+                "pending","busy","stale","removed","revoked" -> return null
+                else -> error(result)
+            }
+        }
+        return String(flags)
+    }
     private val tick = Runnable { refresh() }
 
 
@@ -37,6 +88,32 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
     private var checkedId: String? = null
     private var draftState = ""
     private var draftNotice = ""
+
+    private val installation by lazy {
+        val file = android.util.AtomicFile(java.io.File(app.noBackupFilesDir,"pocket-install.id"))
+        if (!file.baseFile.exists() && !java.io.File(file.baseFile.path+".bak").exists()) {
+            val out = file.startWrite()
+            try {
+                out.write(UUID.randomUUID().toString().replace("-","").toByteArray())
+                file.finishWrite(out)
+            } catch (e:Exception) { file.failWrite(out); throw e }
+        }
+        file.readFully().decodeToString().also { check(it.matches(Regex("[0-9a-f]{32}"))) }
+    }
+    // Worker only. Never reuse a receipt across foreground connections.
+    private var reported:Triple<Long,Long,String>? = null
+
+    private fun report(stamp:Long,token:String,version:Long,state:String):Boolean {
+        val current = Triple(stamp,version,state)
+        if (state!="enroll" && reported==current) return true
+        reported = null
+        val body = JSONObject().put("client",installation).put("state",state)
+        val result = submit(stamp,token,version,"pocket_cache",body)
+        if (result in setOf("busy","pending","stale","revoked")) return false
+        check(result=="recorded") { if(result=="invalid") "upgrade" else result }
+        reported = current
+        return true
+    }
 
     private fun resetCheck() {
         checkedId = null
@@ -101,7 +178,7 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
             if (choices.isEmpty()) return alert("改期草稿","先连接电脑，选一项当前安排留作离线草稿。")
             draftDialog=AlertDialog.Builder(app).setTitle("选一项安排留作草稿")
                 .setItems(choices.map { "${it.key} · ${it.original}" }.toTypedArray()) {_,i->
-                    if (rows()!=null && choices[i] in agendaItems) editDraft(AgendaDraft.new(choices[i]))
+                    if (rows()!=null && choices[i] in agendaItems) editDraft(AgendaDraft.new(choices[i]),true)
                 }.setNegativeButton("取消",null).show()
         } else {
             val items=mutableListOf<Pair<String,()->Unit>>()
@@ -122,7 +199,7 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
         }
     }
 
-    private fun editDraft(draft:AgendaDraft) {
+    private fun editDraft(draft:AgendaDraft,creating:Boolean=false) {
         if(rows()==null || draft.sent) return
         val input=EditText(app).apply {
             hint="YYYY-MM-DD"
@@ -134,11 +211,16 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
                 if(rows()!=null) {
                     val due=AgendaDraft.date(input.text.toString().trim())
                     if(due==null) alert("日期无效","请输入有效的 YYYY-MM-DD 日期。")
-                    else if(runCatching { drafts.save(draft.copy(due=due)) }.isSuccess) {
+                    else if(runCatching {
+                        val stored = drafts.read()
+                        if (creating) check(stored==null && draft.source in agendaItems && revision>0 && code!=null)
+                        else check(stored==draft)
+                        drafts.save(draft.copy(due=due))
+                    }.isSuccess) {
                         if(checkedId!=draft.id) resetCheck()
                         alert("草稿已加密保存","只留在本机，重连后仍需确认才能提交。")
                     }
-                    else alert("无法保存","本机加密保存失败。")
+                    else alert("无法保存","请重新核对安排和本机草稿。")
                 }
             }.show()
     }
@@ -196,7 +278,7 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
         AlertDialog.Builder(app).setTitle("连接电脑记忆").setView(input)
-            .setMessage("用可信 USB。配对后同步手机近期普通完成对话、查看电脑安排，并用编号核对草稿。原安排已撤回或改期已确认时清除对应草稿。不会自动提交改期或同步私密内容。")
+            .setMessage("用可信 USB。先比对近期普通对话摘要，只上传新对话。电脑保存撤回匹配状态，手机副本需手动确认删除。可查看电脑安排并核对草稿。原安排已撤回或改期已确认时清除对应草稿。电脑会保存随机安装标识的摘要、草稿有无或读取失败状态与时间。不会自动提交改期或同步私密内容。")
             .setNegativeButton("取消",null).setPositiveButton("连接") { _,_ ->
                 val id = input.text.toString().trim().lowercase()
                 input.text.clear()
@@ -214,7 +296,9 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
         draftDialog?.dismiss()
         draftDialog = null
         agendaItems = emptyList()
-        acknowledged.clear()
+        inspected = null
+        conflicts = 0
+        withdrawn = emptySet()
         revision = 0L
         agendaText = ""
         ui.removeCallbacks(tick)
@@ -233,19 +317,20 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
         val current = rows() ?: return stop()
         if (running) return
         val stamp = generation
-        val batch = current.filterNot { it in acknowledged }.take(30)
+        val alreadyChecked = inspected == current
         val previous = revision
         val sameAgenda = agendaText
         val sameItems = agendaItems
-        val draft = runCatching { drafts.read() }.getOrNull()?.takeIf { it.source.binding!=null }
+        val disk = runCatching { drafts.read() }
+        val cacheState = disk.fold({ if(it==null) "empty" else "held" },{ "unreadable" })
+        val draft = disk.getOrNull()?.takeIf { it.source.binding!=null }
         running = true
         worker.execute {
-            val done = mutableListOf<Turn>()
+            var flags:String? = null
             var projection = sameAgenda
             var newRevision = previous
             var items = sameItems
             var busyView = false
-            var skipped = 0
             val failure = runCatching {
                 val (state,version,body) = call(stamp,token,"pocket_view","","",previous)
                 if (state == "busy") {
@@ -253,6 +338,11 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
                     return@runCatching
                 }
                 check(state == "pocket_state" || (state == "same" && previous > 0 && previous == version)) { state }
+                // Report a file observation only after the UI applied this projection.
+                if (!report(stamp,token,version,if(state=="pocket_state") "enroll" else cacheState)) {
+                    busyView = true
+                    return@runCatching
+                }
                 if (state == "pocket_state") {
                 newRevision = version
                 val agenda = JSONObject(body).getJSONArray("agenda")
@@ -273,21 +363,9 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
                     val result=checkDraft(stamp,token,draft)
                     ui.post { if(generation==stamp && code==token) reconcile(draft,result) }
                 }
-                for (turn in batch) {
-                    val id = UUID.randomUUID().toString().replace("-","")
-                    val json = JSONObject().put("at",turn.at).put("question",turn.question).put("answer",turn.answer)
-                    var result = call(stamp,token,"pocket_put",id,json.toString()).first
-                    if (result == "busy") break
-                    repeat(12) {
-                        if (result == "pending") {
-                            Thread.sleep(200)
-                            result = call(stamp,token,"pocket_result",id,"").first
-                        }
-                    }
-                    if (result == "pending" || result == "busy") break
-                    check(result in setOf("new","duplicate","conflict","removed")) { result }
-                    if (result == "conflict" || result == "removed") skipped++
-                    done.add(turn)
+                if (state=="pocket_state" || !alreadyChecked) {
+                    flags = syncHistory(stamp,token,version,current)
+                    if (flags==null) busyView = true
                 }
             }.exceptionOrNull()
             ui.post {
@@ -298,6 +376,7 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
                 }
                 if (failure != null) {
                     stop(when (failure.message) {
+                        "upgrade" -> "请更新电脑端以核对草稿状态。"
                         "backup" -> "电脑需先启用同机备份。"
                         "failed" -> "电脑未能写入，已暂停同步。请检查电脑并重新配对。"
                         "locked" -> "电脑暂不可同步，请在普通模式重新配对。"
@@ -313,10 +392,15 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
                     revision = newRevision
                     agendaText = projection
                     agendaItems = items
-                    acknowledged.retainAll(rows().orEmpty().toSet())
-                    acknowledged.addAll(done)
+                    flags?.let { result ->
+                        if (rows()==current) {
+                            inspected = current
+                            conflicts = result.count { it=='C' }
+                            withdrawn = current.filterIndexed { i,_ -> result[i]=='R' }.toSet()
+                        }
+                    }
                     val notice=if(draftNotice.isEmpty()) "" else "\n$draftNotice"
-                    render("电脑近期安排 · 北京时间\n"+projection.ifEmpty { "暂无" }+notice+if (skipped > 0) "\n已跳过 $skipped 条冲突或曾删除记录。" else "",true)
+                    render("电脑近期安排 · 北京时间\n"+projection.ifEmpty { "暂无" }+notice+if (conflicts > 0) "\n已跳过 $conflicts 条冲突记录。" else "",true)
                     ui.removeCallbacks(tick)
                     ui.postDelayed(tick,1800)
                 }

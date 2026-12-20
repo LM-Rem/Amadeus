@@ -49,7 +49,7 @@ def check(chat, i, step):
     return elapsed
 
 
-def run(n):
+def run(n, progressive=False):
     if n < 1000:
         raise ValueError("至少 1000 条。")
     with TemporaryDirectory() as folder:
@@ -61,8 +61,29 @@ def run(n):
             chat = Chat(store, Mock(0), "dual", lambda: NOW)
             print("scan_one_ms", round(check(chat, 0, step), 2), flush=True)
             start = perf_counter()
-            store.timeline.build()
-            print("build_s", round(perf_counter()-start, 2),
+            if progressive:
+                chunks = []
+                midway = None
+                while True:
+                    before = perf_counter()
+                    state, done = store.timeline.prepare_batch()
+                    chunks.append((perf_counter()-before)*1000)
+                    if state == "ready":
+                        break
+                    if state != "running" or done >= n:
+                        raise AssertionError((state, done))
+                    if midway is None and done>=n//2:
+                        midway = [check(chat,i,step) for i in (0,CASES-1)]
+                        print("half_old_and_new_ms",*[round(m,3) for m in midway],flush=True)
+                if done != n or not store.timeline.indexed():
+                    raise AssertionError("incomplete index")
+                chunks.sort()
+                print("batches",len(chunks),"p95_ms",round(chunks[ceil(.95*len(chunks))-1],3),
+                      "max_ms",round(chunks[-1],3),flush=True)
+            else:
+                store.timeline.build()
+            duration = sum(chunks)/1000 if progressive else perf_counter()-start
+            print("build_s", round(duration, 2),
                   "indexed_mib", round(path.stat().st_size / 2**20, 1), flush=True)
 
         def batch(indices):
@@ -74,7 +95,8 @@ def run(n):
         def report(label, timings):
             samples = sorted(timings)
             print(label, "checks", len(samples), "p50_ms", round(samples[len(samples)//2], 3),
-                  "p95_ms", round(samples[ceil(.95*len(samples))-1], 3), flush=True)
+                  "p95_ms", round(samples[ceil(.95*len(samples))-1], 3),
+                  "p99_ms", round(samples[ceil(.99*len(samples))-1], 3), flush=True)
 
         print("reopen_one_ms", round(batch([0])[0], 3), flush=True)
         report("serial", batch(range(CASES)))
@@ -86,4 +108,6 @@ def run(n):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--rows", type=int, default=100000)
-    run(parser.parse_args().rows)
+    parser.add_argument("--progressive",action="store_true")
+    args = parser.parse_args()
+    run(args.rows,args.progressive)

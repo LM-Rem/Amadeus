@@ -2,6 +2,20 @@
 
 ## 本机管理与离线边界
 
+本机只读项目回忆在查询期间检查现有取消信号。中途取消返回 stopped，清除这次查询的 SQLite 进度回调，不产生回忆答复或来源。其他数据库错误仍由原有错误路径处理。
+
+Windows Session 的 index_control 接受 pause、resume，私密拒绝。index_progress 事件带状态 absent、running、paused、ready 或 failed 和已分批处理行数。计数用于展示进度，不能作为原文总数或已删除证据。空闲批次不发命令完成事件，不重置追问焦点。进入私密、退出和前台命令在批次之间处理。没有 USB、模型或云端控制入口。暂停期间继续维护已覆盖区的删除与更正。手动 maintenance/index 仍为同步全量重建，成功会替换分批进度。
+
+本机 center 的 favorites 搜索仅按收藏外键读取同模式、已完成的提问与回答，保持规范化子串匹配与先过滤再分页。首次搜索收藏不再创建全部聊天的 FTS。显式标签和控制句索引不改变 Session 消息格式。手动重建原文索引同步重建标签和控制句索引，失败同事务回滚。恢复时仅从快照与增量中的原始轮次生成标签，不接收外部派生表。
+
+center 的 timeline、favorites、day 在行内附带 trails，各项为摘要、操作、主题键和是否有后续记录。detail 跳至修订，experiences 跳至经历，缺原始经历时操作为空。按当前模式的 evidence 连接 facts，只有 extraction.source 等于该轮 ID 才标记为提取来源。显式经历限定完整回执、有效标签、非图片和记录时间。关联必须两端都保有写入前的原始经历。以上均为手动管理视图。
+
+普通本机 send 的 `回顾经历「标签」` 和支持的中日更正问句沿用 line 和 recall_sources 事件。line 只返回核对状态，原始摘录仅出现在 recall_sources 中，不写 turns、不走模型、无连续追问焦点。私密和非本机供应商拒绝，USB Link 的 send 对该类查询返回 invalid，不进入队列。没有新增手机读取范围。
+
+普通 Session 的 center 增加 favorites 和 day 两个视图。前者按原文搜索，后者接收北京时间 YYYY-MM-DD，按记录时间取当日零点至次日零点前的已完成轮次。两者均按当前供应商、原文编号倒序，每页 40 项。时间线行返回稳定 turn_id 和 favorite 标记。favorite 操作传入 (turn_id, enabled, (section, query, before))，按当前范围核实完成状态后幂等设置，返回刷新的 center 页面。私密拒绝，Pocket 导入区除外且不可收藏。无网络接口。
+
+本机新增 favorites(turn) 以原轮次 ID 为主外键，级联删除。快照和增量按同表记录，旧快照没有收藏时从空表开始回放。含新表记录的归档需本版或兼容版本恢复，不交给旧程序写入。取消收藏不会清除原文，历史快照仍按原保留策略处理。
+
 P9 演练的节点管理只由本地操作员调用，不提供 HTTP 管理路由。带旧 epoch 请求新节点返回 409，已冻结或降级的旧端点对自身代次的业务请求返回 503，已停用设备在新主仍返回 401。切换后使用同一集群的新凭据从零重拉，重新核对撤销和回执。详见[主库切换](P9云端同步服务设计.md#本机切换主库)。
 
 本机 center 的 episodes 按标签聚合，按最新保留序号倒序分页。episodes 与 facts 可返回 sources，每项为按钮标题与稳定对话 ID。center_source 仅接受当前普通模式的已完成对话 ID，重新查库返回时间、编号与当轮文字问答，不按可复用的显示编号回退，不加载附件。删除或跨模式时拒绝。
@@ -17,6 +31,10 @@ maintenance 只接受 BACKUP、verify 和 index，分别调用现有加密快照
 用户先启用同机备份，然后在电脑「手机」单独授权并取得另一枚进程内随机 16 位同步码。旧 Link 码不能调用 Pocket 操作，Pocket 码不能用对话、朗读或全量快照接口。既有 TCP 端点、长度边界、回环绑定和可信 USB 限制不变。
 
 - pocket_view 带上最近缓存版本（首次 0），无变化回 same。pocket_state 包含普通未暂停近期安排的 due / key / revision / source（稳定来源标识）和 binding（本次归档代次、模式、修订、来源的联合标识），最多 12 项。绑定只用于比对，不授予权限，不发送原始归档代次。手机前台显示，只有本人选中的一项可随草稿加密保存。
+- pocket_cache 沿用 Pocket 同步码与独立的 32 位小写十六进制请求 ID，版本必须是当前正视图版本。正文最多 128 字节，仅含 client（安装时生成的随机值，32 位小写十六进制）和 state。每次收到 pocket_state，先以 enroll 登记为待核对，再显示安排。下一轮取得同版 same 后报告已重读的文件状态 empty / held / unreadable。同连接同版本同状态收到成功回执后不重复发送。通过 pocket_result 等待 recorded，旧版本 stale，跨登记安装 denied。重复请求 ID 核验操作、版本与正文。手机重新连接前先更新电脑端。
+- 电脑在接收和 Session 提交时核对当前版本，提交时复查普通模式、授权、归档。每码仅允许一个安装登记，换码须重新登记。随机值只用于关联自报，不能授权。日程删除会使旧视图失效并在删除事务内标记当前模式所有登记安装待核对。旧客户端无此操作，不计入统计。
+- pocket_history 在同一同步码下登记安装后调用。沿用 pocket_cache 请求 ID 与正视图版本规则，正文只含 client 和 rows。每次新视图或手机历史变化时按本地顺序送 0–30 组 [identity,digest]。每个值为 64 位小写十六进制 SHA-256。输入分别是 [毫秒时间,问题] 和 [毫秒时间,问题,回答] 的紧凑 UTF-8 JSON，非 ASCII 和斜杠原样保留。pocket_result 返回 history_ 后接等长标志序列，N 新记录、D 完全重复、C 同标识不同回答、R 曾删除。空历史也需报告。服务端不持久化核对清单。
+- pocket_add 仅补交当前版本最近一次核对返回 N 的正文，字段与 pocket_put 相同，须匹配两项摘要。接收与执行时检查视图版本，版本不符返回 stale，未请求的正文返回 denied。旧 pocket_put 保持原兼容行为。电脑删除手机原文与标记已知安装待复查同事务完成，即使日程相同也更新版本。删除与网络传输并发时不能追回已发出的内容，写入前仍查删除收据。
 - pocket_check 使用独立请求 ID，正文最多 384 字节，严格接受 revision、source、binding、operation（原改期操作 ID），不接受事项名、日期或正文。通过 pocket_result 取本次查询结果。Session 在普通模式重新核实归档与原文。current 可继续手工提交，paused / changed / unverified 分别表示暂停、已有更新、无法核实来源。confirmed 要求已完成的改期原文 ID 与原文父链接同时匹配；retired 要求来源已失效且绑定仍匹配。只有后两项触发清理，并在手机复核连接代次与当前草稿完全一致。无绑定的旧草稿不发核对请求。查询不改写电脑原文或归档。
 - pocket_put 带本次请求 ID（32 位十六进制）及单条 at / question / answer。返回 pending 时用 pocket_result 查询，最终回 new、duplicate、conflict 或 removed。启用前拒绝。幂等收据随 PC 归档，时间戳与原问题相同而答案不同不覆盖。写入由 Session 串行复核授权和普通范围；已提交的普通轮次不会因撤销配对而回滚。
 - pocket_plan 提交经手机用户确认的绝对新日期，使用 32 位操作 ID 与 key / revision / original / due / source。和原文合并共享普通队列与授权，回复 pending 后用 pocket_result 查询。applied/duplicate 代表处理完成，conflict/removed/invalid 不写入。PC 重新验证源记录与旧版本后事务写入，复用现有来源关联和加密归档；已过去的旧日期只有在同一修订来源被明确指定时仍作为原日期。没有额外调度动作。

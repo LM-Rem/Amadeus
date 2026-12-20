@@ -13,6 +13,27 @@ from amadeus.recovery import recovery_state
 
 
 class RecoveryRetryTest(unittest.TestCase):
+    def test_exact_pre_label_schema_can_retry_but_partial_schema_cannot(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)/"old.sqlite"
+            Path(str(path)+".recovery.sqlite3").touch()
+            with closing(Store(":memory:").db) as source, closing(sqlite3.connect(path)) as db:
+                source.backup(db)
+                db.execute("DROP TABLE pocket_cache")
+                self.assertEqual(recovery_state(path),"empty")
+                db.execute("DROP TRIGGER label_update")
+                self.assertEqual(recovery_state(path),"unrecognized")
+                db.executescript("""
+                    DROP TRIGGER label_insert;
+                    DROP TRIGGER label_delete;
+                    DROP TABLE note_labels;
+                    DROP INDEX by_control_candidates;
+                    DROP INDEX by_provider_card;
+                """)
+                self.assertEqual(recovery_state(path),"empty")
+                db.execute("CREATE TABLE extra(id INTEGER)")
+                self.assertEqual(recovery_state(path),"unrecognized")
+
     @unittest.skipUnless(os.name == "nt", "Windows DPAPI")
     def test_real_failure_then_retry_keeps_snapshot_and_replays_deletion(self):
         with TemporaryDirectory() as tmp:
@@ -21,9 +42,12 @@ class RecoveryRetryTest(unittest.TestCase):
                 store.db.execute("INSERT INTO turns(id,provider,question,answer,status) VALUES"
                                  "('old','mock','待删除合成内容','','done')")
                 store.db.commit()
-                snapshot = store.archive.export()
                 with store.db:
-                    store.db.execute("DELETE FROM turns WHERE id='old'")
+                    store.db.executemany("INSERT INTO pocket_cache VALUES(?,?,'held',1)",
+                                         [("a"*64,"mock"),("b"*64,"ollama")])
+                snapshot = store.archive.export()
+                store.clear("mock")
+                with store.db:
                     store.db.execute("INSERT INTO turns(id,provider,question,answer,status) VALUES"
                                      "('new','mock','应保留合成内容','','done')")
                 delta = store.archive.root / "changes.sqlite3"
@@ -45,6 +69,8 @@ class RecoveryRetryTest(unittest.TestCase):
                 self.assertTrue(recover_missing(None,path))
             with cli_store(path) as store:
                 self.assertEqual(store.db.execute("SELECT id FROM turns").fetchall(),[("new",)])
+                self.assertEqual(store.db.execute("SELECT scope,state,checked FROM pocket_cache ORDER BY scope").fetchall(),
+                                 [("mock","pending",0),("ollama","held",1)])
                 store.archive.verify()
 
     def test_unrelated_object_populated_and_corrupt_not_opened_for_write(self):

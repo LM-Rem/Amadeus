@@ -4,10 +4,11 @@ import re
 import unicodedata
 
 from .calendar_reply import localized
+from .episodes import ACK, parse, review_label, review_requested
 from .extraction import EVENT, day_at
 from .self_view import ALLOWED
-from .threads import CONTEXT_TURNS, Evidence, paused, project_rows
-from .timeline import canonical, grams
+from .threads import CONTEXT_TURNS, Evidence, control, paused, project_rows
+from .timeline import canonical
 
 NAME = r"(?:「([\w-]{2,24})」|([\w-]{2,24}?))"
 QUERIES = (
@@ -58,6 +59,8 @@ class Focus:
 
 
 def parse_query(question):
+    if review_requested(question):
+        return "notes", review_label(question)
     q = unicodedata.normalize("NFKC", question).strip().rstrip("?。!")
     if re.fullmatch(rf"(?:我的)?{EVENT}(?:上次)?(?:为什么|怎么会)取消了", q):
         return None  # Keep calendar history and its revision links authoritative.
@@ -74,6 +77,7 @@ def parse_query(question):
 class Recall:
     text: str
     sources: tuple[Evidence, ...]
+    excerpts: tuple[str, ...] = ()
 
     def focus(self, store, scope, topic, first, now):
         if not self.sources:
@@ -88,6 +92,7 @@ class Recall:
 
     def notes(self):
         lines = ["本机回忆 · 本次查询不写入聊天记录"]
+        lines.extend(self.excerpts)
         for source in self.sources:
             lines.append(f"#{source.seq} · {source.date_label()} · {source.report.kind}  {source.text}")
         return "\n".join(lines)
@@ -96,22 +101,16 @@ class Recall:
 def named_items(store, scope, now, topic, *, dependency=None):
     """Locate anchors without indexing on read. Reconstruct their short continuations."""
     db = store.db
-    source, order, predicate, args = "turns t", "t.seq", "", []
-    if store.timeline.indexed():
-        # Keep the FTS cursor outermost. Otherwise SQLite may walk every
-        # provider turn and test the entire MATCH expression once per row.
-        source = "episode_search CROSS JOIN turns t ON t.seq=episode_search.rowid"
-        order = "episode_search.rowid"
-        predicate = "episode_search MATCH ? AND "
-        args.append(" AND ".join(sorted(grams(topic))))
-    hits = db.execute(f"""
-        SELECT t.seq FROM {source} JOIN episode_time et ON et.turn=t.id
-        WHERE {predicate} t.provider=? AND t.status='done' AND et.recorded<=?
-          AND instr(episode_normal(t.question),?)
-          AND NOT EXISTS (SELECT 1 FROM pictures p WHERE p.turn=t.id)
-        ORDER BY {order} DESC LIMIT ?""", (*args, scope, now, topic, MAX_HITS + 1)).fetchall()
-    if len(hits) > MAX_HITS:
-        return None
+    hits = []
+    for source, predicate, order, args in store.timeline.search_ranges(topic):
+        hits.extend(db.execute(f"""
+            SELECT t.seq FROM {source} JOIN episode_time et ON et.turn=t.id
+            WHERE {predicate} AND t.provider=? AND t.status='done' AND et.recorded<=?
+              AND instr(episode_normal(t.question),?)
+              AND NOT EXISTS (SELECT 1 FROM pictures p WHERE p.turn=t.id)
+            ORDER BY {order} DESC LIMIT ?""", (*args, scope, now, topic, MAX_HITS + 1-len(hits))))
+        if len(hits) > MAX_HITS:
+            return None
     rows = {}
     for seq, in hits:
         for row in db.execute("""
@@ -157,10 +156,72 @@ def status_of(report):
     return "終わったって言ってたわ。", "你说已经完成了。"
 
 
+def note_review(store, scope, now, topic, lang):
+    """Only the status is spoken. User-authored text stays in the local source panel."""
+    unknown = Recall(localized("今の記録では確かめられないわ。",
+                               "现有记录里没有足够的依据，我没法确认。", lang), ())
+    db = store.db
+    controls = db.execute("""
+        SELECT t.seq,t.question FROM control_candidates t CROSS JOIN episode_time et ON et.turn=t.id
+        WHERE t.provider=? AND et.recorded<=? AND instr(episode_normal(t.question),?)
+          AND NOT EXISTS (SELECT 1 FROM pictures p WHERE p.turn=t.id)
+        ORDER BY t.seq""", (scope,now,topic))
+    after, stopped = 0, False
+    for seq, text in controls:
+        report = control(text.strip().rstrip("。！!"), r"[\w-]{1,24}")
+        if not report or report.topic != topic:
+            continue
+        if report.kind == "撤回":
+            after = seq
+        elif report.kind in ("暂停跟进","恢复跟进"):
+            stopped = report.kind == "暂停跟进"
+    if stopped:
+        return unknown
+    rows = db.execute("""
+        SELECT t.seq,et.recorded,t.question FROM note_candidates t CROSS JOIN episode_time et ON et.turn=t.id
+        WHERE t.provider=? AND t.seq>? AND et.recorded<=?
+          AND t.answer IN (?,?,?) AND t.label=?
+          AND experience_tag(t.question,0)=?
+          AND NOT EXISTS (SELECT 1 FROM pictures p WHERE p.turn=t.id)
+        ORDER BY t.seq""", (scope,after,now,*ACK.values(),topic,topic))
+    first = correction = latest = None
+    for row in rows:
+        if parse(row[2]).correction:
+            if first is None:
+                continue
+            correction = row
+        elif first is None:
+            first = row
+        latest = row
+    if not latest:
+        return unknown
+    selected = sorted({r for r in (first,correction,latest) if r})
+    hidden = {canonical(key) for key in store.memory.hidden(scope)}
+    lines = [f"经历「{topic}」 · 按写入顺序摘录，未经核实"]
+    for seq, stamp, question in selected:
+        if any(key in canonical(question) for key in hidden) or not db.execute(
+                "SELECT 1 FROM visible_context WHERE provider=? AND seq=?", (scope,seq)).fetchone():
+            return unknown
+        note = parse(question)
+        kind = "更正" if note.correction else "记录"
+        lines.append(f"#{seq} · {day_at(stamp)} · {kind}  {note.body}")
+    if correction == latest:
+        ja, zh = "最後の記録は訂正よ。前の記述と見比べて。", "最后一条是你的更正。可以对照一下之前的说法。"
+    elif correction:
+        ja, zh = "訂正の後にも記録があるわ。", "你更正过，之后又补过记录。"
+    elif first != latest:
+        ja, zh = "訂正の記録は見当たらないわ。", "目前没查到明确的更正。这里是最早和最后的记录。"
+    else:
+        ja, zh = "記録は一件で、訂正は見当たらないわ。", "目前能查到一条记录，没找到明确的更正。"
+    return Recall(localized(ja, zh, lang), (), tuple(lines))
+
+
 def recall(store, scope, now, query, lang, *, first=False):
     if scope not in ALLOWED:
         raise ValueError("只支持普通本机模式。")
     intent, topic = query
+    if intent == "notes":
+        return note_review(store, scope, now, topic, lang)
 
     def answer(ja, zh, sources=()):
         return Recall(localized(ja, zh, lang), tuple(sources))

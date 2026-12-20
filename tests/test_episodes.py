@@ -75,6 +75,77 @@ class ExperienceTest(unittest.TestCase):
                 self.send(text)
         self.assertFalse(self.store.recent("mock"))
 
+    def test_explicit_review_is_local_readonly_with_dates_and_no_speech_of_quotes(self):
+        self.send("经历「北辰Ａ」：底稿｜合成材料")
+        self.at += 86400
+        self.send("更正经历「北辰a」：只有一页")
+        self.send("经历「北辰a」：准备讨论")
+        self.send("经历「北辰ab」：别的项目")
+        changes = self.store.db.total_changes
+        with patch.object(self.chat.provider,"prepare",side_effect=AssertionError("model called")):
+            status, spoken = self.send("回顾经历「北辰A」")
+            self.assertEqual(status,"done")
+            self.assertIn("更正过",spoken)
+            self.assertNotIn("底稿",spoken)
+            notes = self.chat.recollection.notes()
+            self.assertIn("#1 · 2026-",notes)
+            self.assertLess(notes.index("底稿"),notes.index("只有一页"))
+            self.assertLess(notes.index("只有一页"),notes.index("准备讨论"))
+            self.assertNotIn("别的项目",notes)
+            self.assertIsNone(self.chat.project_focus)
+            for prompt in ("我后来怎么更正「北辰a」的？","「北辰A」の記録はどう訂正した？"):
+                self.send(prompt)
+                self.assertEqual(notes,self.chat.recollection.notes())
+            self.at -= 86400
+            self.send("振り返る「北辰a」")
+            self.assertNotIn("只有一页",self.chat.recollection.notes())
+            with self.assertRaises(Refused):
+                self.send("回顾经历「北辰a」：坏格式")
+            self.chat.toggle_private()
+            with self.assertRaises(Refused):
+                self.send("回顾经历「北辰a」")
+        self.assertEqual(changes,self.store.db.total_changes)
+
+    def test_review_withdrawal_pause_and_deleted_anchor(self):
+        self.send("经历「北辰」：合成底稿")
+        self.send("别再提北辰")
+        self.send("回顾经历「北辰」")
+        self.assertFalse(self.chat.recollection.excerpts)
+        self.send("可以继续问北辰")
+        self.send("回顾经历「北辰」")
+        self.assertIn("合成底稿",self.chat.recollection.notes())
+        self.send("我撤回关于北辰的说法")
+        self.send("更正经历「北辰」：不应重新提起")
+        self.send("回顾经历「北辰」")
+        self.assertFalse(self.chat.recollection.excerpts)
+        self.send("经历「北辰」：新底稿")
+        self.send("回顾经历「北辰」")
+        self.assertIn("新底稿",self.chat.recollection.notes())
+        self.assertNotIn("合成底稿",self.chat.recollection.notes())
+        self.assertNotIn("不应重新提起",self.chat.recollection.notes())
+        self.store.memory.put("mock","新底稿","合成",self.at)
+        self.store.memory.mute("mock","新底稿",True)
+        self.send("回顾经历「北辰」")
+        self.assertFalse(self.chat.recollection.excerpts)
+
+    def test_short_label_withdrawal_and_scope(self):
+        self.send("经历「甲」：草稿")
+        with patch.object(self.chat.provider,"name","ollama"):
+            self.send("回顾经历「甲」")
+            self.assertFalse(self.chat.recollection.excerpts)
+        self.send("我撤回关于甲的说法")
+        self.send("回顾经历「甲」")
+        self.assertFalse(self.chat.recollection.excerpts)
+
+    def test_review_stops_and_rejects_cloud(self):
+        event = Event()
+        event.set()
+        self.assertEqual(self.send("回顾经历「北辰」",cancelled=event),("stopped",""))
+        self.assertIsNone(self.chat.recollection)
+        with patch.object(self.chat.provider,"name","deepseek"):
+            with self.assertRaises(Refused):
+                self.send("回顾经历「北辰」")
+
     def test_normal_conversation_does_not_see_note(self):
         self.send("经历「甲」：仅限我的实验笔记")
         with patch.object(self.chat.provider, "prepare", wraps=self.chat.provider.prepare) as prepare:
@@ -82,6 +153,61 @@ class ExperienceTest(unittest.TestCase):
         self.assertNotIn("仅限我的实验笔记", str(prepare.call_args))
         self.assertFalse(self.store.memory.versions("mock"))
         self.assertFalse(self.store.db.execute("SELECT * FROM impulses WHERE kind != 'study'").fetchall())
+
+    def test_orphan_correction_cannot_attach_to_a_new_label_or_page(self):
+        self.send("经历「北辰」：原始记录")
+        self.send("更正经历「北辰」：旧更正")
+        self.store.timeline.erase("mock", self.store.timeline.preview("mock",1))
+        self.assertFalse(entries(self.store.db,"mock","北辰"))
+        self.send("经历「北辰」：另一项目")
+        self.send("更正经历「北辰」：新更正")
+        self.assertEqual([e.original.seq for e in entries(self.store.db,"mock","北辰")],[4,3])
+        self.assertFalse(entries(self.store.db,"mock","北辰",3))
+
+    def test_labels_follow_updates_rollbacks_reused_numbers_and_rebuild(self):
+        db = self.store.db
+        self.send("  经历「Ｎorth」：只存标签不复制整句")
+        self.assertEqual(db.execute("SELECT * FROM note_labels").fetchall(),[(1,"north",1)])
+        with self.assertRaises(RuntimeError), db:
+            db.execute("UPDATE turns SET question='更正经历「South」：临时' WHERE seq=1")
+            self.assertEqual(db.execute("SELECT * FROM note_labels").fetchall(),[(1,"south",0)])
+            raise RuntimeError()
+        self.assertEqual(len(entries(db,"mock","North")),1)
+        self.store.timeline.erase("mock",self.store.timeline.preview("mock",1))
+        self.send("合成普通对话")
+        self.assertFalse(db.execute("SELECT * FROM note_labels").fetchall())
+        self.send("经历「West」：保留")
+        self.send("别再提West")
+        self.send("回顾经历「West」")
+        self.assertFalse(self.chat.recollection.excerpts)
+        with db:
+            db.execute("DELETE FROM note_labels")
+        self.store.timeline.build()
+        self.assertEqual(db.execute("SELECT * FROM note_labels").fetchall(),[(2,"west",1)])
+        self.send("回顾经历「West」")
+        self.assertFalse(self.chat.recollection.excerpts)
+        self.send("可以继续问ＷＥＳＴ")
+        self.send("回顾经历「West」")
+        self.assertIn("保留",self.chat.recollection.notes())
+
+    def test_missing_projection_or_trigger_rebuilt_on_reopen(self):
+        self.send("经历「北辰」：原始记录")
+        self.send("更正经历「北辰」：新更正")
+        self.store.db.execute("DROP TRIGGER label_delete")
+        self.store.db.execute("DROP TABLE note_labels")
+        self.store.db.close()
+        reopened = Store(self.path)
+        self.addCleanup(reopened.db.close)
+        self.assertEqual([e.original.seq for e in entries(reopened.db,"mock","北辰")],[2,1])
+        reopened.timeline.erase("mock",reopened.timeline.preview("mock",2))
+        self.assertEqual(reopened.db.execute("SELECT seq FROM note_labels").fetchall(),[(1,)])
+        reopened.db.execute("DROP TRIGGER label_update")
+        with reopened.db:
+            reopened.db.execute("UPDATE turns SET status='stopped' WHERE seq=1")
+        reopened.db.close()
+        repaired = Store(self.path)
+        self.addCleanup(repaired.db.close)
+        self.assertFalse(repaired.db.execute("SELECT * FROM note_labels").fetchall())
 
     def test_source_pages_and_cli(self):
         for i in range(PAGE + 2):
@@ -144,6 +270,15 @@ class ExperienceTest(unittest.TestCase):
         self.path.rename(self.path.with_suffix(".old"))
         recovered = Store(self.path, recover=True)
         self.addCleanup(recovered.db.close)
+        self.assertEqual(recovered.db.execute(
+            "SELECT seq FROM note_labels WHERE label IS NOT NULL ORDER BY seq").fetchall(),[(2,),(4,)])
+        self.assertEqual([e.original.seq for e in entries(recovered.db,"mock","港湾")],[4,2])
+        recovered.timeline.build()
+        chat = Chat(recovered,Mock(0),"dual",clock=lambda:self.at)
+        chat.send("回顾经历「北辰」",lambda _:None)
+        self.assertFalse(chat.recollection.excerpts)
+        chat.send("回顾经历「港湾」",lambda _:None)
+        self.assertIn("后来补记",chat.recollection.notes())
         self.assertFalse(entries(recovered.db, "mock", "北辰"))
         self.assertFalse(connections(recovered.db, "mock", "港湾"))
         self.assertEqual([row.note.body for row in entries(recovered.db, "mock", "港湾")],
@@ -162,6 +297,10 @@ class ExperienceTest(unittest.TestCase):
             receive()
             session.request("send", "经历「北辰」：试作")
             self.assertIn(("line", ACK["dual"]), receive())
+            session.request("send","回顾经历「北辰」")
+            result = dict(receive())
+            self.assertIn("试作",result["recall_sources"])
+            self.assertNotIn("试作",result["line"])
             session.request("experiences", ("北辰", None))
             [(kind, (label, rows, links))] = receive()
             self.assertFalse(links)

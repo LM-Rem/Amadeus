@@ -91,6 +91,9 @@ class Memory:
             revision INTEGER PRIMARY KEY REFERENCES facts(revision) ON DELETE CASCADE,
             source TEXT REFERENCES turns(id) ON DELETE SET NULL,
             due TEXT);
+        CREATE TABLE IF NOT EXISTS pocket_cache(
+            identity TEXT PRIMARY KEY, scope TEXT NOT NULL, state TEXT NOT NULL,
+            checked INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS preferences(
             scope TEXT PRIMARY KEY, auto INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS evidence(
@@ -324,6 +327,9 @@ class Memory:
         self.invalidate()
         args = scope, normalize(key)
         with self.db:
+            if self.db.execute("""SELECT 1 FROM facts JOIN extraction USING(revision)
+                    WHERE scope=? AND name=? AND due IS NOT NULL LIMIT 1""",args).fetchone():
+                self.db.execute("UPDATE pocket_cache SET state='pending',checked=0 WHERE scope=?", (scope,))
             self.db.execute("""DELETE FROM turns WHERE provider=? AND id IN
                 (SELECT turn FROM evidence JOIN facts USING(revision)
                 WHERE scope=? AND name=?)""", (scope,*args))

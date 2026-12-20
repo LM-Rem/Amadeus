@@ -162,5 +162,6 @@ def erase(store, plan, *, private=False):
                              (item[7:],)).rowcount
         if n != 1:
             raise ValueError("手机来源已变化。")
+        store.db.execute("UPDATE pocket_cache SET state='pending',checked=0 WHERE scope='pocket'")
         store.db.execute("DELETE FROM turns WHERE id=? AND provider=?", (item,SCOPE))
 

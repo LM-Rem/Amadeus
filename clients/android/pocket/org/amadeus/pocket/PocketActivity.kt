@@ -73,7 +73,11 @@ private class Journal(dir: File) {
         return gen.generateKey()
     }
     fun read(): List<Turn> {
-        if (!file.baseFile.exists()) return emptyList()
+        if (!file.baseFile.exists() && !File(file.baseFile.path+".bak").exists()) {
+            check(!File(file.baseFile.path+".new").exists())
+            check(file.baseFile.parentFile?.list()?.none { it in setOf("recent.ama","recent.ama.bak","recent.ama.new") }==true)
+            return emptyList()
+        }
         val data = file.readFully()
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE,key(false),GCMParameterSpec(128,data,0,12))
@@ -102,7 +106,7 @@ private class Journal(dir: File) {
     }
     fun clear() {
         file.delete()
-        check(!file.baseFile.exists())
+        check(read().isEmpty() && !file.baseFile.exists())
         KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(ALIAS) }
     }
 }
@@ -112,6 +116,8 @@ class PocketActivity : Activity() {
     private lateinit var sync: PocketSync
     private lateinit var connection: Button
     private lateinit var draftButton: Button
+    private lateinit var review: Button
+    private var reviewDialog:AlertDialog? = null
     private var linkedChat: Button? = null
     private var sharing = false
     private lateinit var sharedAgenda: TextView
@@ -199,12 +205,20 @@ class PocketActivity : Activity() {
             movementMethod = android.text.method.ScrollingMovementMethod.getInstance()
             isVerticalScrollBarEnabled = true
         }
+        review = Button(this).apply {
+            visibility = View.GONE
+            setOnClickListener { reviewRemoved() }
+        }
         sync = PocketSync(this,{ if (foreground && !privateMode && !unreadable) turns else null }) { text, connected ->
             val changed = connected != sharing
             sharing = connected
             connection.text = if (connected) "断开电脑记忆" else "连接电脑记忆"
             sharedAgenda.text = text
             sharedAgenda.visibility = if (sync.available && text.isNotEmpty() && !privateMode) View.VISIBLE else View.GONE
+            val count = sync.withdrawn.size
+            review.visibility = if (connected && !privateMode && count>0) View.VISIBLE else View.GONE
+            review.text = "核对撤回 ($count)"
+            if (!connected || count==0) reviewDialog?.dismiss()
             if (changed) controls()
         }
         connection.setOnClickListener { sync.toggle() }
@@ -214,6 +228,7 @@ class PocketActivity : Activity() {
         }
         if (sync.available) {
             row().apply { addView(connection); addView(draftButton) }
+            body.addView(review)
             body.addView(sharedAgenda)
             sharedAgenda.visibility = View.GONE
         }
@@ -276,6 +291,49 @@ class PocketActivity : Activity() {
             privateMode -> "私密 · 离开页面即清空，不写入记录"
             sharing -> "本机回答 · 普通对话同步中，切到联机页会断开同步"
             else -> "离线 · 仅在手机加密保留最近 30 轮"
+        }
+    }
+
+    private fun reviewRemoved() {
+        if (!foreground || privateMode || !sharing || unreadable) return
+        if (job!=0L || pendingExport!=null) {
+            status.text = "请先结束生成或导出"
+            return
+        }
+        val matches = turns.filter { it in sync.withdrawn }
+        if (matches.isEmpty()) return
+        val choices = matches.map {
+            android.text.format.DateFormat.format("MM-dd HH:mm",it.at).toString()+"  "+it.question.take(60)
+        }
+        reviewDialog = AlertDialog.Builder(this).setTitle("电脑已撤回 · 选择本机副本")
+            .setItems(choices.toTypedArray()) { _,i ->
+                val selected = matches[i]
+                reviewDialog = AlertDialog.Builder(this).setTitle("删除这条手机对话？")
+                    .setMessage("电脑已删除同时间、同问题的记录，回答可能不同。只删除本机这一轮，无法撤销。\\n\\n"+
+                        selected.question+"\\n\\n"+selected.answer)
+                    .setNegativeButton("保留",null)
+                    .setPositiveButton("删除本机副本") { _,_ -> removeTurn(selected) }.show()
+            }.setNegativeButton("取消",null).show()
+    }
+
+    private fun removeTurn(selected:Turn) {
+        if (!foreground || privateMode || unreadable || !sharing || job!=0L || pendingExport!=null ||
+            selected !in sync.withdrawn || selected !in turns) return
+        val kept = turns - selected
+        try {
+            check(journal.read()==turns)
+            if (kept.isEmpty()) journal.clear() else journal.write(kept)
+            check(journal.read()==kept)
+            turns = kept
+            redraw()
+            controls()
+            review.visibility = View.GONE
+            status.text = "已删除本机副本，正在重新核对"
+            sync.refresh()
+        } catch (_:Exception) {
+            sync.stop()
+            reload()
+            status.text = "未能确认删除，请重新核对本机记录"
         }
     }
 
@@ -409,7 +467,7 @@ class PocketActivity : Activity() {
     private fun prompt(q: String): ByteArray {
         fun safe(s: String) = s.replace("<|","＜|")
         val context = StringBuilder()
-        for (turn in turns.takeLast(5).reversed()) {
+        for (turn in turns.filterNot { it in sync.withdrawn }.takeLast(5).reversed()) {
             val pair = "<|im_start|>user\n"+safe(turn.question)+"<|im_end|>\n<|im_start|>assistant\n"+safe(turn.answer)+"<|im_end|>\n"
             if (pair.toByteArray().size + context.toString().toByteArray().size > 760) break
             context.insert(0,pair)

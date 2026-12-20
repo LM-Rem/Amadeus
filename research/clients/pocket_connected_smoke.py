@@ -14,7 +14,7 @@ from amadeus.providers import Mock
 from amadeus.session import Session
 
 
-def run(adb, port, serial, *, lose_receipt=False, unified=False):
+def run(adb, port, serial, *, lose_receipt=False, unified=False, fresh_upload=False, voice_probe=None, before_withdrawal_draft=None):
     if not re.fullmatch(r"emulator-\d+",serial):
         raise ValueError("Requires disposable emulator")
     def device(*args, timeout=25):
@@ -40,7 +40,17 @@ def run(adb, port, serial, *, lose_receipt=False, unified=False):
     device("install","-r","build/Amadeus-Pocket-Connected-x86_64.apk",timeout=180)
     device("shell","am","force-stop",app)
     device("shell","am","start","-W","-n",app+"/.PocketActivity")
-    show("What is 2 plus 3?",120)
+    if fresh_upload:
+        assert not (unified or lose_receipt)
+        page=show("今天想聊点什么",120)
+        tap(page,"在手机上提问")
+        device("shell","input","text","What%sis%s10/2?")
+        if "mInputShown=true" in device("shell","dumpsys","input_method"):
+            device("shell","input","keyevent","KEYCODE_BACK")
+        tap(show("发送"),"发送")
+        show("Amadeus",180)
+    else:
+        show("What is 2 plus 3?",120)
     if unified:
         tap(show("私密"),"私密")
         page=show("返回普通")
@@ -61,6 +71,14 @@ def run(adb, port, serial, *, lose_receipt=False, unified=False):
         speaker=Speaker(lambda *_:None)
         session=Session(Path(tmp)/"connected.sqlite",Mock(0))
         link=Link(session,speaker)
+        uploads=[]
+        original_handle=link.handle
+        def count_uploads(data):
+            op=data.split(b"\t",2)[1]
+            if op in (b"pocket_put",b"pocket_add"):
+                uploads.append(op)
+            return original_handle(data)
+        link.handle=count_uploads
         hide_receipt=lose_receipt
         if lose_receipt:
             handle=link.handle
@@ -80,6 +98,15 @@ def run(adb, port, serial, *, lose_receipt=False, unified=False):
                 events[kind]=value
                 if kind=="ready":
                     return events
+        def expect_cache(label):
+            for _ in range(15):
+                session.request("center",("system","",None))
+                status=wait()["center"].cache_status
+                if "已登记 1 个安装" in status and label in status:
+                    print("PC received "+label,flush=True)
+                    return
+                time.sleep(1)
+            raise AssertionError(status)
         bridge=None
         bound=False
         try:
@@ -100,10 +127,23 @@ def run(adb, port, serial, *, lose_receipt=False, unified=False):
                 x,y,r,b=map(int,re.findall(r"\d+",node["bounds"]))
                 device("shell","input","tap",str((x+r)//2),str((y+b)//2))
                 device("shell","input","text",code)
+                if "mInputShown=true" in device("shell","dumpsys","input_method"):
+                    device("shell","input","keyevent","KEYCODE_BACK")
                 tap(show("取消"),"连接")
             pair_phone()
             show("面试")
             print("Observed live PC agenda",flush=True)
+            if fresh_upload:
+                session.request("center",("pocket","",None))
+                row,=wait()["center"].rows
+                assert row.value.question=="What is 10/2?" and row.value.answer
+                tap(show("断开电脑记忆"),"断开电脑记忆")
+                pair_phone()
+                page=show("面试")
+                assert uploads==[b"pocket_add"] and not any("冲突" in n.get("text","") for n in page)
+                tap(show("断开电脑记忆"),"断开电脑记忆")
+                print("New ordinary inference uploaded once and matched on reconnect",flush=True)
+                return
             for _ in range(12):
                 session.request("center",("pocket","",None))
                 page=wait()["center"]
@@ -181,18 +221,31 @@ def run(adb, port, serial, *, lose_receipt=False, unified=False):
                 tap(preview,"发送问题")
                 page=show("现在定在")
                 assert len(link.blocks)==2 and original in link.blocks[0] and due in link.blocks[1]
-                tap(page,"接续朗读")
-                end=time.monotonic()+90
-                while time.monotonic()<end:
-                    if link.cursor==2 and link.outputs.pc_active:
-                        break
-                    time.sleep(.1)
-                assert link.cursor==2 and link.outputs.pc_active
-                tap(show("本轮已全部播完"),"返回手机对话")
+                if voice_probe is not None:
+                    voice_probe(link, speaker, page, show, tap)
+                    # Stopping is verified by the lease/cursor. That notice can
+                    # be replaced by the next sync poll, unlike the exit button.
+                    tap(show("返回手机对话"),"返回手机对话")
+                else:
+                    tap(page,"接续朗读")
+                    end=time.monotonic()+90
+                    while time.monotonic()<end:
+                        if link.cursor==2 and link.outputs.pc_active:
+                            break
+                        time.sleep(.1)
+                    assert link.cursor==2 and link.outputs.pc_active
+                    tap(show("本轮已全部播完"),"返回手机对话")
                 page=show("连接电脑记忆")
                 assert not any("现在定在" in n.get("text","") for n in page)
                 assert len(link.seen)==1
                 print("Same APK: separate Link authorization, two verified dates read, lease returned",flush=True)
+                pair_phone()
+                show("面试")
+            if before_withdrawal_draft is not None:
+                # The new checkpoint changes archive provenance. Re-pair and
+                # read the fresh projection before saving a bound draft.
+                tap(show("断开电脑记忆"),"断开电脑记忆")
+                before_withdrawal_draft(session)
                 pair_phone()
                 show("面试")
             # Keep a second encrypted draft offline while its PC source disappears.
@@ -201,17 +254,68 @@ def run(adb, port, serial, *, lose_receipt=False, unified=False):
             tap(page,"面试 · "+due)
             tap(show("保存草稿"),"保存草稿")
             tap(show("草稿已加密保存"),"知道了")
+            expect_cache("仍有草稿 1")
             tap(show("断开电脑记忆"),"断开电脑记忆")
             session.request("forget","面试")
             wait()
+            expect_cache("待核对 1")
             tap(show("改期草稿"),"改期草稿")
             tap(show("关闭"),"关闭")
             pair_phone()
             show("电脑原安排已撤回，已清除本机草稿")
+            expect_cache("上次报告为空 1")
             assert not any("面试" in n.get("text","") for n in show("暂无"))
             tap(show("改期草稿"),"改期草稿")
             tap(show("先连接电脑"),"知道了")
             print("Offline draft removed after verified PC withdrawal on reconnect",flush=True)
+            def history_status(expected):
+                for _ in range(16):
+                    session.request("center",("system","",None))
+                    status=wait()["center"].history_status
+                    if "共登记 1 个安装" in status and expected in status:
+                        return
+                    time.sleep(1)
+                raise AssertionError(status)
+            def remove_pc(question):
+                session.request("center",("pocket","",None))
+                seq,=[r.seq for r in wait()["center"].rows if r.value.question==question]
+                session.request("pocket_remove",seq)
+                plan=wait()["confirm_erase"]
+                session.request("erase",plan)
+                assert wait()["erased"]==1
+            def review_copy(question,choice):
+                tap(show("核对撤回 (1)"),"核对撤回 (1)")
+                row=next(n["text"] for n in show("选择本机副本") if n.get("text","").endswith(question))
+                tap(show("选择本机副本"),row)
+                tap(show("删除这条手机对话"),choice)
+            assert uploads==[b"pocket_add"]*2, uploads
+            first,second="What is 2 plus 3?","What did I just ask?"
+            history_status("上次未命中 1")
+            remove_pc(second)
+            history_status("仍有撤回项 1")
+            review_copy(second,"删除本机副本")
+            history_status("上次未命中 1")
+            device("shell","am","force-stop",app)
+            device("shell","am","start","-W","-n",app+"/.PocketActivity")
+            assert not any(second in n.get("text","") for n in show(first))
+            print("Online withdrawal: encrypted journal retained only the unrelated turn",flush=True)
+            remove_pc(first)
+            history_status("待复查 1")
+            pair_phone()
+            history_status("仍有撤回项 1")
+            review_copy(first,"保留")
+            show(first)
+            review_copy(first,"删除本机副本")
+            history_status("上次未命中 1")
+            show("今天想聊点什么")
+            device("shell","am","force-stop",app)
+            device("shell","am","start","-W","-n",app+"/.PocketActivity")
+            show("今天想聊点什么")
+            pair_phone()
+            show("暂无")
+            session.request("center",("pocket","",None))
+            assert not wait()["center"].rows and uploads==[b"pocket_add"]*2
+            print("Offline withdrawal: retain, confirm, cold restart, zero repeated bodies",flush=True)
             tap(show("私密"),"私密")
             private=show("返回普通")
             assert not any(n.get("text")=="连接电脑记忆" and n["enabled"]=="true" for n in private)
@@ -233,6 +337,7 @@ if __name__=="__main__":
     cli.add_argument("--serial",required=True)
     cli.add_argument("--lose-receipt",action="store_true")
     cli.add_argument("--unified",action="store_true")
+    cli.add_argument("--fresh-upload",action="store_true")
     args=cli.parse_args()
-    run(args.adb,args.port,args.serial,lose_receipt=args.lose_receipt,unified=args.unified)
+    run(args.adb,args.port,args.serial,lose_receipt=args.lose_receipt,unified=args.unified,fresh_upload=args.fresh_upload)
 
