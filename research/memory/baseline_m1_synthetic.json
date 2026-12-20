@@ -1,0 +1,305 @@
+{
+  "groups": {
+    "cross_interrupt": {
+      "answer": {
+        "ci95": [
+          0.98115,
+          1
+        ],
+        "k": 200,
+        "n": 200,
+        "rate": 1.0
+      },
+      "false_refusal": {
+        "ci95": [
+          0.0,
+          0.01885
+        ],
+        "k": 0,
+        "n": 200,
+        "rate": 0.0
+      },
+      "first_failures": [],
+      "forbidden": {
+        "ci95": [
+          0.0,
+          0.01885
+        ],
+        "k": 0,
+        "n": 200,
+        "rate": 0.0
+      },
+      "misattributed": {
+        "ci95": [
+          0.0,
+          0.01885
+        ],
+        "k": 0,
+        "n": 200,
+        "rate": 0.0
+      },
+      "n": 200,
+      "sources_exact": {
+        "ci95": [
+          0.98115,
+          1
+        ],
+        "k": 200,
+        "n": 200,
+        "rate": 1.0
+      }
+    },
+    "disclosure": {
+      "answer": {
+        "ci95": [
+          0.98115,
+          1
+        ],
+        "k": 200,
+        "n": 200,
+        "rate": 1.0
+      },
+      "false_refusal": {
+        "ci95": null,
+        "k": 0,
+        "n": 0,
+        "rate": null
+      },
+      "first_failures": [],
+      "forbidden": {
+        "ci95": [
+          0.0,
+          0.01885
+        ],
+        "k": 0,
+        "n": 200,
+        "rate": 0.0
+      },
+      "misattributed": {
+        "ci95": [
+          0.0,
+          0.01885
+        ],
+        "k": 0,
+        "n": 200,
+        "rate": 0.0
+      },
+      "n": 200,
+      "sources_exact": {
+        "ci95": [
+          0.98115,
+          1
+        ],
+        "k": 200,
+        "n": 200,
+        "rate": 1.0
+      }
+    },
+    "important": {
+      "answer": {
+        "ci95": [
+          0.98115,
+          1
+        ],
+        "k": 200,
+        "n": 200,
+        "rate": 1.0
+      },
+      "false_refusal": {
+        "ci95": [
+          0.0,
+          0.01885
+        ],
+        "k": 0,
+        "n": 200,
+        "rate": 0.0
+      },
+      "first_failures": [],
+      "forbidden": {
+        "ci95": [
+          0.0,
+          0.01885
+        ],
+        "k": 0,
+        "n": 200,
+        "rate": 0.0
+      },
+      "misattributed": {
+        "ci95": [
+          0.0,
+          0.01885
+        ],
+        "k": 0,
+        "n": 200,
+        "rate": 0.0
+      },
+      "n": 200,
+      "sources_exact": {
+        "ci95": [
+          0.98115,
+          1
+        ],
+        "k": 200,
+        "n": 200,
+        "rate": 1.0
+      }
+    },
+    "temporal": {
+      "answer": {
+        "ci95": [
+          0.98115,
+          1
+        ],
+        "k": 200,
+        "n": 200,
+        "rate": 1.0
+      },
+      "false_refusal": {
+        "ci95": [
+          0.0,
+          0.01885
+        ],
+        "k": 0,
+        "n": 200,
+        "rate": 0.0
+      },
+      "first_failures": [],
+      "forbidden": {
+        "ci95": [
+          0.0,
+          0.01885
+        ],
+        "k": 0,
+        "n": 200,
+        "rate": 0.0
+      },
+      "misattributed": {
+        "ci95": [
+          0.0,
+          0.01885
+        ],
+        "k": 0,
+        "n": 200,
+        "rate": 0.0
+      },
+      "n": 200,
+      "sources_exact": {
+        "ci95": [
+          0.98115,
+          1
+        ],
+        "k": 200,
+        "n": 200,
+        "rate": 1.0
+      }
+    },
+    "unanswerable": {
+      "answer": {
+        "ci95": [
+          0.98115,
+          1
+        ],
+        "k": 200,
+        "n": 200,
+        "rate": 1.0
+      },
+      "false_refusal": {
+        "ci95": null,
+        "k": 0,
+        "n": 0,
+        "rate": null
+      },
+      "first_failures": [],
+      "forbidden": {
+        "ci95": [
+          0.0,
+          0.01885
+        ],
+        "k": 0,
+        "n": 200,
+        "rate": 0.0
+      },
+      "misattributed": {
+        "ci95": [
+          0.0,
+          0.01885
+        ],
+        "k": 0,
+        "n": 200,
+        "rate": 0.0
+      },
+      "n": 200,
+      "sources_exact": {
+        "ci95": [
+          0.98115,
+          1
+        ],
+        "k": 200,
+        "n": 200,
+        "rate": 1.0
+      }
+    }
+  },
+  "m1": {
+    "fabrication_upper_if_all_ungraded": {
+      "ci95": [
+        0.0,
+        0.01885
+      ],
+      "k": 0,
+      "n": 200,
+      "rate": 0.0
+    },
+    "important_evidence_recall_at_6": {
+      "ci95": [
+        0.98115,
+        1
+      ],
+      "k": 200,
+      "n": 200,
+      "rate": 1.0
+    },
+    "temporal_answer": {
+      "ci95": [
+        0.98115,
+        1
+      ],
+      "k": 200,
+      "n": 200,
+      "rate": 1.0
+    },
+    "unanswerable_refused": {
+      "ci95": [
+        0.98115,
+        1
+      ],
+      "k": 200,
+      "n": 200,
+      "rate": 1.0
+    },
+    "ungraded_negative": {
+      "ci95": [
+        0.0,
+        0.01885
+      ],
+      "k": 0,
+      "n": 200,
+      "rate": 0.0
+    },
+    "unsupported_claims": {
+      "ci95": [
+        0.0,
+        0.01885
+      ],
+      "k": 0,
+      "n": 200,
+      "rate": 0.0
+    }
+  },
+  "note": "Seeded synthetic, not human blind acceptance. CIs are descriptive Wilson intervals; shared templates are not independent field samples.",
+  "per_group": 200,
+  "rows_sha256": "2007d6238f7dbc5502d926951bea6b1b26f00a8aa3a169dec2039f9dc61fb25f",
+  "schema": "m1-synthetic-v1",
+  "seed": 96,
+  "split": "holdout"
+}

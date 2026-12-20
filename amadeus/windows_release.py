@@ -10,6 +10,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
+import time
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 
@@ -231,6 +232,33 @@ def _lock(root, create=False):
             connection.rollback()
 
 
+# A Windows filter or ordinary open file may briefly deny the *directory*
+# rename. Keep the budget below the existing manager lock timeout. Nothing
+# else in extraction, verification, activation or cleanup is retried here.
+_PUBLISH_DELAYS = (0.05, 0.10, 0.20, 0.40) if os.name == "nt" else ()
+
+
+def _publish_stage(stage,dest):
+    for attempt in range(len(_PUBLISH_DELAYS)+1):
+        # Keep checking both chains under the original install lock. lstat
+        # distinguishes a missing name from an inaccessible/occupied target.
+        _chain(stage)
+        _chain(dest)
+        try:
+            dest.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            raise ReleaseError("已安装该版本；不会覆盖。")
+        try:
+            stage.rename(dest)  # non-replacing on Windows; no copy fallback
+            return
+        except PermissionError as exc:
+            if getattr(exc,"winerror",None)!=5 or attempt==len(_PUBLISH_DELAYS):
+                raise
+            time.sleep(_PUBLISH_DELAYS[attempt])
+
+
 def install(root,bundle):
     root=_root(root)
     with _lock(root,create=True):
@@ -244,9 +272,7 @@ def install(root,bundle):
             stage.mkdir()
             version=validate_bundle(bundle,stage)
             dest=versions/version
-            if dest.exists() or dest.is_symlink():
-                raise ReleaseError("已安装该版本；不会覆盖。")
-            stage.rename(dest)
+            _publish_stage(stage,dest)
     return version
 
 

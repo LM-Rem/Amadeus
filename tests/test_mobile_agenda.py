@@ -34,6 +34,13 @@ class ProposalTests(TestCase):
     def test_probe_cannot_carry_draft_or_text(self):
         fields = dict(source="e"*64, binding="f"*64, revision=1, operation=RID)
         self.assertEqual(parse_probe(json.dumps(fields)), Probe(**fields))
+        extended = dict(fields, candidate="a"*64)
+        self.assertEqual(parse_probe(json.dumps(extended)), Probe(**extended))
+        for bad in (None, True, 1, {}, "", "a"*63, "a"*65, "G"*64):
+            with self.subTest(candidate=bad), self.assertRaises(ValueError):
+                parse_probe(json.dumps(dict(fields, candidate=bad)))
+        with self.assertRaises(ValueError):
+            parse_probe(json.dumps(extended)[:-1]+',"candidate":"'+'b'*64+'"}')
         for change in ({"reason":"考官出差"}, {"revision": True}, {"due":"2026-12-23"}, {"key":"面试"},
                        {"binding":""}, {"source":123}, {"operation":"not-a-reference"}):
             with self.assertRaises(ValueError):
@@ -61,6 +68,47 @@ class ProposalTests(TestCase):
 
 @skipUnless(os.name=="nt","Windows current-user backup")
 class MobileAgendaTests(TestCase):
+    def test_successor_requires_both_bindings_and_continuous_history(self):
+        with TemporaryDirectory() as folder:
+            with cli_store(Path(folder)/"agenda.sqlite") as store:
+                chat = Chat(store, Mock(0), "dual", clock=lambda:THU)
+                store.archive.export()
+                send(chat,"周五有面试")
+                first, = store.memory.agenda("mock",THU)
+                source = basis(store, first)
+                def reference(item):
+                    return binding(store.archive.head()[0],"mock",item.revision,basis(store,item))
+                probe = Probe(first.revision,source,reference(first),RID)
+                def compare_latest():
+                    latest, = store.memory.agenda("mock",THU)
+                    return replace(probe,candidate=reference(latest))
+
+                send(chat,"面试改到2026-12-21")
+                candidate = compare_latest()
+                before = store.db.total_changes
+                self.assertEqual(check(chat,probe),"changed")
+                self.assertEqual(check(chat,candidate),"successor")
+                self.assertEqual(store.db.total_changes,before)
+                store.memory.mute("mock","面试",True)
+                self.assertEqual(check(chat,candidate),"paused")
+                store.memory.mute("mock","面试",False)
+                chat.toggle_private()
+                self.assertEqual(check(chat,candidate),"locked")
+                chat.toggle_private()
+                send(chat,"面试改到2026-12-22")
+                self.assertEqual(check(chat,candidate),"changed")
+                self.assertEqual(check(chat,compare_latest()),"successor")
+                store.archive.export()
+                self.assertEqual(check(chat,compare_latest()),"changed")
+                probe = replace(probe,binding=reference(first))
+                self.assertEqual(check(chat,compare_latest()),"successor")
+                send(chat,"面试取消了")
+                send(chat,"后天有面试")
+                self.assertEqual(check(chat,compare_latest()),"changed")
+                store.memory.forget("mock","面试")
+                send(chat,"后天有面试")
+                self.assertEqual(check(chat,compare_latest()),"retired")
+
     def test_reason_bound_to_operation_and_source_across_restart(self):
         with TemporaryDirectory() as folder:
             path = Path(folder)/"agenda.sqlite"

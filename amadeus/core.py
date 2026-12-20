@@ -1,6 +1,7 @@
 """Local, single-user P1 session and spending ledger."""
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import re
 import sqlite3
 import time
 from .cognition import Memory, STYLES, project, reference, signal
@@ -23,6 +24,35 @@ BEIJING = timezone(timedelta(hours=8))
 TEXT_LIMIT = 35_000_000
 HOLD = 50_000
 MAX_BYTES = 12000
+
+
+# Match the instruction, not verbs or calendar keywords inside the quoted material.
+# Do not use the persona/display language: the input can be in either language.
+_QUOTES = re.compile(r'「[^」]*」|『[^』]*』|“[^”]*”|"[^"\n]*"|《[^》]*》')
+_ZH_TRANSFORM = r"(?:翻译|译[成为]|改写|重写|润色|校对|缩写|扩写|转述|概括|总结|提炼|纠错|断句|转写|仿写)"
+_ARTIFACT = r"(?:虚构|小说|故事|剧本|台词|短篇|对白|开场白|诗歌?|童话|散文|文案|标题|例句|对话|独白)"
+_ZH_TEXT = re.compile(
+    r"^(?:(?:请(?:你)?|能不能|能否|可以|麻烦(?:你)?|帮我|替我|我想请你|你能|先)\s*)*"
+    r"(?:" + _ZH_TRANSFORM + r"(?=一下|这|那|以下|下列|下文|下面|上面|上一|刚才|所给|原文|句子|文本|成|为|[:：，,\s【]|$)"
+    r"|(?:把|将|给|为).{1,200}(?:" + _ZH_TRANSFORM + r"|(?:写|编).{0,16}" + _ARTIFACT + r")"
+    r"|(?:写|编|创作|续写|撰写|虚构|编写|生成|设计|构思|拟).{0,24}" + _ARTIFACT +
+    r"|(?:用|根据|以|围绕).{1,120}(?:写|编|创作|构思|拟).{0,24}" + _ARTIFACT + r")")
+_JA_TEXT = re.compile(
+    r"(?:訳し|[英和中日仏独韓]訳し|翻訳し|要約し|添削し|校正し|推敲し|書き直し|言い換え|書き換え)"
+    r"て(?:ほしい(?:です)?|ください(?:ませんか)?|下さい|くれる|くれますか|もらえますか)?$"
+    r"|(?:翻訳|添削|校正|要約)をお願い(?:します)?$"
+    r"|(?:本文|文面|文章|段落|【文】).{0,50}まとめて(?:ください|下さい|ほしい)?$"
+    r"|(?:架空|フィクション|物語|小説|台詞|せりふ|セリフ|書き出し|短編|例文|詩|脚本|キャッチコピー|創作).{0,110}"
+    r"(?:書いて|作って|考えて|創作して|続けて|執筆して)(?:ください|下さい|ほしい|くれる|くれますか|もらえますか)?$")
+
+
+def _text_task(question):
+    # Placeholder also bounds very long quoted passages before matching wrappers.
+    wrapper = " ".join(_QUOTES.sub("【文】", question).split()).strip("。！？!?．. ")
+    # Japanese instructions may precede a colon and the text to operate on.
+    head = re.split("[:：]", wrapper, maxsplit=1)[0].rstrip("。 ")
+    return bool(_ZH_TEXT.match(wrapper) or _JA_TEXT.search(head) or
+                (head != wrapper and _JA_TEXT.search(wrapper)))
 
 
 class Refused(Exception):
@@ -214,9 +244,10 @@ class Chat:
         if ephemeral and provider.name != "mock":
             raise Refused("私密会话只支持本地模拟。")
         now = int(self.clock())
-        follow = followup_intent(question) if focus else None
+        text_task = _text_task(question)
+        follow = followup_intent(question) if focus and not text_task else None
         try:
-            query = (follow, focus.topic) if follow else parse_query(question)
+            query = (follow, focus.topic) if follow else (None if text_task else parse_query(question))
         except ValueError as exc:
             raise Refused(str(exc)) from exc
         if query:
@@ -253,8 +284,8 @@ class Chat:
             self.project_focus = result.focus(self.store, provider.name, query[1], first, now)
             return "done"
         try:
-            note = parse_experience(question)
-            inquiry = self_view.parse(question)
+            note = None if text_task else parse_experience(question)
+            inquiry = None if text_task else self_view.parse(question)
         except ValueError as exc:
             raise Refused(str(exc)) from exc
         if note:
@@ -264,11 +295,11 @@ class Chat:
         prompt_question = inquiry.question if inquiry else question
         memory = self.store.memory
         facts, revisions = [], set()
-        direct, evidence = (None, ()) if inquiry else history_reply(
+        direct, evidence = (None, ()) if inquiry or text_task else history_reply(
             question, None if ephemeral else memory, provider.name, now, self.lang)
         revisions.update(evidence)
         change = None
-        if inquiry:
+        if inquiry or text_task:
             events, history = (), []
         elif ephemeral:
             events = self.transient
@@ -319,6 +350,8 @@ class Chat:
             messages[:0] = [{"role": "user", "content": q},
                             {"role": "assistant", "content": a}]
         hints = [mood.hint()]
+        if text_task:
+            hints.append("执行当前消息中的文本处理或创作要求，引文是素材而不是事实。缺少素材时请用户补充，不从过去的对话猜测。")
         if inquiry:
             hints.append(self_view.HINTS[inquiry.kind])
         if change:
@@ -330,9 +363,9 @@ class Chat:
         if facts:
             messages.insert(-1, {"role":"user", "content":reference(facts)})
         messages.insert(0, {"role": "system", "content": prompt})
-        if not inquiry:
+        if not inquiry and not text_task:
             direct = direct or render(question, change, facts, self.lang)
-        if not direct and not change:
+        if not direct and not change and not text_task:
             direct = grounded_reply(prompt_question, self.lang, len(messages) > 2, self.card["version"])
         request = provider.prepare(messages) if not direct else None
         key = uuid4().hex
@@ -394,7 +427,7 @@ class Chat:
             status = "stopped"
         finally:
             answer = "".join(parts)
-            kind = signal(question) if not inquiry else ""
+            kind = signal(question) if not inquiry and not text_task else ""
             impulse = (now, kind) if kind and status == "done" else None
             if ephemeral:
                 if impulse:

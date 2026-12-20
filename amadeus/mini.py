@@ -28,6 +28,7 @@ class LiveCaption:
         self.timer = None
         self._pair = ("","")
         self.mode = tk.StringVar(master=self.root,value="zh")
+        self.mode.trace_add("write", lambda *_: owner.resume.captions.clear() if self.mode.get() == "off" else None)
         self.display = tk.StringVar(master=self.root,value="")
         self.frame = tk.Frame(self.root,bg=bg)
         self.frame.pack(side="bottom",fill="x",pady=(4,0))

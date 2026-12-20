@@ -7,23 +7,34 @@ class Resume:
 
     def reset(self, capture=False):
         self.capture = capture
+        self.follow_captions = capture
         self.complete = False
         self.paused = False
         self.failed = False
         self.blocks = []
+        self.captions = {}
         self.confirmed = set()
 
-    def add(self, index, text):
+    def add(self, index, text, caption=None):
+        # Playback can continue past the eight-block *replay* limit. Keep only
+        # the current output plus the speaker's eight pending caption pairs.
+        if self.follow_captions and caption is not None:
+            self.captions[index] = caption
+            if len(self.captions) > 9:
+                del self.captions[next(iter(self.captions))]
         if self.capture:
             if len(self.blocks) >= 8:
-                self.reset()
+                self.capture = False
+                self.blocks.clear()
+                self.confirmed.clear()
+                self.complete = self.paused = self.failed = False
             else:
                 self.blocks.append((index,text))
 
     def finish(self):
         if self.capture and self.blocks:
             self.complete = True
-        else:
+        elif not self.follow_captions or self.capture:
             self.reset()
 
     def remaining(self):

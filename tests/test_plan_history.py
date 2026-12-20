@@ -57,6 +57,59 @@ class PlanHistoryTest(unittest.TestCase):
         self.assertIn("2027-01-04", answer)
         self.assertNotIn("2027-01-01", answer)
 
+    def test_compare_original_and_current_with_two_revisions(self):
+        self.say("明天有「星河」面试")
+        self.say("「星河」面试改到后天")
+        self.say("「星河」面试改到下周一")
+        self.say("后天有「月光」面试")
+        latest, middle, first = self.memory.versions("mock", "面试-星河")
+        for q in ("「星河」面试最初和现在分别在哪一天？", "我的「星河」面试原定与目前各是几号？",
+                  "「星河」の面接の初回と今の日程を順に教えて？", "「星河」面接は当初と現在でそれぞれいつですか？"):
+            with self.subTest(question=q):
+                answer = self.say(q)
+                self.assertIn(first.due, answer)
+                self.assertIn(latest.due, answer)
+                self.assertLess(answer.index(first.due), answer.index(latest.due))
+                self.assertNotIn(middle.due, answer)
+                turn, = self.store.db.execute("SELECT id FROM turns ORDER BY seq DESC LIMIT 1").fetchone()
+                self.assertEqual({r for r, _ in self.memory.dependencies(turn)}, {first.revision, latest.revision})
+        self.assertIn("标签", self.say("面试最初和现在分别是哪天？"))
+        self.assertEqual(len(self.memory.versions("mock", "面试-星河")), 3)
+
+    def test_compare_dates_respects_withdrawal_and_private(self):
+        q = "会議の最初と今の日程を教えてください。"
+        self.say("明天有会议")
+        self.say("会议改到后天")
+        self.assertIn("2027-01-01", self.say(q))
+        self.chat.toggle_private()
+        self.assertNotIn("2027", self.say(q))
+        self.chat.toggle_private()
+        self.memory.mute("mock", "会议", True)
+        self.assertNotIn("2027", self.say(q))
+        self.memory.mute("mock", "会议", False)
+        self.say("会议取消了")
+        self.assertIn("已取消", self.say(q))
+        self.store.timeline.build()
+        self.memory.forget("mock", "会议")
+        self.store.timeline.build()
+        self.assertNotIn("2027", self.say(q))
+        self.assertFalse(self.store.timeline.find("mock", "2027"))
+
+    def test_named_comparison_and_source_never_guess_nearby_labels(self):
+        self.say("明天有「雨声」会议")
+        self.say("「雨声」会议改到下周一")
+        trace = self.say("雨声约在哪天？哪条消息能确认？")
+        self.assertIn("消息 #2", trace)
+        self.assertNotIn("2027-01-01", trace)
+        ask = "雨声的原定日期和现在是哪一天？"
+        self.assertIn("2027-01-01", self.say(ask))
+        self.assertNotIn("2027", self.say("雨声分组最初和现在的日期？"))
+        self.say("后天有「雨声」面试")
+        self.assertIn("请指定", self.say(ask))
+        self.chat.toggle_private()
+        self.assertNotIn("2027", self.say(ask))
+        self.assertNotIn("消息 #", self.say("雨声约在哪天？哪条消息能确认？"))
+
     def test_missing_source_and_other_scope(self):
         self.say("明天有答辩")
         self.say("改到下周一")

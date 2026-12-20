@@ -12,19 +12,19 @@ import uuid
 from amadeus.windows_release import ReleaseError, _chain
 from tools.first_story_gate import BASE, GateFailure, path_check
 
-# #62's static verification and same-story replay are tied strictly to
+# .106 static verification and same-story replay are tied strictly to
 # the tested candidate. A renamed or newer build needs new evidence, not a
 # permissive CLI override. The digests are artifact identities, not signatures.
-CANDIDATE = "0.1.0-preview.98"
+CANDIDATE = "0.1.0-preview.106"
 FILES = {
-    "windows": ("windows-preview/Amadeus-0.1.0-preview.98.zip",
-                "19e7e01187134f15744f8ee2d7ed8c408c12ed3f14b1c8cff72e635a5a6d7d99"),
-    "manager": ("windows-preview/Amadeus-Manager-0.1.0-preview.98.pyz",
-                "f0e71d6a495638f0bcf7cb704d9dda30b66917f83e023de85018578e5f91bd7c"),
+    "windows": ("windows-preview/Amadeus-0.1.0-preview.106.zip",
+                "2ac6d7dcfc1ac695546f279675f2ee17ec3475e7c2a30b00c79c8a4c4211a2f7"),
+    "manager": ("windows-preview/Amadeus-Manager-0.1.0-preview.106.pyz",
+                "4fe63d47f8fa7fe200370a6224a1617fbab50eb9315ec1f477e6b47190ef8079"),
     "pocket-arm64": ("Amadeus-Pocket-Connected.apk",
-                     "06c4a7d8226f4064f299b36c0d770613366713980ab3e50e13ed0ae2f45a60e2"),
+                     "1a56c4d8c384e8da870491f69622f9af540db89a97f2c266998a5320dbe9c03a"),
     "pocket-x86_64": ("Amadeus-Pocket-Connected-x86_64.apk",
-                      "c6e3afa34762aa8ab26a6fad37bc971753cd72e76d0121ec643eb980dc3f592a"),
+                      "a84890ab5d8b6161c6cf7a3c60b3e7c99684a7039490e5c6dc81f9c177b8ca7b"),
 }
 TRACKS = {
     "phone": {
@@ -35,6 +35,13 @@ TRACKS = {
         "draft-withdrawal": "先断线留草稿，电脑删除合成来源后再重连。对应草稿确已清除，未撤回的草稿保留。",
         "voice-handoff": "用实际手机音频和蓝牙分别检查打断与交接，从未确认语句接续，不让双端同时播放。",
         "lockscreen-background": "正式端支持后，检查锁屏不显示私人详情、撤回不触发旧提醒、后台退出后不采集。",
+    },
+    "conflict": {
+        "same-date-delete": "手机离线留稿，电脑改到草稿同日。重连核对后删除本机草稿，重启后仍为空，电脑无新增修订。",
+        "same-date-keep": "另建合成日程重复同日冲突，选择保留原稿。重开仍有原日期、草稿日期和合成原因，未自动提交。",
+        "review-divergence": "电脑再改到第三天。手机核对依据、电脑最新和草稿三日期及原因，取消后电脑与草稿均不变。",
+        "rebase-draft": "重新核对后按新版起草，重启核对新依据和保留的目标日期、原因。确认前电脑仍为第三天。",
+        "reconnect-once": "明确确认后断线再配对，电脑只多一次改期，手机不残留已完成草稿。核对最终日期、改期次数与最新原因。",
     },
     "cloud": {
         "authorization-budget": "经用户确认服务商、区域、费用上限、公开范围和响应人；先只准合成数据。",

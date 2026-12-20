@@ -51,6 +51,41 @@ class FieldAcceptanceTest(TestCase):
         self.assertFalse(output["production_ready"])
         self.assertFalse(output["physical_device_automatically_verified"])
 
+    def test_conflict_steps_are_independent_from_phone_and_from_each_other(self):
+        code, output = self.cli("new", "conflict")
+        self.assertEqual(code, 0)
+        card = output["manual_receipt"]
+        ident = card["id"]
+        self.assertEqual(set(card["steps"]), {"same-date-delete", "same-date-keep",
+                                              "review-divergence", "rebase-draft", "reconnect-once"})
+        self.assertEqual(self.cli("record", ident, "draft-reason", "passed")[0], 3)
+        for step in card["steps"]:
+            outcome = "blocked" if step == "same-date-delete" else "passed"
+            self.assertEqual(self.cli("record", ident, step, outcome)[0], 0)
+        _, saved = self.cli("show", ident)
+        self.assertFalse(saved["manual_receipt"]["checklist_all_reported_pass"])
+        self.assertEqual(saved["manual_receipt"]["steps"]["same-date-delete"]["outcome"], "blocked")
+        _, phone = self.cli("new", "phone")
+        self.assertEqual(self.cli("record", phone["manual_receipt"]["id"],
+                                  "same-date-keep", "passed")[0], 3)
+
+    def test_old_version_or_mixed_hash_card_is_not_read_or_changed(self):
+        _, output = self.cli("new", "phone")
+        ident = output["manual_receipt"]["id"]
+        path = field.receipt_path(self.root, ident)
+        for role in (None, *self.files):
+            with self.subTest(role=role):
+                data = field.new_receipt("phone", ident)
+                if role is None:
+                    data["candidate"] = "0.1.0-preview.105"
+                else:
+                    data["artifact_identity"][role] = "0"*64
+                raw = json.dumps(data).encode()
+                path.write_bytes(raw)
+                self.assertEqual(self.cli("show", ident)[0], 3)
+                self.assertEqual(self.cli("record", ident, "offline-launch", "passed")[0], 3)
+                self.assertEqual(path.read_bytes(), raw)
+
     def test_stale_artifact_cannot_open_or_edit(self):
         code, output = self.cli("new", "cloud")
         self.assertEqual(code,0)

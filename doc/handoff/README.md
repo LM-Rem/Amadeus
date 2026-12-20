@@ -6,10 +6,18 @@
 
 |记录|分支|执行方|范围|
 |---|---|---|---|
-|[2026-12-20 · 文档精简与归档](2026-12-20-93-docs.md)|feat/plan-history|Codex|新会话入口、历史索引与校验|
-|[2026-12-20 · 整体开发进度评估](2026-12-20-92-progress.md)|feat/plan-history|Codex|路线、实现与发布门槛核对|
+|[2026-12-20 · .107 整合与验收](2026-12-20-21-release107.md)|feat/plan-history|Codex|日常包复验|
+|[2026-12-20 · 语音长轮实测](2026-12-20-25-voice-load.md)|feat/plan-history|Dot 子代理|.107 验收|
+|[2026-12-20 · 安装版记忆核验](2026-12-20-24-proof107.md)|feat/plan-history|Dot 子代理|.107 验收|
+|[2026-12-20 · 候选首验入口](2026-12-20-23-gate107.md)|feat/plan-history|Dot 子代理|.107 验收|
+|[2026-12-20 · 构建日常包](2026-12-20-22-build107.md)|feat/plan-history|Dot 子代理|.107 验收|
+|[2026-12-20 · 跨端冲突与体验验证](2026-12-20-12-integration.md)|feat/plan-history|Codex|.106 后续|
+|[2026-12-20 · 冻结证据查验](2026-12-20-20-replay-check.md)|feat/plan-history|Dot 子代理|误召回与证据|
+|[2026-12-20 · 非回忆任务隔离](2026-12-20-19-task-intent.md)|feat/plan-history|Dot 子代理|误召回与证据|
+|[2026-12-20 · 记忆误召回检查](2026-12-20-18-negative.md)|feat/plan-history|Dot 子代理|记忆理解|
+|[2026-12-20 · 日程理解修复](2026-12-20-17-schedule.md)|feat/plan-history|Dot 子代理|记忆理解|
+|[2026-12-20 · 日常候选与改期冲突](2026-12-20-64-conflict-gate.md)|feat/plan-history|Codex|统一交付复验|
 |[2026-12-20 · P9 原位密钥单回包进入受限私域](2026-12-20-75-p9-private-device-bundle.md)|feat/plan-history|Dot 子代理|独立私域设备候选、隔离验收和可执行准备|
-|[2026-12-20 · Pocket 改期冲突核对](2026-12-20-63-pocket-conflict.md)|feat/plan-history|Codex|修订核对与重新起草|
 |[2026-12-20 · Pocket 原文撤回](2026-12-20-46-pocket-history.md)|feat/plan-history|Codex|双端普通原文撤销与重连|
 |[2026-12-19 · 双端改期冲突处理](2026-12-19-35-pocket-conflict.md)|feat/plan-history|Codex|P9/P10 手机与电脑分别改期|
 |[2026-12-19 · 经历回忆](2026-12-19-08-recall.md)|feat/plan-history|Codex|P3 对话回忆和证据验证|

@@ -201,6 +201,15 @@ class Memory:
             ORDER BY x.due,f.name""", (scope, day_at(now).isoformat(), now, include_muted))
         return [Fact(*row, "auto") for row in rows]
 
+    def plan_source_number(self, scope, revision):
+        row = self.db.execute("""
+            SELECT t.seq FROM facts f JOIN extraction x USING(revision)
+            JOIN turns t ON t.id=x.source AND t.provider=f.scope AND t.status='done'
+            WHERE f.scope=? AND f.revision=? AND NOT EXISTS (
+                SELECT 1 FROM quiet_topics WHERE scope=f.scope AND name=f.name)
+            """, (scope, revision)).fetchone()
+        return row[0] if row else None
+
     def plan_reason(self, scope, revision):
         row = self.db.execute("""
             SELECT t.question FROM facts f JOIN extraction x USING(revision)

@@ -71,11 +71,18 @@ class Speaker:
         self.drained = set()
         self.failed_ticket = None
         self.output_active = False
+        self._playing = None
         self._voice_stage = "starting" if warmup else "idle"
         self._device_stage = "untested"
         self.closed = False
         self.worker = Thread(target=self._run, name="local-speech", daemon=True)
         self.worker.start()
+
+    def playing_index(self, ticket):
+        """Currently submitted to the output sink. This is not a drain receipt."""
+        with self.condition:
+            if self._playing and self._playing[0] is ticket and not ticket.is_set():
+                return self._playing[1]
 
     def readiness(self):
         """Snapshot the existing worker without loading a voice or probing devices."""
@@ -274,6 +281,7 @@ class Speaker:
                             if ticket.is_set():
                                 break
                             self.output_active = True
+                            self._playing = ticket, index
                         try:
                             self.sink(samples, voice.rate, ticket)
                             with self.condition:
@@ -287,6 +295,7 @@ class Speaker:
                         finally:
                             with self.condition:
                                 self.output_active = False
+                                self._playing = None
                                 self.condition.notify_all()
                     status = "drained"
                 except Exception:

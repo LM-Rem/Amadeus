@@ -7,7 +7,7 @@ import time
 import xml.etree.ElementTree as ET
 
 
-def run(adb, serial, port):
+def run(adb, serial, port, *, seed_only=False):
     if not re.fullmatch(r"emulator-\d+", serial):
         raise ValueError("emulator required")
 
@@ -65,7 +65,7 @@ def run(adb, serial, port):
         raise AssertionError("inference timed out")
 
     nodes = launch()
-    if "What is 2 plus 3?" in text(nodes) and "Amadeus" in text(nodes):
+    if not seed_only and "What is 2 plus 3?" in text(nodes) and "Amadeus" in text(nodes):
         tap(nodes,"清空")
         tap(ui(),"删除")
         time.sleep(.5)
@@ -78,6 +78,9 @@ def run(adb, serial, port):
     check("What is 2 plus 3?" in text(nodes),"retained history")
     if "What did I just ask?" not in text(nodes):
         raise AssertionError("missing second synthetic turn")
+    if seed_only:
+        print("Two synthetic offline turns ready; no export or deletion", flush=True)
+        return
     tap(nodes,"导出手机对话")
     choices = ui()
     choice = next(n["text"] for n in choices if "What is 2 plus 3?" in n["text"])

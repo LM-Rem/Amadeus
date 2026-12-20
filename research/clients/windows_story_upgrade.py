@@ -202,9 +202,9 @@ def run(manager, before, after):
 def main(argv=None):
     d=Path("build/windows-preview")
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--manager",type=Path,default=d/"Amadeus-Manager-0.1.0-preview.99.pyz")
+    p.add_argument("--manager",type=Path,default=d/"Amadeus-Manager-0.1.0-preview.106.pyz")
     p.add_argument("--before",type=Path,default=d/"Amadeus-0.1.0-preview.93.zip")
-    p.add_argument("--after",type=Path,default=d/"Amadeus-0.1.0-preview.99.zip")
+    p.add_argument("--after",type=Path,default=d/"Amadeus-0.1.0-preview.106.zip")
     args=p.parse_args(argv)
     print(json.dumps(run(args.manager,args.before,args.after)))
     return 0

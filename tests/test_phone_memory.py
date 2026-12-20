@@ -117,9 +117,9 @@ class PocketConnectionTest(unittest.TestCase):
                 ident="5"*32
                 probe=dict(revision=plan["revision"], source=plan["source"],
                            binding=plan["binding"], operation=ident)
-                def inspect_draft(code, number):
+                def inspect_draft(code, number, request=probe):
                     key=f"{number:032x}"
-                    self.assertEqual(wire(code,"pocket_check",ident=key,obj=probe)[0],"pending")
+                    self.assertEqual(wire(code,"pocket_check",ident=key,obj=request)[0],"pending")
                     for _ in range(100):
                         outcome=wire(code,"pocket_result",ident=key)[0]
                         if outcome!="pending":
@@ -144,6 +144,12 @@ class PocketConnectionTest(unittest.TestCase):
                 code=link.authorize_pocket()
                 self.assertEqual(wire(code,"pocket_result",ident=ident)[0],"unknown")
                 self.assertEqual(inspect_draft(code,12),"confirmed")
+                candidate = dict(probe,candidate=projected["binding"])
+                self.assertEqual(inspect_draft(code,14,candidate),"confirmed")
+                other = dict(candidate,operation="e"*32)
+                self.assertEqual(inspect_draft(code,15,other),"successor")
+                self.assertEqual(inspect_draft(code,16,dict(other,candidate=plan["binding"])),"changed")
+                self.assertEqual(json.loads(wire(code,"pocket_view")[2])["agenda"],[projected])
                 old=wire(code,"pocket_view")[1]
                 self.assertEqual(cache(code,old,20,"empty"),"denied")
                 self.assertEqual(cache(code,old,21,"enroll"),"recorded")

@@ -149,6 +149,8 @@ class Window:
         self.speaker = Speaker(lambda *_:None, voice_factory, warmup=live2d, segment=live2d,
                                chunk_size=40 if qwen_voice else 240, on_failure=self.speech_failed, **options)
         self.resume = Resume()
+        self.caption_block = None
+        self.replay_watch = None  # (ticket, submitted IDs, displayed status); no text/audio retained
         self.voiced = tk.BooleanVar(value=live2d)
         self.status = tk.StringVar(value="正在打开本机记录…")
         self.mode = tk.StringVar(value=self.label + "   /   本机明文记录")
@@ -648,6 +650,7 @@ class Window:
             return
         if self.mini:
             self.mini.clear()
+        self.caption_block = None
         if self.captions:
             self.captions.clear()
         self._clear_wait_notice()
@@ -782,6 +785,9 @@ class Window:
     def mute(self):
         if not self.voiced.get():
             self.clear_voice_interrupt("朗读设置已改 · 未打开麦克风")
+            if self.replay_watch is not None and self.status.get() == self.replay_watch[2]:
+                self.status.set("已停止朗读")
+            self.replay_watch = None
             if self.bridge:
                 self.bridge.link.cancel_pc()
             else:
@@ -854,8 +860,32 @@ class Window:
                         self.resume.reset()
                     break
             else:
-                self.status.set("重试未确认的日语" if retry else "继续朗读未确认的语句")
+                label = "重试未确认的日语" if retry else "继续朗读未确认的语句"
+                self.replay_watch = (self.ticket, frozenset(i for i, _ in blocks), label)
+                self.status.set(label)
         self.update_resume()
+
+    def sync_output_caption(self):
+        if not self.captions or not self.resume.captions or self.private or self.bridge:
+            return
+        index = self.speaker.playing_index(self.ticket)
+        if index is None or self.caption_block == (self.ticket, index):
+            return
+        self.caption_block = self.ticket, index
+        if (index in self.resume.captions and self.root.winfo_viewable()
+                and not (self.mini and self.mini.visible) and self.voiced.get()):
+            self.captions.caption(*self.resume.captions[index])
+
+    def refresh_replay_status(self):
+        if self.replay_watch is None:
+            return
+        ticket, expected, label = self.replay_watch
+        if (ticket is not self.ticket or ticket.is_set() or self.busy or self.private or self.bridge
+                or not self.voiced.get() or self.status.get() != label):
+            self.replay_watch = None
+        elif expected <= self.speaker.drained_for(ticket):
+            self.replay_watch = None
+            self.status.set("本轮朗读已完成")
 
     def stop(self, event=None, *, hold_transition=False):
         self.clear_text_interrupt()
@@ -1077,6 +1107,7 @@ class Window:
             self.stop_keyboard_watch()
             if self.captions:
                 self.captions.clear()
+                self.resume.captions.clear()
             if self.recorder:
                 self.recorder.finish(cancel=True)
 
@@ -1263,6 +1294,7 @@ class Window:
             self.pending_local_draft = None
             self._clear_wait_notice()
             self.answer(value.strip())
+            bound_caption = None
             if self.action == "send" and not self.private:
                 if self.mini and self.mini.visible:
                     try:
@@ -1277,7 +1309,10 @@ class Window:
                     except ValueError:
                         self.captions.clear()
                     else:
-                        self.captions.caption(ja,zh)
+                        if self.captions.mode.get() != "off":
+                            bound_caption = (ja, zh)
+                        if not self.resume.follow_captions or self.speaker.playing_index(self.ticket) is None:
+                            self.captions.caption(ja,zh)
             if self.bridge and not self.voiced.get():
                 # Muted lines still occupy their original position in the shared reply.
                 self.index += 1
@@ -1287,7 +1322,7 @@ class Window:
                 blocks = first_sound_blocks(text) if self.voice_lab and self.action == "send" and not self.bridge else (text,)
                 for block in blocks:
                     self.index += 1
-                    self.resume.add(self.index, block)
+                    self.resume.add(self.index, block, bound_caption)
                     if self.fixed_retry_context() and self.resume.failed:
                         continue
                     if not output.submit(self.ticket, self.index, block):
@@ -1494,6 +1529,8 @@ class Window:
             self.status.set("手机请求未完成，请核对最近记录")
         elif (kind == "audio_error" and value is self.ticket
               and self.speaker.failure_receipts(value) is not None):
+            if self.captions:
+                self.captions.clear()
             if not self.plan_failed_voice(value):
                 self.resume.reset()
                 self.update_resume()
@@ -1928,6 +1965,8 @@ class Window:
                 if kind == "fatal":
                     return
         except Empty:
+            self.sync_output_caption()
+            self.refresh_replay_status()
             self.poll_timer = self.root.after(25, self.poll)
 
     def close(self):
@@ -1946,6 +1985,7 @@ class Window:
             self.root.after_cancel(self.poll_timer)
             self.poll_timer = None
         self.stop()
+        self.resume.reset()  # close is not an offer to resume
         if self.mini:
             self.mini.close()
             self.mini = None

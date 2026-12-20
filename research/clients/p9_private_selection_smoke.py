@@ -25,10 +25,21 @@ DOCS = {"com.android.documentsui", "com.google.android.documentsui"}
 RC = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
 def run(broker, console, expected, *, scenario=None):
-    if not (5200 <= broker <= 5299 and 5600 <= console <= 5680 and console % 2 == 0):
-        raise ValueError("Use dedicated non-default test ports")
     assert sha256(V1.read_bytes()).hexdigest() == V1_SHA
     assert re.fullmatch(r"[0-9a-f]{64}", expected) and sha256(V2.read_bytes()).hexdigest() == expected
+    return _run_isolated(broker, console, scenario=scenario)
+
+
+def run_linkclean(broker, console, scenario):
+    """Run a caller's synthetic scenario without requiring the P9 editor fixtures."""
+    if not callable(scenario) or not __debug__:
+        raise ValueError("LinkClean requires a scenario and enabled assertions")
+    return _run_isolated(broker, console, scenario=scenario)
+
+
+def _run_isolated(broker, console, *, scenario):
+    if not (5200 <= broker <= 5299 and 5600 <= console <= 5680 and console % 2 == 0):
+        raise ValueError("Use dedicated non-default test ports")
     for port in (broker, console, console+1):
         with socket.socket() as guard:
             if os.name == "nt": guard.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)

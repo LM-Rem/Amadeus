@@ -4,6 +4,32 @@
 
 |记录|分支|执行方|范围|
 |---|---|---|---|
+|[2026-12-20 · 人格盲评](2026-12-20-16-blind.md)|feat/plan-history|Dot 子代理|.106 后续|
+|[2026-12-20 · 语音打断交接](2026-12-20-15-handoff.md)|feat/plan-history|Dot 子代理|.106 后续|
+|[2026-12-20 · 新题记忆核对](2026-12-20-14-unseen.md)|feat/plan-history|Dot 子代理|.106 后续|
+|[2026-12-20 · 冲突首验](2026-12-20-13-conflict.md)|feat/plan-history|Dot 子代理|.106 后续|
+|[2026-12-20 · 日常版整合](2026-12-20-94-daily.md)|feat/plan-history|Codex|统一候选、评测与集成|
+|[2026-12-20 · 人格本地准备](2026-12-20-11-persona-ready.md)|feat/plan-history|Dot 子代理|.106 整合|
+|[2026-12-20 · 文档收尾](2026-12-20-10-docs106.md)|feat/plan-history|Dot 子代理|.106 整合|
+|[2026-12-20 · 跨端 .106 首验](2026-12-20-09-story106.md)|feat/plan-history|Dot 子代理|.106 整合|
+|[2026-12-20 · 整合版生成](2026-12-20-08-build106.md)|feat/plan-history|Dot 子代理|.106 整合|
+|[2026-12-20 · 字幕与语音可靠性](2026-12-20-07-caption-review.md)|feat/plan-history|Dot 子代理|.105 复核|
+|[2026-12-20 · 记忆回归复审](2026-12-20-06-date-review.md)|feat/plan-history|Dot 子代理|.105 复核|
+|[2026-12-20 · 真实人格供样排障](2026-12-20-05-model-check.md)|feat/plan-history|Dot 子代理|.105 复核|
+|[2026-12-20 · 统一首验与真机入口](2026-12-20-04-gate-align.md)|feat/plan-history|Dot 子代理|.105 复核|
+|[2026-12-20 · Pocket 改期冲突核对](2026-12-20-63-pocket-conflict.md)|feat/plan-history|Codex|修订核对与重新起草|
+|[2026-12-20 · 语音动作时序](2026-12-20-03-voice-timing.md)|feat/plan-history|Dot 子代理|字幕与口型探针|
+|[2026-12-20 · 人格供样](2026-12-20-02-persona-local.md)|feat/plan-history|Dot 子代理|本地模型适配|
+|[2026-12-20 · 双语日期复核](2026-12-20-01-date-check.md)|feat/plan-history|Dot 子代理|独立题集|
+|[2026-12-20 · 安装稳定性](2026-12-20-99-install-retry.md)|feat/plan-history|Dot 子代理|临时目录改名失败|
+|[2026-12-20 · 语音字幕联动](2026-12-20-98-voice-sync.md)|feat/plan-history|Dot 子代理|打断与交接|
+|[2026-12-20 · 人格评测](2026-12-20-97-persona-eval.md)|feat/plan-history|Dot 子代理|盲评与复核|
+|[2026-12-20 · 记忆评测](2026-12-20-96-memory-eval.md)|feat/plan-history|Dot 子代理|M1 合成基线|
+|[2026-12-20 · 日常候选](2026-12-20-95-daily-build.md)|feat/plan-history|Dot 子代理|Windows 日常包|
+|[2026-12-20 · Pocket 改期冲突说明](2026-12-20-63-b-conflict-docs.md)|feat/plan-history|Codex 子代理|协议、使用与验收|
+|[2026-12-20 · Pocket 冲突探针测试](2026-12-20-63-a-pocket-tests.md)|feat/plan-history|Codex 子代理|后继修订与桥接|
+|[2026-12-20 · 文档精简与归档](2026-12-20-93-docs.md)|feat/plan-history|Codex|新会话入口、历史索引与校验|
+|[2026-12-20 · 整体开发进度评估](2026-12-20-92-progress.md)|feat/plan-history|Codex|路线、实现与发布门槛核对|
 |[2026-12-20 · Live2D 角色窗构图切换](2026-12-20-91-live2d-framing.md)|feat/plan-history|Dot 子代理|适应素材、半身、近景与单窗边界|
 |[2026-12-20 · Windows .102 对话恢复候选](2026-12-20-90-windows-recovery-candidate.md)|feat/plan-history|Dot 子代理|角色与朗读恢复、本地自检和回退|
 |[2026-12-20 · 固定声失败后重试朗读](2026-12-20-89-fixed-voice-retry.md)|feat/plan-history|Dot 子代理|故障实票、完整轮日语与手动重试|

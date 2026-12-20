@@ -40,7 +40,7 @@ def wait(session):
             return records
 
 
-def run(adb, serial=GUEST, port=ADB_PORT):
+def run(adb, serial=GUEST, port=ADB_PORT, *, conflict=False):
     if type(port) is not int or not 1024 < port < 65536 or port == 5037 or not re.fullmatch(r"emulator-\d{4,5}", serial):
         raise ValueError("Requires a dedicated local ADB port and numeric emulator")
     if find_spec("supertonic") is None:
@@ -155,7 +155,7 @@ def run(adb, serial=GUEST, port=ADB_PORT):
               patch.object(pocket, "subprocess", SimpleNamespace(check_output=rewritten)),
               patch.object(pocket, "TemporaryDirectory", retain_fixture)):
             pocket.run(adb, port, serial, lose_receipt=True, unified=True, voice_probe=voice_probe,
-                       before_withdrawal_draft=checkpoint_before_draft)
+                       before_withdrawal_draft=checkpoint_before_draft, conflict=conflict)
         assert owned["old_snapshot"] and path.is_file()
         mobile_elapsed = monotonic()-start
         # This is the same test DB and authenticated backup chain. Preserve the
@@ -176,7 +176,7 @@ def run(adb, serial=GUEST, port=ADB_PORT):
                 mobile = [q for q in questions if "RoomBusy" in q]
                 assert len(mobile)==1 and "手机离线改期" in mobile[0] and mobile[0].endswith("，因为RoomBusy")
             assert not store.db.execute("SELECT 1 FROM turns WHERE question LIKE '%RoomBusy%' OR "
-                                        "answer LIKE '%RoomBusy%' OR answer LIKE '%改期有1次%'").fetchone()
+                                        "answer LIKE '%RoomBusy%' OR answer LIKE '%改期有%次%'").fetchone()
             assert not store.db.execute("SELECT 1 FROM turns WHERE question IN (?,?)", PHONE_ROWS).fetchone()
             assert store.db.execute("SELECT 1 FROM turns WHERE question=?", (CONTROL,)).fetchone()
         session = Session(path, Mock(0))
@@ -206,5 +206,6 @@ if __name__=="__main__":
     parser.add_argument("--adb",default=r"D:\Code\AndroidSDK\platform-tools\adb.exe")
     parser.add_argument("--port",type=int,default=ADB_PORT)
     parser.add_argument("--serial",default=GUEST)
+    parser.add_argument("--conflict",action="store_true")
     opts=parser.parse_args()
-    run(opts.adb,opts.serial,opts.port)
+    run(opts.adb,opts.serial,opts.port,conflict=opts.conflict)
