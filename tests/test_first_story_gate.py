@@ -43,3 +43,22 @@ class FirstStoryGateTest(TestCase):
             self.assertIn("story complete", stdout.getvalue())
             with self.assertRaisesRegex(GateFailure, "stage one only"):
                 run_story_tool([sys.executable, "-B", "-u", "-c", "print('stage one only'); raise SystemExit(1)"], 10)
+
+    def test_story_requires_the_installed_calendar_and_extractor(self):
+        from tools.first_story_gate import STORY_SOURCES, bridge_sources_match
+        self.assertIn("amadeus/calendar_reply.py", STORY_SOURCES)
+        self.assertIn("amadeus/extraction.py", STORY_SOURCES)
+        self.assertIn("amadeus/mobile_agenda.py", STORY_SOURCES)
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "amadeus").mkdir()
+            bundle = root / "fixture.zip"
+            with ZipFile(bundle, "w") as out:
+                for name in STORY_SOURCES:
+                    (root / name).write_bytes(b"synthetic")
+                    out.writestr(name, b"synthetic")
+            self.assertTrue(bridge_sources_match(bundle, root))
+            for name in ("amadeus/calendar_reply.py", "amadeus/extraction.py", "amadeus/phone.py", "amadeus/mobile_agenda.py"):
+                (root / name).write_bytes(b"changed")
+                self.assertFalse(bridge_sources_match(bundle, root))
+                (root / name).write_bytes(b"synthetic")

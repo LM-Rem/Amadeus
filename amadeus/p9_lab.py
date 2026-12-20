@@ -79,6 +79,8 @@ class ExclusiveFixtureHTTP(LabHTTP):
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "Amadeus-P9-Lab"
+    protocol_prefix = PREFIX
+    service_mode = "synthetic-loopback"
     sys_version = ""
 
     def log_message(self, *_):
@@ -204,12 +206,12 @@ class Handler(BaseHTTPRequestHandler):
     def _dispatch(self):
         try:
             self._boundary()
-            if len(self.path) > 512 or not self.path.startswith(PREFIX + "/"):
+            if len(self.path) > 512 or not self.path.startswith(self.protocol_prefix + "/"):
                 raise RequestError(404,"path_unknown")
             path = urlsplit(self.path)
             if path.scheme or path.netloc or path.fragment:
                 raise RequestError(404,"path_unknown")
-            route = path.path[len(PREFIX):]
+            route = path.path[len(self.protocol_prefix):]
             routes = {"/health":"GET","/events":"POST","/sync":"GET","/sync/ack":"POST","/checkpoint":"POST"}
             pairing = self.server.pairing
             if pairing is not None:
@@ -227,7 +229,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.command == "GET" and self._length():
                 raise RequestError(400,"body_not_allowed")
             if route == "/health":
-                status, result = 200, {"epoch":ledger.epoch,"mode":"synthetic-loopback"}
+                status, result = 200, {"epoch":ledger.epoch,"mode":self.service_mode}
             else:
                 # Closing a Windows socket with unread POST bytes can reset
                 # the connection before the client receives its 401.

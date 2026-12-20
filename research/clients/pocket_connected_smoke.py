@@ -72,9 +72,12 @@ def run(adb, port, serial, *, lose_receipt=False, unified=False, fresh_upload=Fa
         session=Session(Path(tmp)/"connected.sqlite",Mock(0))
         link=Link(session,speaker)
         uploads=[]
+        reason_ops=[]
         original_handle=link.handle
         def count_uploads(data):
             op=data.split(b"\t",2)[1]
+            if b"RoomBusy" in data:
+                reason_ops.append(op)
             if op in (b"pocket_put",b"pocket_add"):
                 uploads.append(op)
             return original_handle(data)
@@ -163,13 +166,20 @@ def run(adb, port, serial, *, lose_receipt=False, unified=False, fresh_upload=Fa
             bound=False
             print("Selected one encrypted draft and disconnected USB reverse",flush=True)
             tap(show("改期草稿"),"改期草稿")
-            tap(show("修改草稿日期"),"修改草稿日期")
+            tap(show("修改日期和原因"),"修改日期和原因")
             node=next(n for n in show("保存草稿") if n.get("class")=="android.widget.EditText")
             x,y,r,b=map(int,re.findall(r"\d+",node["bounds"]))
             device("shell","input","tap",str((x+r)//2),str((y+b)//2))
             device("shell","input","keyevent","123",*(["67"]*10))
             due=(datetime.now(timezone(timedelta(hours=8))).date()+timedelta(days=5)).isoformat()
             device("shell","input","text",due)
+            if voice_probe is not None:
+                fields=[n for n in show(due) if n.get("class")=="android.widget.EditText"]
+                x,y,r,b=map(int,re.findall(r"\d+",fields[1]["bounds"]))
+                device("shell","input","tap",str((x+r)//2),str((y+b)//2))
+                device("shell","input","text","RoomBusy")
+                if "mInputShown=true" in device("shell","dumpsys","input_method"):
+                    device("shell","input","keyevent","KEYCODE_BACK")
             tap(show("保存草稿"),"保存草稿")
             tap(show("草稿已加密保存"),"知道了")
             device("shell","am","force-stop",app)
@@ -187,6 +197,13 @@ def run(adb, port, serial, *, lose_receipt=False, unified=False, fresh_upload=Fa
             print("Draft survived restart without automatic submission",flush=True)
             tap(show("改期草稿"),"改期草稿")
             tap(show("核对并提交"),"核对并提交")
+            if voice_probe is not None:
+                preview=show("原因：RoomBusy")
+                assert any(original in n["text"] and due in n["text"] for n in preview)
+                tap(preview,"取消")
+                tap(show("改期草稿"),"改期草稿")
+                tap(show("核对并提交"),"核对并提交")
+                assert not reason_ops
             tap(show("确认提交"),"确认提交")
             if lose_receipt:
                 tap(show("尚未确认改期"),"知道了")
@@ -223,9 +240,36 @@ def run(adb, port, serial, *, lose_receipt=False, unified=False, fresh_upload=Fa
                 assert len(link.blocks)==2 and original in link.blocks[0] and due in link.blocks[1]
                 if voice_probe is not None:
                     voice_probe(link, speaker, page, show, tap)
-                    # Stopping is verified by the lease/cursor. That notice can
-                    # be replaced by the next sync poll, unlike the exit button.
-                    tap(show("返回手机对话"),"返回手机对话")
+                    assert reason_ops == [b"pocket_plan"]
+                    print("Offline reason survived restart; only confirmed plan sent it",flush=True)
+                    tap(show("核对日期"),"核对日期")
+                    tap(show("选择要核对的电脑安排"),due+"  面试")
+                    details = "面试改了几次，分别为什么？"
+                    preview = show(details)
+                    tap(preview, details)
+                    assert len(link.seen) == 1
+                    tap(show("发送问题"),"发送问题")
+                    page = show("改期有1次")
+                    assert any("当时记录的原因是「RoomBusy」" in n.get("text","") for n in page)
+                    assert len(link.seen) == 2 and link.blocks
+                    tap(page, "核对日期")
+                    tap(show("选择要核对的电脑安排"),due+"  面试")
+                    show("发送问题")
+                    session.request("mute",("面试",True))
+                    wait()
+                    end = time.monotonic() + 18
+                    while time.monotonic() < end:
+                        page = ui()
+                        if not any(item in n.get("text","") for n in page
+                                   for item in ("面试","RoomBusy","发送问题","改期有1次",due)):
+                            break
+                    else:
+                        raise AssertionError("Muted agenda or question still on screen")
+                    assert not link.blocks and not link.reading
+                    session.request("mute",("面试",False))
+                    wait()
+                    tap(show("改期有1次"),"返回手机对话")
+                    print("Pocket change count, latest reason, stale dialog removal and muted playback cleared",flush=True)
                 else:
                     tap(page,"接续朗读")
                     end=time.monotonic()+90
@@ -237,7 +281,7 @@ def run(adb, port, serial, *, lose_receipt=False, unified=False, fresh_upload=Fa
                     tap(show("本轮已全部播完"),"返回手机对话")
                 page=show("连接电脑记忆")
                 assert not any("现在定在" in n.get("text","") for n in page)
-                assert len(link.seen)==1
+                assert len(link.seen)==(2 if voice_probe is not None else 1)
                 print("Same APK: separate Link authorization, two verified dates read, lease returned",flush=True)
                 pair_phone()
                 show("面试")

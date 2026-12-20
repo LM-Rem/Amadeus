@@ -44,16 +44,31 @@ def check_elf(data, machine):
     check(segments, "No loadable native segments")
 
 
-def inspect(apk, sdk, java, linked=False, abi="arm64-v8a", pocket=False, connected=False):
+def inspect(apk, sdk, java, linked=False, abi="arm64-v8a", pocket=False, connected=False, pilot=False, single=False):
+    pilot = pilot or single
+    connected = connected or pilot
     pocket = pocket or connected
     tools = sdk / "build-tools/36.0.0"
     subprocess.run([java, "-jar", tools/"lib/apksigner.jar", "verify", "--verbose", apk],check=True)
     subprocess.run([tools/"zipalign.exe","-c","-P","16","4",apk],check=True)
     manifest = subprocess.check_output([tools/"aapt2.exe","dump","badging",apk]).decode("utf-8","replace")
-    app = "pocket" if pocket else "link" if linked else "preview"
+    app = "pocket.p9candidate" if pilot else "pocket" if pocket else "link" if linked else "preview"
     if connected:
         tree = subprocess.check_output([tools/"aapt2.exe","dump","xmltree",apk,
                                         "--file","AndroidManifest.xml"]).decode("utf-8","replace")
+        if pilot:
+            reviewed = ("org.amadeus.p9tlsprivate", "org.amadeus.p9enroll", "org.amadeus.p9enroll.qcompat") if single else ("org.amadeus.p9tlsprivate",)
+            check(tree.count("E: queries ")==1 and tree.count("E: package ")==len(reviewed)
+                  and all(tree.count(f'="{package}"')==1 for package in reviewed),
+                  "Candidate may query only the reviewed P9 companions")
+            check(f"versionCode='{2 if single else 1}'" in manifest,"Wrong independent candidate generation")
+            check(all("E: "+kind+" " not in tree for kind in ("service","receiver","provider"))
+                  and tree.count("E: activity ")==2 and "sharedUserId" not in tree
+                  and any("android:allowBackup" in l and l.strip().endswith(("=false","0x0")) for l in tree.splitlines())
+                  and any("android:usesCleartextTraffic" in l and l.strip().endswith(("=false","0x0")) for l in tree.splitlines()),
+                  "Unexpected candidate data sharing, background entry or transport policy")
+        else:
+            check("E: queries " not in tree, "Ordinary Pocket must not discover trial packages")
         entries = tree.split("E: activity ")[1:]
         internal = [entry for entry in entries if "org.amadeus.preview.LinkActivity" in entry]
         check(len(entries) == 2 and len(internal) == 1 and "E: intent-filter" not in internal[0]
@@ -71,6 +86,13 @@ def inspect(apk, sdk, java, linked=False, abi="arm64-v8a", pocket=False, connect
         check(data.testzip() is None,"Invalid zip data")
         check(len(data.namelist()) == len(set(data.namelist())), "Duplicate APK members")
         dex = data.read("classes.dex")
+        check((b"org.amadeus.p9tlsprivate" in dex)==pilot and b"org/amadeus/p9tls/TlsPilot;" not in dex
+              and b"Lorg/amadeus/p9enroll/ApprovedIdentity;" not in dex
+              and (b"org.amadeus.p9enroll\x00" in dex)==single
+              and (b"org.amadeus.p9enroll.qcompat\x00" in dex)==single,
+              "Unexpected P9 discovery or embedded trial transport")
+        check(not any(name.endswith((".pem",".key",".p12",".apk")) for name in data.namelist()),
+              "Do not include credentials or a companion APK")
         for name in (b"LinkActivity;", b"UsbClient;", b"LeaseWatch;"):
             check((name in dex) == (linked or connected), "Incorrect USB variant")
         libs = []
@@ -110,9 +132,11 @@ if __name__ == "__main__":
     variant.add_argument("--link",action="store_true")
     variant.add_argument("--pocket",action="store_true")
     variant.add_argument("--pocket-connected",action="store_true")
+    variant.add_argument("--pocket-p9-candidate",action="store_true")
+    variant.add_argument("--pocket-p9-single",action="store_true")
     parser.add_argument("--abi",choices=("arm64-v8a","x86_64"),default="arm64-v8a")
     parser.add_argument("--sdk", type=Path, required=True)
     parser.add_argument("--java", default="java")
     parser.add_argument("--apk", type=Path, default=DEFAULT)
     args = parser.parse_args()
-    inspect(args.apk, args.sdk, args.java,args.link,args.abi,args.pocket,args.pocket_connected)
+    inspect(args.apk, args.sdk, args.java,args.link,args.abi,args.pocket,args.pocket_connected,args.pocket_p9_candidate,args.pocket_p9_single)

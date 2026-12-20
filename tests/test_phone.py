@@ -257,6 +257,58 @@ class LinkTest(unittest.TestCase):
         self.assertEqual(self.call("agenda",self.call("sync")[1])[2],"[]")
         self.assertNotIn("面试",self.call("sync")[2])
 
+    def test_change_history_pause_drops_snapshot_and_playback_until_resume(self):
+        self.act("send", "不相关的合成书签")
+        self.act("send", "明天有面试")
+        self.act("send", "面试改到后天，因为考场维修")
+        question = "面试改了几次，分别为什么？"
+        version = self.call("sync")[1]
+        self.assertEqual(self.call("send",version,"a"*32,question)[0],"pending")
+        self.wait("result","done",key="a"*32)
+        _, active, text = self.call("sync")
+        self.assertIn("改期有1次", text)
+        self.assertIn("考场维修", text)
+        self.assertTrue(self.link.blocks)
+        self.act("mute",("面试",True))
+        _, paused, text = self.call("sync",active)
+        self.assertIn("不相关的合成书签", text)
+        for part in ("面试", "改期有1次", "考场维修"):
+            self.assertNotIn(part, text)
+        self.assertFalse(self.link.reading or self.link.blocks or self.link.turn_id)
+        self.assertEqual(self.call("take_next",paused)[0],"unavailable")
+        self.assertEqual(self.call("send",active,"b"*32,question)[0],"stale")
+        self.act("mute",("面试",False))
+        self.assertIn("改期有1次",self.call("sync",paused)[2])
+        self.act("forget","面试")
+        self.assertNotIn("考场维修", self.call("sync")[2])
+        self.assertNotIn("改期有1次", self.call("sync")[2])
+
+    def test_mute_during_synthesis_rejects_audio_and_does_not_backfill_history(self):
+        self.act("send", "超过窗口的合成旧记录")
+        for index in range(11):
+            self.act("send", f"合成对照第{index}条")
+        self.act("send", "明天有答辩")
+        _, version, before = self.call("sync")
+        self.assertNotIn("超过窗口", before)
+        self.assertIn("明天有答辩", before)
+
+        class PauseDuringSynthesis(FixtureVoice):
+            def generate(voice, line):
+                self.act("mute", ("答辩", True))
+                return Samples()
+
+        self.link.voice_factory = PauseDuringSynthesis
+        status, epoch, _ = self.call("take_next", version)
+        self.assertEqual(status, "ok")
+        self.assertEqual(self.call("next_audio", epoch, "1")[0], "stale")
+        self.assertEqual(self.call("drain", epoch, "1")[0], "stale")
+        self.assertEqual(self.call("beat", epoch)[0], "stale")
+        _, current, after = self.call("sync", version)
+        self.assertNotIn("超过窗口", after)
+        self.assertNotIn("答辩", after)
+        self.assertIn("合成对照第0条", after)
+        self.assertEqual(self.call("audio", current)[0], "unavailable")
+
     def test_isolation(self):
         self.assertEqual(self.call("sync", code="wrong"), ("denied", 0, ""))
         self.act("private")

@@ -144,3 +144,66 @@ class PlanHistoryTest(unittest.TestCase):
         self.memory.mute("mock", "会议-星河2", True)
         self.assertIn("没有可核实", self.say("「星河2」の会議はいつ？"))
         self.assertIn("没有可核实", self.say("「星河3」会议是哪天？"))
+
+    def test_change_count_date_groups_and_sources(self):
+        self.say("明天有面试")
+        self.say("面试改到后天，因为设备维修")
+        self.say("面试改到后天，因为场地更换")
+        self.say("面试改到下周一")
+        answer = self.say("面试一共改了几次？")
+        self.assertIn("改期有2次", answer)
+        self.assertNotIn("场地更换", answer)
+        self.assertIn("第1次改到2027-01-02", answer)
+        self.assertIn("第2次改到2027-01-04", answer)
+        report = self.say("面试每次为什么改期？")
+        self.assertIn("场地更换", report)
+        self.assertNotIn("设备维修", report)
+        self.assertIn("这次没有可核实的原因", report)
+        last = self.store.db.execute("SELECT id FROM turns ORDER BY seq DESC LIMIT 1").fetchone()[0]
+        self.assertEqual({r.revision for r in self.memory.plan_history("mock", "面试")},
+                         {rev for rev, _ in self.memory.dependencies(last)})
+        self.assertIn("改期有2次", self.say("面接は何回変更されたの？"))
+        self.say("面试取消了")
+        self.assertIn("已取消", self.say("面试改期过程"))
+        self.say("后天有面试")
+        self.assertIn("改期有0次", self.say("面试改过几次？"))
+
+    def test_change_history_privacy_and_rebuild(self):
+        self.say("明天有「蓝」会议")
+        self.say("「蓝」会议改到后天，因为设备维修")
+        self.say("后天有「绿」会议")
+        self.assertIn("标签", self.say("会议改了几次？"))
+        question = "「蓝」会议每次改期的原因是什么？"
+        self.assertIn("设备维修", self.say(question))
+        self.chat.toggle_private()
+        self.assertNotIn("设备维修", self.say(question))
+        self.chat.toggle_private()
+        self.memory.mute("mock", "会议-蓝", True)
+        self.assertNotIn("设备维修", self.say(question))
+        self.memory.mute("mock", "会议-蓝", False)
+        self.store.timeline.build()
+        self.memory.forget("mock", "会议-蓝")
+        self.store.timeline.build()
+        self.assertFalse(self.store.timeline.find("mock", "设备维修"))
+        self.assertNotIn("设备维修", self.say(question))
+
+    def test_many_changes_cycle_expiry_and_local_only(self):
+        provider = MagicMock()
+        provider.name = "deepseek"
+        self.chat.provider = provider
+        self.say("明天有「原因」考试")
+        for day in ("后天", "明天", "后天", "下周一", "后天"):
+            self.say(f"「原因」考试改到{day}，因为考场调整")
+        answer = self.say("「原因」考试改过几次？")
+        self.assertIn("有5次", answer)
+        self.assertIn("最近4次", answer)
+        self.assertIn("第5次", answer)
+        self.assertNotIn("第1次", answer)
+        self.assertNotIn("考场调整", answer)
+        self.now += 7 * 86400
+        answer = self.say("「原因」考试改了几次，分别为什么？")
+        self.assertIn("已过期", answer)
+        self.assertIn("考场调整", answer)
+        provider.prepare.assert_not_called()
+        provider.stream.assert_not_called()
+        self.assertEqual(self.store.usage(), (0, 0))

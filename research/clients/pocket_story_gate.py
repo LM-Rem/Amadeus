@@ -172,6 +172,11 @@ def run(adb, serial=GUEST, port=ADB_PORT):
                 questions = {row[0] for row in old.execute("SELECT question FROM turns")}
                 assert set(PHONE_ROWS) <= questions and CONTROL in questions
                 assert any(AGENDA in q for q in questions)
+                assert "面试改了几次，分别为什么？" in questions
+                mobile = [q for q in questions if "RoomBusy" in q]
+                assert len(mobile)==1 and "手机离线改期" in mobile[0] and mobile[0].endswith("，因为RoomBusy")
+            assert not store.db.execute("SELECT 1 FROM turns WHERE question LIKE '%RoomBusy%' OR "
+                                        "answer LIKE '%RoomBusy%' OR answer LIKE '%改期有1次%'").fetchone()
             assert not store.db.execute("SELECT 1 FROM turns WHERE question IN (?,?)", PHONE_ROWS).fetchone()
             assert store.db.execute("SELECT 1 FROM turns WHERE question=?", (CONTROL,)).fetchone()
         session = Session(path, Mock(0))

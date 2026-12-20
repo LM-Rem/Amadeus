@@ -121,7 +121,11 @@ class AvatarHost:
 
         self.server = LocalServer(("127.0.0.1", 0), Handler)
         self.worker = Thread(target=self.server.serve_forever, kwargs={"poll_interval": .1}, daemon=True)
-        self.worker.start()
+        try:
+            self.worker.start()
+        except RuntimeError:
+            self.server.server_close()
+            raise
         self.url = f"http://127.0.0.1:{self.server.server_port}/{self.token}/index.html"
 
     def update(self, pose):
@@ -162,10 +166,19 @@ def command(browser, directory, url, *, headless=False, position=None):
     return [*args, "--window-size=520,710", f"--app={url}"]
 
 
+def prepare_avatar(verified_files=None):
+    # Inspection only: no renderer process, listening socket or Tk resources.
+    browser = find_browser()
+    files = load_files() if verified_files is None else verified_files
+    return browser, files
+
+
 class Avatar:
-    def __init__(self, root, output, state, private, *, verified_files=None):
-        self.browser = find_browser()
-        self.host = AvatarHost(load_files() if verified_files is None else verified_files)
+    def __init__(self, root, output, state, private, *, verified_files=None, prepared=None):
+        if prepared is not None and verified_files is not None:
+            raise ValueError("只接受一份已核对的角色来源。")
+        self.browser, files = prepare_avatar(verified_files) if prepared is None else prepared
+        self.host = AvatarHost(files)
         self.root, self.output, self.state, self.private = root, output, state, private
         self.started = self.changed = perf_counter()
         self.affect = Affect()

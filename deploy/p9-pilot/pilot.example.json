@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "mode": "p9-synthetic-tls-loopback",
+  "listen": "127.0.0.1",
+  "port": 48191,
+  "clients": {
+    "desktop-fixture": "GENERATE_FROM_EXPLICIT_SYNTHETIC_DESKTOP_CERTIFICATE",
+    "mobile-fixture": "GENERATE_FROM_EXPLICIT_SYNTHETIC_MOBILE_CERTIFICATE"
+  }
+}

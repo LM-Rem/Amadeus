@@ -86,6 +86,7 @@ class WorkSidebar:
             owner.button(body,"选图问答",owner.choose_picture).pack(fill="x",pady=3)
         for item in agenda:
             label(item.due + " · " + item.key,MUTED)
+            link("核对日期与改期原因","work_dates",item.token)
             link("会前简报草稿","work_brief",item.token)
 
     def edit_brief(self, token, text):

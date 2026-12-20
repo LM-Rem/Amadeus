@@ -211,9 +211,19 @@ class Link:
         if chat.private is not None:
             self.suspend()
             return
-        history = chat.history()
+        # Preserve the last twelve slots (including historical date revisions).
+        # Filtering before LIMIT would expose older messages when a topic is paused.
+        history = chat.store.db.execute("""
+            SELECT t.id,t.question,t.answer,t.status,EXISTS(
+                SELECT 1 FROM evidence e JOIN facts f USING(revision)
+                JOIN quiet_topics q ON q.scope=f.scope AND q.name=f.name
+                WHERE e.turn=t.id)
+            FROM turns t WHERE t.provider=? AND t.status!='observation'
+            ORDER BY t.seq DESC LIMIT 12""", (chat.provider.name,)).fetchall()[::-1]
         lines = []
-        for question, answer, state in history:
+        for _, question, answer, state, paused in history:
+            if paused:
+                continue
             lines.append("你  ·  " + question)
             lines.append("Amadeus  ·  " + (answer if state == "done" else "本轮未完成"))
         plans = chat.store.memory.agenda(chat.provider.name, int(chat.clock()))
@@ -225,16 +235,14 @@ class Link:
         if plans:
             lines.append("近期安排 · 北京时间\n" + "\n".join(f"{p.due}  {p.key}" for p in plans[:20]))
         reading, blocks, turn_id = "", (), None
-        if history and history[-1][2] == "done":
+        if history and history[-1][3] == "done" and not history[-1][4]:
             try:
-                lines_to_read = history[-1][1].splitlines()
+                lines_to_read = history[-1][2].splitlines()
                 reading = pair(lines_to_read[0])[0]
                 if len(lines_to_read) <= 8:
                     parsed = tuple(pair(line)[0] for line in lines_to_read)
                     if all(len(line) <= 240 for line in parsed):
-                        turn_id, = chat.store.db.execute("""SELECT id FROM turns
-                            WHERE provider=? AND status!='observation' ORDER BY seq DESC LIMIT 1""",
-                            (chat.provider.name,)).fetchone()
+                        turn_id = history[-1][0]
                         blocks = parsed
             except (ValueError, IndexError):
                 pass

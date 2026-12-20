@@ -3,7 +3,11 @@ import tkinter as tk
 from tkinter import ttk
 
 MAX_CAPTION = 240
-MODES = ("zh","ja","both","off")
+CAPTION_CHOICES = (("中文","zh"),("日语","ja"),("双语","both"),("隐藏","off"))
+
+
+def caption_text(mode, ja, zh):
+    return {"zh": zh, "ja": ja, "both": "\n".join(x for x in (zh,ja) if x)}.get(mode,"")
 
 
 def _safe_caption(text):
@@ -13,6 +17,75 @@ def _safe_caption(text):
     if len(text)>MAX_CAPTION:
         return text[:MAX_CAPTION-1]+"…"
     return text
+
+
+class LiveCaption:
+    """A brief, local-only view of the latest validated ordinary reply line."""
+    DISPLAY_MS = 8000
+
+    def __init__(self, owner, *, bg, panel, fg):
+        self.root = owner.root
+        self.timer = None
+        self._pair = ("","")
+        self.mode = tk.StringVar(master=self.root,value="zh")
+        self.display = tk.StringVar(master=self.root,value="")
+        self.frame = tk.Frame(self.root,bg=bg)
+        self.frame.pack(side="bottom",fill="x",pady=(4,0))
+        self.controls = tk.Frame(self.frame,bg=bg)
+        self.controls.pack(fill="x")
+        tk.Label(self.controls,text="实时字幕：",bg=bg,fg=fg).pack(side="left")
+        self.choices = {}
+        for name,value in CAPTION_CHOICES:
+            button = tk.Radiobutton(self.controls,text=name,value=value,variable=self.mode,
+                                    command=self.render,bg=bg,fg=fg,selectcolor=bg,
+                                    activebackground=bg,activeforeground=fg)
+            self.choices[value] = button
+            button.pack(side="left",padx=(0,5))
+        self.label = tk.Label(self.frame,bg=panel,fg=fg,textvariable=self.display,
+                              wraplength=620,justify="left",anchor="w",padx=9,pady=4)
+        self.frame.bind("<Configure>", self.resize)
+
+    def resize(self, event):
+        self.label.configure(wraplength=max(1,event.width-18))
+
+    def available(self, enabled):
+        self.clear()
+        if enabled:
+            self.controls.pack(fill="x")
+        else:
+            self.controls.pack_forget()
+
+    def caption(self, ja, zh):
+        self.clear()
+        if self.mode.get() == "off":
+            return
+        self._pair = (_safe_caption(ja),_safe_caption(zh))
+        self.render()
+        if self.display.get():
+            self.timer = self.root.after(self.DISPLAY_MS,self.expire)
+
+    def render(self):
+        if self.mode.get() == "off":
+            self.clear()
+            return
+        text = caption_text(self.mode.get(),*self._pair)
+        self.display.set(text)
+        if text:
+            self.label.pack(fill="x")
+        else:
+            self.label.pack_forget()
+
+    def expire(self):
+        self.timer = None
+        self.clear()
+
+    def clear(self):
+        if self.timer is not None:
+            self.root.after_cancel(self.timer)
+            self.timer = None
+        self._pair = ("","")
+        self.display.set("")
+        self.label.pack_forget()
 
 
 class MiniWindow:
@@ -142,8 +215,7 @@ class MiniWindow:
         if mode=="off":
             self._clear_caption()
         else:
-            text={"zh":self._zh,"ja":self._ja,"both":"\n".join(x for x in (self._zh,self._ja) if x)}
-            self.display.set(text.get(mode,""))
+            self.display.set(caption_text(mode,self._ja,self._zh))
 
     def _top(self):
         self.win.attributes("-topmost",bool(self.visible and self.topmost.get()))

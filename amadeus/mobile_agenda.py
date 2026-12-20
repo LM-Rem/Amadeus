@@ -6,7 +6,7 @@ import json
 import re
 
 from .calendar_reply import render
-from .extraction import extract
+from .extraction import extract, split_reason
 from .pocket_import import unique
 
 
@@ -17,6 +17,7 @@ class Proposal:
     original: str
     due: str
     source: str
+    reason: str | None = None
 
 
 def marker(turn_id):
@@ -29,17 +30,22 @@ class Probe:
     source: str
     binding: str
     operation: str
+    candidate: str | None = None
 
 
 def parse_probe(text):
     if len(text.encode()) > 384:
         raise ValueError("Oversize agenda probe.")
     data = json.loads(text, object_pairs_hook=unique)
-    if not isinstance(data, dict) or set(data) != {"revision", "source", "binding", "operation"}:
+    required = {"revision", "source", "binding", "operation"}
+    if not isinstance(data, dict) or set(data) not in (required, required | {"candidate"}):
         raise ValueError("Invalid probe fields.")
     if type(data["revision"]) is not int or not 0 < data["revision"] < 2**63:
         raise ValueError("Invalid revision.")
-    for key, length in (("binding", 64), ("source", 64), ("operation", 32)):
+    lengths = {"binding": 64, "source": 64, "operation": 32}
+    if "candidate" in data:
+        lengths["candidate"] = 64
+    for key, length in lengths.items():
         value = data[key]
         if not isinstance(value, str) or len(value) != length or not re.fullmatch("[a-f0-9]+", value):
             raise ValueError("Invalid probe reference.")
@@ -74,7 +80,17 @@ def check(chat, probe):
     if topic in store.memory.hidden(scope):
         return "paused"
     history = store.memory.plan_history(scope, topic)
-    return "current" if history and history[0].revision == probe.revision else "changed"
+    if history and history[0].revision == probe.revision:
+        return "current"
+    # Matching names alone cannot bridge a cancellation, a new series or an archive change.
+    if (not probe.candidate or not history or not history[0].due
+            or probe.binding != binding(generation, scope, probe.revision, probe.source)
+            or not any(item.revision == probe.revision and item.due for item in history[1:])):
+        return "changed"
+    latest = history[0].revision
+    latest_source, = store.db.execute("SELECT source FROM extraction WHERE revision=?", (latest,)).fetchone()
+    expected = binding(generation, scope, latest, marker(latest_source))
+    return "successor" if probe.candidate == expected else "changed"
 
 
 def date_field(value):
@@ -87,10 +103,11 @@ def date_field(value):
 
 
 def parse(text):
-    if len(text.encode()) > 512:
+    if len(text.encode()) > 640:
         raise ValueError("Oversize calendar action.")
     data = json.loads(text,object_pairs_hook=unique)
-    if not isinstance(data,dict) or set(data) != {"key","revision","original","due","source"}:
+    required = {"key","revision","original","due","source"}
+    if not isinstance(data,dict) or set(data) not in (required, required | {"reason"}):
         raise ValueError("Incomplete calendar action.")
     key, revision = data["key"], data["revision"]
     if (not isinstance(key,str) or not re.fullmatch(r"[\w-]{1,32}",key)
@@ -102,7 +119,16 @@ def parse(text):
     source = data["source"]
     if not isinstance(source,str) or not re.fullmatch(r"[0-9a-f]{64}",source):
         raise ValueError("Missing stable calendar source marker.")
-    return Proposal(key,revision,original,due,source)
+    reason = data.get("reason")
+    if "reason" in data and not valid_reason(reason):
+        raise ValueError("Invalid calendar reason.")
+    return Proposal(key,revision,original,due,source,reason)
+
+
+def valid_reason(reason):
+    # Accept only canonical reasons that the ordinary history reader can recover verbatim.
+    return (isinstance(reason, str) and 1 <= len(reason) <= 60
+            and split_reason("改期，因为" + reason) == ("改期", reason))
 
 
 def apply(chat, request_id, draft):
@@ -116,6 +142,12 @@ def apply(chat, request_id, draft):
     scope, store = chat.provider.name, chat.store
     question = f"{draft.topic}改到{draft.due}"
     stored = f"{question}（手机离线改期，基于修订 #{draft.revision}，原为 {draft.original}）"
+    if draft.reason is not None:
+        if not valid_reason(draft.reason):
+            return "invalid"
+        stored += "，因为" + draft.reason
+        if split_reason(stored)[1] != draft.reason:
+            return "invalid"
     turn = "pocket-plan-" + request_id
     with store.db:
         store.db.execute("BEGIN IMMEDIATE")

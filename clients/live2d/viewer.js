@@ -2,7 +2,14 @@
   "use strict";
   const canvas = document.querySelector("#avatar");
   const status = document.querySelector("#state");
+  const framing = [...document.querySelectorAll("#framing button")];
   const neutral = [0, 0, 1, 0, 0, 0];
+  // Fractions of the fixed Kurisu asset's artboard. These are local crops,
+  // not character parameters, camera input, or instructions from the session.
+  const crops = Object.freeze({
+    half: {width: 0.85, height: 0.68, subjectY: 0.355, screenY: 0.45},
+    close: {width: 0.60, height: 0.46, subjectY: 0.255, screenY: 0.46},
+  });
   let pose = neutral, last = 0, shown = false;
 
   async function receive() {
@@ -28,16 +35,29 @@
     const model = await PIXI.live2d.Live2DModel.from("kurisu/amadeusV1.model3.json",
       {autoHitTest: false, autoFocus: false, autoUpdate: false});
     const original = model.getLocalBounds();
-    if (original.width < 1 || original.height < 1) throw Error("empty model");
+    if (![original.width, original.height].every(value => Number.isFinite(value) && value >= 1)) {
+      throw Error("empty model");
+    }
     model.anchor.set(0.5, 0.5);
     app.stage.addChild(model);
-    function fit() {
+    let frame = "fit";
+    function compose() {
       const width = app.screen.width, height = app.screen.height;
-      model.scale.set(Math.min(width * 0.98 / original.width, height * 0.96 / original.height));
-      model.position.set(width / 2, height * 0.51);
+      if (![width, height].every(value => Number.isFinite(value) && value > 0)) return;
+      if (frame === "fit") {
+        // Preserve the original default transform exactly.
+        model.scale.set(Math.min(width * 0.98 / original.width, height * 0.96 / original.height));
+        model.position.set(width / 2, height * 0.51);
+        return;
+      }
+      const crop = crops[frame];
+      const scale = Math.min(width * 0.98 / (original.width * crop.width),
+        height * 0.96 / (original.height * crop.height));
+      model.scale.set(scale);
+      model.position.set(width / 2, height * crop.screenY + (0.5 - crop.subjectY) * original.height * scale);
     }
-    fit();
-    app.renderer.on("resize", fit);
+    compose();
+    app.renderer.on("resize", compose);
 
     const internal = model.internalModel, core = internal.coreModel;
     const candidates = ["ParamMouthOpenY", "ParamMouthForm", "ParamEyeROpen", "ParamEyeLOpen",
@@ -50,6 +70,16 @@
       }
     }
     if (!known.has("ParamMouthOpenY")) throw Error("missing mouth parameter");
+    for (const button of framing) {
+      const mode = button.dataset.frame;
+      if (mode !== "fit" && !Object.hasOwn(crops, mode)) continue;
+      button.disabled = false;
+      button.addEventListener("click", () => {
+        frame = mode;
+        for (const item of framing) item.setAttribute("aria-pressed", String(item === button));
+        compose();
+      });
+    }
     document.body.dataset.params = [...known.keys()].join(" ");
     const set = (id, value) => {
       const range = known.get(id);

@@ -85,13 +85,19 @@ class SpeechTest(unittest.TestCase):
         def report(*args):
             receipts.append(args)
             done.set()
-        player = Speaker(report, Voice, fail)
+        faults = []
+        player = Speaker(report, Voice, fail, on_failure=faults.append)
         self.addCleanup(player.close)
         ticket = player.cancel()
         player.submit(ticket, 1, "test")
         self.assertTrue(done.wait(2))
         self.assertEqual(receipts, [(1, "unavailable")])
+        self.assertEqual(faults, [ticket])
+        self.assertEqual(player.failure_receipts(ticket), frozenset())
         self.assertFalse(player.submit(ticket, 2, "no retry"))
+        successor = player.cancel()
+        self.assertIsNone(player.failure_receipts(ticket))
+        self.assertIsNone(player.failure_receipts(successor))
 
     def test_selected_style_is_lazy(self):
         store = Store(":memory:")

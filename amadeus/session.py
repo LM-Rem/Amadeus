@@ -15,7 +15,7 @@ from .episodes import connections, entries as experience_entries
 from .persona import CARDS
 from .pictures import ask, observe, observations
 from .self_view import statements
-from .reflection import diary, generate
+from .reflection import diary, diary_source, generate
 from .threads import review_threads
 from . import followup, management, pocket_import, work_brief, work_inbox
 
@@ -173,6 +173,9 @@ class Session:
                     self.events.put(("history", chat.history()))
                 elif chat.private is not None:
                     raise Refused("私密模式不可用。")
+                elif action == "work_dates":
+                    text = work_brief.date_report(store, scope, int(chat.clock()), value)
+                    self.events.put(("work_dates", text))
                 elif action == "work_brief":
                     text = work_brief.render(store, scope, int(chat.clock()), value)
                     self.events.put(("work_brief", (value,text)))
@@ -326,6 +329,13 @@ class Session:
                     except ValueError as exc:
                         raise Refused(str(exc)) from exc
                     self.events.put(("threads", result))
+                elif action == "diary_source":
+                    try:
+                        text = diary_source(store, scope, chat.card["version"], int(chat.clock()), *value)
+                    except ValueError as exc:
+                        raise Refused(str(exc)) from exc
+                    if not stop.is_set():
+                        self.events.put(("diary_source", text))
                 elif action == "diary":
                     try:
                         result = diary(store.db, scope, chat.card["version"], int(chat.clock()), value)
@@ -423,4 +433,5 @@ class Session:
                     value = None
                 if action == "view_picture":
                     data = None
-            self.events.put(("ready", None))
+            # Attach this command's token for opt-in desktop handoff. Startup ready has no token.
+            self.events.put(("ready", stop))

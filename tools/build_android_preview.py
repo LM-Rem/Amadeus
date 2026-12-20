@@ -19,7 +19,9 @@ def run(*args):
     subprocess.run([str(a) for a in args], cwd=ROOT, check=True)
 
 
-def build(sdk, studio, linked=False, abi="arm64-v8a", pocket=False, connected=False):
+def build(sdk, studio, linked=False, abi="arm64-v8a", pocket=False, connected=False, pilot=False, single=False):
+    pilot = pilot or single
+    connected = connected or pilot
     pocket = pocket or connected
     java_bin = studio / "jbr/bin"
     java = java_bin / "java.exe"
@@ -29,8 +31,13 @@ def build(sdk, studio, linked=False, abi="arm64-v8a", pocket=False, connected=Fa
     platform = PACKAGES / "android-36/android.jar"
     cmake = PACKAGES / "cmake/bin"
     ndk = PACKAGES / "android-ndk-r28c"
-    out = BUILD / ("android-pocket-connected" if connected else "android-pocket" if pocket else "android-link" if linked else "android-preview")
+    out = BUILD / ("android-pocket-p9-single-"+abi if single else "android-pocket-p9-candidate" if pilot else "android-pocket-connected" if connected else "android-pocket" if pocket else "android-link" if linked else "android-preview")
     out.mkdir(parents=True,exist_ok=True)
+    name = ("Amadeus-Pocket-P9-Single" if single else "Amadeus-Pocket-P9-Candidate" if pilot else "Amadeus-Pocket-Connected" if connected
+            else "Amadeus-Pocket" if pocket else "Amadeus-Link" if linked else "Amadeus-Preview")
+    target = BUILD/(name + ("" if abi == "arm64-v8a" else "-x86_64") + ".apk")
+    if pilot and (target.exists() or target.is_symlink()):
+        raise FileExistsError("Candidate already exists; keep the earlier artifact unchanged")
     if pocket:
         if file_hash(BUILD/MODEL) != MODEL_HASH:
             raise ValueError("Unexpected offline model")
@@ -43,13 +50,19 @@ def build(sdk, studio, linked=False, abi="arm64-v8a", pocket=False, connected=Fa
         modules.append(APP/"link")
     if not pocket or connected:
         modules.extend([APP/"motion/src/main/java", APP/"app/src/main/java"])
+    kotlin_sources = sorted(f for module in modules for f in module.rglob("*.kt"))
+    if pilot:
+        stub = APP/"pocket/org/amadeus/pocket/PocketPilotEntry.kt"
+        kotlin_sources.remove(stub)
+        source = "pocket-p9-single" if single else "pocket-p9"
+        kotlin_sources.append(APP/source/"org/amadeus/pocket/PocketPilotEntry.kt")
     with TemporaryDirectory(dir=out) as classes:
         java_sources = sorted(f for module in modules for f in module.rglob("*.java"))
         if java_sources:
             run(java_bin / "javac.exe","--release","17","-d",classes,*java_sources)
         run(java,"-cp",kotlin/"*","org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
             "-no-stdlib","-no-reflect","-jvm-target","17","-classpath",f"{classes};{platform};{stdlib}",
-            "-d",classes,*sorted(f for module in modules for f in module.rglob("*.kt")))
+            "-d",classes,*kotlin_sources)
         run(java_bin / "jar.exe","cf",out/"app.jar","-C",classes,".")
     run(java,"-cp",tools/"lib/d8.jar","com.android.tools.r8.D8","--min-api","30",
         "--lib",platform,"--output",out,out/"app.jar",stdlib)
@@ -78,6 +91,15 @@ def build(sdk, studio, linked=False, abi="arm64-v8a", pocket=False, connected=Fa
             f"{{{android}}}exported":"false",
             f"{{{android}}}label":"Amadeus · 联机"})
         manifest.getroot().insert(0,ET.Element("uses-permission",{f"{{{android}}}name":"android.permission.INTERNET"}))
+    if pilot:
+        manifest.getroot().set("package","org.amadeus.pocket.p9candidate")
+        manifest.find("application").set(f"{{{android}}}label",
+            "Amadeus · Pocket 单回包试点" if single else "Amadeus · Pocket 试点候选")
+        queries = ET.Element("queries")
+        reviewed = ("org.amadeus.p9tlsprivate", "org.amadeus.p9enroll", "org.amadeus.p9enroll.qcompat") if single else ("org.amadeus.p9tlsprivate",)
+        for package in reviewed:
+            ET.SubElement(queries, "package", {f"{{{android}}}name": package})
+        manifest.getroot().insert(1, queries)
     if linked:
         manifest.getroot().set("package","org.amadeus.link")
         permission = ET.Element("uses-permission", {f"{{{android}}}name":"android.permission.INTERNET"})
@@ -88,7 +110,7 @@ def build(sdk, studio, linked=False, abi="arm64-v8a", pocket=False, connected=Fa
     manifest.write(out/"AndroidManifest.xml",encoding="utf-8",xml_declaration=True)
     raw = out/"raw.apk"
     run(tools/"aapt2.exe","link","-o",raw,"-I",platform,"--manifest",out/"AndroidManifest.xml",
-        "--min-sdk-version","30","--target-sdk-version","36","--version-code","1",
+        "--min-sdk-version","30","--target-sdk-version","36","--version-code","2" if single else "1",
         "--version-name","0.1-preview")
     arch = "aarch64" if abi == "arm64-v8a" else "x86_64"
     runtime = ndk/f"toolchains/llvm/prebuilt/windows-x86_64/sysroot/usr/lib/{arch}-linux-android/libc++_shared.so"
@@ -107,17 +129,43 @@ def build(sdk, studio, linked=False, abi="arm64-v8a", pocket=False, connected=Fa
         for lib in [*libraries,runtime]:
             apk.write(lib,f"lib/{abi}/"+lib.name)
     run(tools/"zipalign.exe","-f","-P","16","4",raw,out/"aligned.apk")
-    key = (BUILD/"android-pocket" if connected else out)/"debug.keystore"
+    key = (BUILD/"android-pocket-p9-candidate" if single else BUILD/"android-pocket" if connected and not pilot else out)/"debug.keystore"
+    if single and not key.is_file():
+        raise FileNotFoundError("Use the prior independent Pocket candidate signer; do not regenerate")
     key.parent.mkdir(exist_ok=True)
     if not key.exists():
         run(java_bin/"keytool.exe","-genkeypair","-keystore",key,"-alias","androiddebugkey",
             "-storepass","android","-keypass","android","-keyalg","RSA","-keysize","2048",
             "-validity","3650","-dname","CN=Android Debug,O=Android,C=US")
-    name = "Amadeus-Pocket-Connected" if connected else "Amadeus-Pocket" if pocket else "Amadeus-Link" if linked else "Amadeus-Preview"
-    target = BUILD/(name + ("" if abi == "arm64-v8a" else "-x86_64") + ".apk")
-    run(java,"-jar",tools/"lib/apksigner.jar","sign","--ks",key,"--ks-pass","pass:android",
-        "--out",target,out/"aligned.apk")
-    inspect(target,sdk,java,linked,abi,pocket,connected)
+    if pilot:
+        # Keep partially built candidates out of the user's retrieval path.
+        import os
+        with TemporaryDirectory(dir=out) as stage:
+            signed = Path(stage)/target.name
+            run(java,"-jar",tools/"lib/apksigner.jar","sign","--ks",key,"--ks-pass","pass:android",
+                "--v4-signing-enabled","false","--out",signed,out/"aligned.apk")
+            inspect(signed,sdk,java,linked,abi,pocket,connected,pilot,single)
+            if single:
+                prior = BUILD/("Amadeus-Pocket-P9-Candidate" + ("" if abi == "arm64-v8a" else "-x86_64") + ".apk")
+                digest = (
+                    "b3d8422bf4edad5ac1e7221091262804db863d0f62a0530b2cf543ead85636d5" if abi=="arm64-v8a"
+                    else "e21850387da5266716cbc3e672af06b785faba924c9b01555fa786303c13bc0e")
+                if file_hash(prior)!=digest:
+                    raise ValueError("Prior Pocket candidate byte hash mismatch")
+                def signer(file):
+                    output=subprocess.check_output([java,"-jar",tools/"lib/apksigner.jar","verify","--print-certs",file])
+                    found=[x for x in output.splitlines() if x.startswith(b"Signer #1 certificate SHA-256 digest: ")]
+                    if len(found)!=1:
+                        raise ValueError("A single candidate signer is required")
+                    return found[0]
+                if signer(signed)!=signer(prior):
+                    raise ValueError("Candidate update signer changed")
+            os.link(signed,target)
+        print("Installed candidate path:",target)
+    else:
+        run(java,"-jar",tools/"lib/apksigner.jar","sign","--ks",key,"--ks-pass","pass:android",
+            "--out",target,out/"aligned.apk")
+        inspect(target,sdk,java,linked,abi,pocket,connected)
 
 
 if __name__ == "__main__":
@@ -126,8 +174,10 @@ if __name__ == "__main__":
     variant.add_argument("--link",action="store_true")
     variant.add_argument("--pocket",action="store_true")
     variant.add_argument("--pocket-connected",action="store_true")
+    variant.add_argument("--pocket-p9-candidate",action="store_true")
+    variant.add_argument("--pocket-p9-single",action="store_true")
     parser.add_argument("--abi",choices=("arm64-v8a","x86_64"),default="arm64-v8a")
     parser.add_argument("--sdk",type=Path,required=True)
     parser.add_argument("--studio",type=Path,required=True)
     args = parser.parse_args()
-    build(args.sdk.resolve(),args.studio.resolve(),args.link,args.abi,args.pocket,args.pocket_connected)
+    build(args.sdk.resolve(),args.studio.resolve(),args.link,args.abi,args.pocket,args.pocket_connected,args.pocket_p9_candidate,args.pocket_p9_single)

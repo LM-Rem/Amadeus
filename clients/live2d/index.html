@@ -3,10 +3,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Amadeus · Live2D</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="viewer.css">
 <main><canvas id="avatar" aria-label="Amadeus 角色"></canvas></main>
 <header>AMADEUS <small>LIVE2D · 本机</small></header>
 <output id="state" aria-live="polite">正在加载本机角色…</output>
+<div id="framing" role="group" aria-label="角色构图">
+  <button type="button" data-frame="fit" aria-pressed="true" disabled>适应素材</button>
+  <button type="button" data-frame="half" aria-pressed="false" disabled>半身</button>
+  <button type="button" data-frame="close" aria-pressed="false" disabled>近景</button>
+</div>
 <script defer src="vendor/pixi.min.js"></script>
 <script defer src="vendor/live2dcubismcore.min.js"></script>
 <script defer src="runtime-config.js"></script>

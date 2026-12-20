@@ -119,6 +119,7 @@ class PocketActivity : Activity() {
     private lateinit var review: Button
     private var reviewDialog:AlertDialog? = null
     private var linkedChat: Button? = null
+    private var pilotEntry: Button? = null
     private var sharing = false
     private lateinit var sharedAgenda: TextView
     private var foreground = false
@@ -232,6 +233,15 @@ class PocketActivity : Activity() {
             body.addView(sharedAgenda)
             sharedAgenda.visibility = View.GONE
         }
+        if (PocketPilotEntry.BUILT) {
+            pilotEntry = Button(this).apply {
+                text = "私域试点（仅合成）"
+                setOnClickListener {
+                    PocketPilotEntry.open(this@PocketActivity, ::canOpenPilot) { sync.stop() }
+                }
+                row().addView(this)
+            }
+        }
         status = label("正在准备离线模型…",13f,0xffbac3cc.toInt())
         body.addView(status)
         history = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -283,6 +293,10 @@ class PocketActivity : Activity() {
         connection.isEnabled = !privateMode && !unreadable
         draftButton.isEnabled = !privateMode && !unreadable
         linkedChat?.isEnabled = !privateMode && !unreadable && job == 0L && pendingExport == null
+        pilotEntry?.apply {
+            visibility = if (privateMode) View.GONE else View.VISIBLE
+            isEnabled = canOpenPilot()
+        }
         export.isEnabled = canExport() && pendingExport == null
         status.text = when {
             unreadable -> "记录无法读取，已阻止覆盖。可切换私密或清空"
@@ -293,6 +307,8 @@ class PocketActivity : Activity() {
             else -> "离线 · 仅在手机加密保留最近 30 轮"
         }
     }
+
+    private fun canOpenPilot() = foreground && !privateMode && !unreadable && job == 0L && pendingExport == null
 
     private fun reviewRemoved() {
         if (!foreground || privateMode || !sharing || unreadable) return
@@ -517,6 +533,7 @@ class PocketActivity : Activity() {
     override fun onResume() {
         super.onResume()
         foreground = true
+        pilotEntry?.isEnabled = canOpenPilot()
     }
 
     override fun onDestroy() {

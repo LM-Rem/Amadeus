@@ -16,13 +16,20 @@ import javax.crypto.spec.GCMParameterSpec
 internal data class AgendaItem(val key:String,val revision:Long,val original:String,val marker:String?,
                                val binding:String?=null)
 internal data class AgendaDraft(val source:AgendaItem,val due:String,val id:String,val sent:Boolean=false,
-                                val blocked:Boolean=false) {
-    init { require(source.marker?.matches(Regex("[0-9a-f]{64}")) == true) }
+                                val blocked:Boolean=false,val reason:String?=null) {
+    init {
+        require(reason==null || validReason(reason))
+        require(source.marker?.matches(Regex("[0-9a-f]{64}")) == true) }
     fun payload()=JSONObject().put("key",source.key).put("revision",source.revision)
         .put("original",source.original).put("due",due).put("source",source.marker)
+        .apply { reason?.let { put("reason",it) } }
     fun probe()=JSONObject().put("revision",source.revision).put("source",source.marker)
         .put("binding",requireNotNull(source.binding)).put("operation",id)
     companion object {
+        fun validReason(text:String) = text.isNotBlank() && text==text.trim() &&
+            java.text.Normalizer.isNormalized(text,java.text.Normalizer.Form.NFKC) &&
+            text.matches(Regex("""[\p{L}\p{N}_ -]{1,60}""")) &&
+            !Regex("如果|假如|可能|也许|要是|是不是|不确定|好像|据说").containsMatchIn(text)
         fun new(source:AgendaItem)=AgendaDraft(source,source.original,UUID.randomUUID().toString().replace("-",""))
         fun date(text:String):String? = runCatching {
             text.takeIf { it.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")) }
@@ -66,7 +73,8 @@ internal class AgendaDraftStore(dir:File) {
         val row=JSONObject(String(cipher.doFinal(data,12,data.size-12),Charsets.UTF_8))
         val binding=row.optString("binding").takeIf { it.matches(Regex("[0-9a-f]{64}")) }
         return AgendaDraft(AgendaItem(row.getString("key"),row.getLong("revision"),row.getString("original"),row.getString("source"),binding),
-            row.getString("due"),row.getString("id"),row.getBoolean("sent"),row.getBoolean("blocked"))
+            row.getString("due"),row.getString("id"),row.getBoolean("sent"),row.getBoolean("blocked"),
+            if(row.has("reason")) row.get("reason") as String else null)
     }
     fun save(draft:AgendaDraft) {
         val cipher=Cipher.getInstance("AES/GCM/NoPadding")

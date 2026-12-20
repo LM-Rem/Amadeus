@@ -244,12 +244,19 @@ class LinkActivity : MainActivity() {
                 choice = AlertDialog.Builder(this).setTitle("选择要核对的电脑安排")
                     .setItems(plans.map { it.second }.toTypedArray()) { _, index ->
                         if (client !== peer || version != base) return@setItems
-                        val question = plans[index].first + "原定哪天，现在呢？"
-                        choice = AlertDialog.Builder(this).setTitle("向电脑核对日期")
-                            .setMessage("$question\n将作为普通对话保存在电脑。")
+                        val topic = plans[index].first
+                        val questions = arrayOf(
+                            "${topic}原定哪天，现在呢？",
+                            "${topic}改了几次？",
+                            "${topic}改了几次，分别为什么？"
+                        )
+                        var selected = 0
+                        choice = AlertDialog.Builder(this).setTitle("核对日程 · 发送后保存在电脑普通对话")
+                            .setSingleChoiceItems(questions, selected) { _, position -> selected = position }
                             .setNegativeButton("取消",null)
                             .setPositiveButton("发送问题") { _, _ ->
-                                if (client === peer && version == base && draft.text.isEmpty()) submit(question)
+                                if (client === peer && version == base && draft.text.isEmpty() && dates.isEnabled)
+                                    submit(questions[selected])
                             }.create().secureShow()
                     }.setNegativeButton("取消",null).create().secureShow()
             }

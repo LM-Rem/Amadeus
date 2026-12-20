@@ -20,7 +20,7 @@ X64 = BASE / "build/Amadeus-Pocket-Connected-x86_64.apk"
 DEFAULT_SDK = Path(r"D:\Code\AndroidSDK")
 DEFAULT_JAVA = Path(r"D:\Code\Android Studio\jbr\bin\java.exe")
 OLD = "0.1.0-preview.93"
-NEW = "0.1.0-preview.95"
+NEW = "0.1.0-preview.99"
 UNVERIFIED = (
     "实体 ARM64 手机、物理 USB/蓝牙和实际端到端听感",
     "电脑真正关机后的移动网络独立同步、生产主节点、TLS 和账号授权",
@@ -28,7 +28,7 @@ UNVERIFIED = (
     "真实资料、跨设备备份恢复和跨机部署",
 )
 STORY_SOURCES = tuple("amadeus/" + name + ".py" for name in (
-    "archive", "cognition", "core", "mobile_agenda", "phone", "phone_memory",
+    "archive", "calendar_reply", "cognition", "core", "extraction", "mobile_agenda", "phone", "phone_memory",
     "pocket_import", "recovery", "reflection", "review", "session", "timeline",
     "work_brief", "work_inbox", "playback", "speech",
 ))
@@ -207,9 +207,13 @@ def actual_pocket_story(opts, expected_apk):
     check_apk()
     adb = path_check(Path(opts.sdk)/"platform-tools/adb.exe", ".exe")
     output = run_story_tool([sys.executable,"-B","-X","utf8","-u","-m","research.clients.pocket_story_gate",
-                       "--adb",adb,"--port",opts.adb_port,"--serial",opts.serial], 360)
+                       "--adb",adb,"--port",opts.adb_port,"--serial",opts.serial], 480)
     proof = next((line for line in reversed(output.splitlines())
                   if line.startswith("Actual Android/Windows journey ") and "same-store DPAPI" in line), None)
+    if "Offline reason survived restart; only confirmed plan sent it" not in output:
+        raise GateFailure("未收到离线改期原因经确认才发送的证据。")
+    if "Pocket change count, latest reason, stale dialog removal and muted playback cleared" not in output:
+        raise GateFailure("未收到手机改期次数、原因与暂停清屏证据。")
     if not proof:
         raise GateFailure("未收到实际跨端接续且同库恢复的完成证据。")
     check_apk()

@@ -8,6 +8,47 @@
 
 |记录|分支|执行方|范围|
 |---|---|---|---|
+|[2026-12-20 · Live2D 角色窗构图切换](2026-12-20-91-live2d-framing.md)|feat/plan-history|Dot 子代理|适应素材、半身、近景与单窗边界|
+|[2026-12-20 · Windows .102 对话恢复候选](2026-12-20-90-windows-recovery-candidate.md)|feat/plan-history|Dot 子代理|角色与朗读恢复、本地自检和回退|
+|[2026-12-20 · 固定声失败后重试朗读](2026-12-20-89-fixed-voice-retry.md)|feat/plan-history|Dot 子代理|故障实票、完整轮日语与手动重试|
+|[2026-12-20 · 聊天中恢复 Live2D 角色](2026-12-20-88-live2d-in-place-retry.md)|feat/plan-history|Dot 子代理|浏览器或素材故障后保留会话重试角色|
+|[2026-12-20 · Windows .101 无设备语音候选](2026-12-20-87-windows-voice-candidate.md)|feat/plan-history|Dot 子代理|鼠标键盘插话交付、离线验收及回退|
+|[2026-12-20 · Windows 键盘按住说话](2026-12-20-86-desktop-keyboard-hold.md)|feat/plan-history|Dot 子代理|主窗键盘暂态授权与草稿|
+|[2026-12-20 · Windows 按住打断后说话](2026-12-20-85-desktop-hold-interrupt.md)|feat/plan-history|Dot 子代理|按住插话、播放止稳、无补录|
+|[2026-12-20 · Windows 桌面对话候选](2026-12-20-84-windows-conversation-candidate.md)|feat/plan-history|Dot 子代理|独立安装、打断字幕与回退|
+|[2026-12-20 · Windows 本机对话字幕](2026-12-20-83-desktop-live-caption.md)|feat/plan-history|Dot 子代理|主窗即时显示与私密隔离|
+|[2026-12-20 · Windows 明确打断后发送新一句](2026-12-20-82-desktop-text-interruption.md)|feat/plan-history|Dot 子代理|本机文本插话、旧轮确认和草稿隔离|
+|[2026-12-20 · Pocket 显式单回包试点入口](2026-12-20-81-pocket-single-pilot-entry.md)|feat/plan-history|Dot 子代理|独立候选、显式单回包和既有兼容入口|
+|[2026-12-20 · P9 Windows 离线设备管理](2026-12-20-80-p9-windows-device-manager.md)|feat/plan-history|Dot 子代理|窗口注册、挂失、换机与公开回包|
+|[2026-12-20 · P9 P30 备用机换机现场准备](2026-12-20-79-p9-p30-replacement-field.md)|feat/plan-history|Dot 子代理|P30 公共申请和独立 v3 合成试点离线准备|
+|[2026-12-20 · P9 Android 10 备用机兼容候选](2026-12-20-78-p9-android10-device.md)|feat/plan-history|Dot 子代理|APK 解析定位、独立兼容核验|
+|[2026-12-20 · P9 服务端独立撤销丢失手机](2026-12-20-77-p9-device-revocation.md)|feat/plan-history|Dot 子代理|离线授权撤销、保留电脑与资料恢复边界|
+|[2026-12-20 · P9 原位设备单回包真机 Wi-Fi 验收](2026-12-20-76-p9-private-device-wifi.md)|feat/plan-history|Dot 子代理|实体 Android 原位密钥、同 Wi-Fi 合成改期与撤回|
+|[2026-12-20 · P9 原位密钥单回包进入受限私域](2026-12-20-75-p9-private-device-bundle.md)|feat/plan-history|Dot 子代理|独立私域设备候选、隔离验收和可执行准备|
+|[2026-12-20 · P9 单文件批准回包](2026-12-20-74-p9-approval-bundle.md)|feat/plan-history|Dot 子代理|公开材料一次选入、独立信任锚与回环核验|
+|[2026-12-20 · P9 手机原位密钥接入合成 mTLS](2026-12-20-73-p9-keystore-mtls.md)|feat/plan-history|Dot 子代理|同 UID 接入、具名回环、合成读改撤|
+|[2026-12-20 · P9 手机原位密钥配对前置](2026-12-20-72-p9-device-key-enrollment.md)|feat/plan-history|Dot 子代理|Android Keystore、离线人工签发与证书导入|
+|[2026-12-20 · Pocket 私域试点前置入口](2026-12-20-71-pocket-private-pilot-entry.md)|feat/plan-history|Dot 子代理|独立候选、明确进入与沙箱隔离|
+|[2026-12-20 · P9 私域 Android 选档与现场故障定位](2026-12-20-70-p9-private-selection-recovery.md)|feat/plan-history|Dot 子代理|同 Wi-Fi 只读定位、独立 APK 安全选档恢复|
+|[2026-12-20 · P9 私域合成试点成对候选](2026-12-20-69-p9-private-trial-candidate.md)|feat/plan-history|Dot 子代理|非 127 专用服务与 Android 候选、隔离集成|
+|[2026-12-20 · P9 Android 具名 profile 候选](2026-12-20-68-p9-android-named-profile.md)|feat/plan-history|Dot 子代理|独立真 APK：导入 profile、核对角色并合成改期|
+|[2026-12-20 · P9 具名端点验收前置](2026-12-20-67-p9-named-endpoint.md)|feat/plan-history|Dot 子代理|回环具名 mTLS、账本与手机角色验收|
+|[2026-12-20 · Windows 本地候选收口](2026-12-20-66-windows-local-candidate.md)|feat/plan-history|Dot 子代理|独立 Windows .99 安装、启动、回退与交付|
+|[2026-12-20 · P9 手机改期包与 Linux 运维](2026-12-20-65-p9-editor-ops.md)|feat/plan-history|Dot 子代理|独立编辑运维、隔离回退与真 APK 成品验收|
+|[2026-12-20 · P9 手机改期服务可移交工件](2026-12-20-64-p9-editor-bundle.md)|feat/plan-history|Dot 子代理|独立 Linux/Windows 合成编辑服务工件|
+|[2026-12-20 · Pocket 改期冲突核对](2026-12-20-63-pocket-conflict.md)|feat/plan-history|Codex|修订核对与重新起草|
+|[2026-12-20 · Pocket 离线改期原因](2026-12-20-62-pocket-reason.md)|feat/plan-history|Codex|草稿原因、来源、撤回恢复|
+|[2026-12-20 · Pocket 日程与改期历史](2026-12-20-61-pocket-dates.md)|feat/plan-history|Codex|联机问答、来源与撤回|
+|[2026-12-20 · P9 历史回执与账本隔离](2026-12-20-60-ledger.md)|feat/plan-history|Codex|跨账本拦截、后续写入、快照与撤回|
+|[2026-12-20 · P9 改期回执恢复](2026-12-20-59-receipt.md)|feat/plan-history|Codex|断线核对与原定日|
+|[2026-12-20 · P9 手机独立改期](2026-12-20-58-mobile-edit.md)|feat/plan-history|Codex|受限合成改期与重连|
+|[2026-12-20 · P9 跨端合成日程改期与撤回](2026-12-20-57-p9-tls-agenda.md)|feat/plan-history|Dot 子代理|Windows 显式改期和撤回、Android 只读同步|
+|[2026-12-20 · P9 Linux 试点运维交付](2026-12-20-56-p9-linux-ops.md)|feat/plan-history|Dot 子代理|独立 Linux 运维包、隔离生命周期与复建|
+|[2026-12-20 · Android TLS 试点客户端](2026-12-20-55-p9-android-tls.md)|feat/plan-history|Dot 子代理|P9 独立真 App、显式 mTLS 与撤销重连|
+|[2026-12-20 · P9 独立 TLS 试点包](2026-12-20-54-p9-tls-pilot.md)|feat/plan-history|Dot 子代理|P9 独立回环部署工件、TLS 与故障复建|
+|[2026-12-20 · Windows 聊天窗布局恢复](2026-12-20-53-window-layout.md)|feat/plan-history|Dot 子代理|P6 主窗口显式布局恢复与防掉屏|
+|[2026-12-20 · 真机与云试点前置门槛](2026-12-20-52-field-readiness.md)|feat/plan-history|Dot 子代理|P9–P11 后续准备及本机独立能力|
+|[2026-12-20 · README 重写与首验故事闭环](2026-12-20-51-readme-first-story.md)|feat/plan-history|Dot 子代理|项目介绍、跨端本地验收|
 |[2026-12-20 · Pocket 撤回日程草稿的重连短回路](2026-12-20-50-pocket-draft-revoke.md)|feat/plan-history|Dot 子代理|Q33/Q50 已撤销草稿、未撤销草稿与重连核验|
 |[2026-12-20 · 首验故事的语音打断与接续](2026-12-20-49-voice-resume-story.md)|feat/plan-history|Dot 子代理|P4/P10 三句语音打断、跨端接续及整链恢复|
 |[2026-12-20 · 首验故事本机接续与交付关卡](2026-12-20-48-first-story-gate.md)|feat/plan-history|Dot 子代理|首验接续、P11 成品资格与恢复|

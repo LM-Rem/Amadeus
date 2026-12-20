@@ -1,6 +1,7 @@
 import json
 import os
 from datetime import datetime
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, skipUnless
@@ -33,10 +34,19 @@ class ProposalTests(TestCase):
     def test_probe_cannot_carry_draft_or_text(self):
         fields = dict(source="e"*64, binding="f"*64, revision=1, operation=RID)
         self.assertEqual(parse_probe(json.dumps(fields)), Probe(**fields))
-        for change in ({"revision": True}, {"due":"2026-12-23"}, {"key":"面试"},
+        for change in ({"reason":"考官出差"}, {"revision": True}, {"due":"2026-12-23"}, {"key":"面试"},
                        {"binding":""}, {"source":123}, {"operation":"not-a-reference"}):
             with self.assertRaises(ValueError):
                 parse_probe(json.dumps({**fields, **change}))
+
+    def test_optional_reason_is_round_trippable_or_rejected(self):
+        data = dict(key="面试", revision=1, original="2026-12-18", due="2026-12-21", source="a"*64)
+        for reason in ("考官出差", "Room B-1", "あ"*60):
+            self.assertEqual(parse(json.dumps(dict(data,reason=reason),ensure_ascii=False)).reason, reason)
+        for reason in (None, 1, True, [], " ", "", "可能下雨", "出差，取消", "x"*61,
+                       "改期\n", " 改期", "Ａ", "冲突。", "会议\t改期"):
+            with self.subTest(reason=reason), self.assertRaises(ValueError):
+                parse(json.dumps(dict(data,reason=reason)))
 
     def test_exact_json_and_date(self):
         data = {"key":"面试","revision":1,"original":"2026-12-18","due":"2026-12-21","source":"a"*64}
@@ -51,6 +61,64 @@ class ProposalTests(TestCase):
 
 @skipUnless(os.name=="nt","Windows current-user backup")
 class MobileAgendaTests(TestCase):
+    def test_reason_bound_to_operation_and_source_across_restart(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder)/"agenda.sqlite"
+            with cli_store(path) as store:
+                store.archive.export()
+                chat = Chat(store, Mock(0), "dual", clock=lambda:THU)
+                send(chat,"周五有面试")
+                first, = store.memory.agenda("mock",THU)
+                draft = Proposal(first.key,first.revision,first.due,"2026-12-21",basis(store,first),"考官出差")
+                chat.toggle_private()
+                self.assertEqual(apply(chat,RID,draft),"locked")
+                chat.toggle_private()
+                self.assertEqual(apply(chat,RID,replace(draft,reason="据说出差")),"invalid")
+                self.assertEqual(apply(chat,RID,draft),"applied")
+                store.archive.export()
+            with cli_store(path) as store:
+                chat = Chat(store, Mock(0), "dual", clock=lambda:THU)
+                self.assertEqual(apply(chat,RID,draft),"duplicate")
+                for other in (None, "场地冲突"):
+                    self.assertEqual(apply(chat,RID,replace(draft,reason=other)),"conflict")
+                current, original = store.memory.plan_history("mock","面试")
+                self.assertIsNone(store.memory.plan_reason("mock",original.revision))
+                self.assertEqual(store.memory.plan_reason("mock",current.revision),"考官出差")
+                answer = send(chat,"面试改了几次，分别为什么？")
+                self.assertIn("改期有1次",answer)
+                self.assertIn("考官出差",answer)
+                store.memory.mute("mock","面试",True)
+                self.assertIsNone(store.memory.plan_reason("mock",current.revision))
+                store.memory.mute("mock","面试",False)
+                store.memory.forget("mock","面试")
+            path.rename(path.with_suffix(".old"))
+            with cli_store(path,recover=True) as store:
+                self.assertIsNone(store.memory.plan_reason("mock",current.revision))
+                self.assertFalse(store.db.execute("SELECT 1 FROM turns WHERE question LIKE '%考官出差%' "
+                                                  "OR answer LIKE '%考官出差%'").fetchone())
+
+    def test_multiple_mobile_changes_keep_reasons_with_the_right_meeting(self):
+        with TemporaryDirectory() as folder:
+            with cli_store(Path(folder)/"agenda.sqlite") as store:
+                store.archive.export()
+                chat = Chat(store, Mock(0), "dual", clock=lambda:THU)
+                send(chat,"明天有「蓝」会议")
+                send(chat,"明天有「绿」会议")
+                for index, (label, due, reason) in enumerate((
+                        ("蓝","2026-12-21","会场维修"),
+                        ("绿","2026-12-21","航班延误"),
+                        ("蓝","2026-12-22","资料补充")), 1):
+                    item = store.memory.plan_history("mock","会议-"+label)[0]
+                    draft = Proposal(item.key,item.revision,item.due,due,basis(store,item),reason)
+                    self.assertEqual(apply(chat,f"{index:032x}",draft),"applied")
+                answer = send(chat,"「蓝」会议每次为什么改期？")
+                self.assertIn("改期有2次",answer)
+                self.assertLess(answer.index("会场维修"),answer.index("资料补充"))
+                self.assertNotIn("航班延误",answer)
+                store.memory.forget("mock","会议-蓝")
+                self.assertIn("航班延误",send(chat,"「绿」の会議はなぜ延期されたの？"))
+                self.assertFalse(store.memory.plan_history("mock","会议-蓝"))
+
     def test_friday_hold_invalidated_before_friday_by_phone_and_recovery(self):
         with TemporaryDirectory() as folder:
             path = Path(folder)/"story.sqlite"

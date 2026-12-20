@@ -53,8 +53,10 @@ class SilentPreview:
 
 class Speaker:
     """One producer per console. A new turn invalidates every older ticket."""
-    def __init__(self, notify, factory=JapaneseVoice, sink=output, *, warmup=False, segment=False, chunk_size=240):
+    def __init__(self, notify, factory=JapaneseVoice, sink=output, *, warmup=False, segment=False, chunk_size=240,
+                 on_failure=None):
         self.notify, self.factory, self.sink = notify, factory, sink
+        self.on_failure = on_failure
         self.warmup = warmup
         self.segment = segment
         if not 40 <= chunk_size <= 240:
@@ -67,6 +69,7 @@ class Speaker:
         self.preview = None
         self.ticket = Event()
         self.drained = set()
+        self.failed_ticket = None
         self.output_active = False
         self._voice_stage = "starting" if warmup else "idle"
         self._device_stage = "untested"
@@ -101,6 +104,7 @@ class Speaker:
             self.discard_preview(self.ticket)
             self.ticket = Event()
             self.drained.clear()
+            self.failed_ticket = None
             return self.ticket
 
     def cancel_report(self, ticket, *, include_stopped=False):
@@ -114,6 +118,18 @@ class Speaker:
         """A stopped producer retains its receipts until the ticket is replaced."""
         with self.condition:
             return frozenset(self.drained) if ticket is self.ticket else frozenset()
+
+    def failure_receipts(self, ticket):
+        """Receipts for a ticket stopped by an actual failure, not by cancellation."""
+        with self.condition:
+            if ticket is None or ticket is not self.ticket or ticket is not self.failed_ticket:
+                return None
+            return frozenset(self.drained)
+
+    def output_idle(self, ticket=None):
+        """Non-blocking acknowledgement that no output sink still owns the device."""
+        with self.condition:
+            return (ticket is None or ticket is self.ticket) and not self.output_active
 
     def stop_and_wait(self, ticket, timeout):
         """Invalidate this producer and wait for the output sink to return."""
@@ -239,7 +255,21 @@ class Speaker:
                                     samples = draft.samples
                                 self.discard_preview(ticket)
                         if samples is None:
-                            samples = interruptible(text, ticket) if interruptible else voice.generate(text)
+                            try:
+                                samples = interruptible(text, ticket) if interruptible else voice.generate(text)
+                            except Exception:
+                                # A later, explicit plan may reinitialize the same voice;
+                                # leave a healthy engine intact on an output-device fault.
+                                if not ticket.is_set():
+                                    prior, voice = voice, None
+                                    self._voice_status("failed")
+                                    close = getattr(prior,"close",None)
+                                    if close:
+                                        try:
+                                            close()
+                                        except Exception:
+                                            pass
+                                raise
                         with self.condition:
                             if ticket.is_set():
                                 break
@@ -265,7 +295,10 @@ class Speaker:
                     if not ticket.is_set():
                         if status == "unavailable":
                             self.pending.clear()
+                            self.failed_ticket = ticket
                             ticket.set()
+                            if self.on_failure:
+                                self.on_failure(ticket)
                         else:
                             self.drained.add(index)
                         self.notify(index, status)

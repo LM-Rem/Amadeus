@@ -32,6 +32,54 @@ if Path.cwd().name != root.name or Path(os.environ["APPDATA"]) != root:
 op, marker = sys.argv[2:4]
 db_path = root / "Amadeus/p1.sqlite3"
 expected = ("合成预览" + marker + "原稿", "合成预览" + marker + "更新")
+if op == "dates":
+    from tempfile import TemporaryDirectory
+    import tkinter as tk
+    from time import monotonic, sleep
+    from amadeus.desktop import Window
+    from amadeus.session import Session
+    with TemporaryDirectory(dir=root) as work:
+        path = Path(work)/"schedule.sqlite"
+        with cli_store(path) as store:
+            chat = Chat(store, Mock(0), "dual")
+            for message in ("明天有面试", "面试改到后天，因为考官出差", "面试改了几次，分别为什么？"):
+                output = []
+                if chat.send(message, output.append) != "done":
+                    raise RuntimeError("calendar fixture not delivered")
+            if not all(part in "".join(output) for part in ("改期有1次", "考官出差")):
+                raise RuntimeError("missing calendar evidence")
+        ui = tk.Tk()
+        ui.withdraw()
+        session = Session(path, Mock(0))
+        window = Window(ui, session)
+        def wait(check):
+            deadline = monotonic()+6
+            while monotonic() < deadline:
+                ui.update()
+                if not window.busy and check():
+                    return
+                sleep(.01)
+            raise RuntimeError("installed work sidebar timed out")
+        try:
+            wait(lambda: True)
+            window.toggle_work()
+            wait(lambda: window.work is not None)
+            button, = [b for b in window.work.cards.winfo_children() if isinstance(b, tk.Button)
+                       and b["text"] == "核对日期与改期原因"]
+            button.invoke()
+            wait(lambda: window.work_source is not None)
+            dialog = window.work_source
+            report, = [w.get("1.0", "end") for w in dialog.winfo_children() if isinstance(w, tk.Text)]
+            if not all(part in report for part in ("最早可核对日期", "考官出差", "当前日期")):
+                raise RuntimeError("installed work report incomplete")
+            window.start("private")
+            wait(lambda: window.private and not dialog.winfo_exists())
+        finally:
+            window.close()
+            window.speaker.close()
+            session.worker.join(5)
+    print(json.dumps({"calendar": True, "sidebar": True, "private_close": True}))
+    raise SystemExit(0)
 if op == "seed":
     if db_path.exists():
         raise SystemExit("profile was not empty")
@@ -65,7 +113,7 @@ def _parse(stdout):
     return json.loads(lines[-1])
 
 
-def run(manager, before, after):
+def run(manager, before, after, *, dates=False):
     if os.name != "nt":
         raise RuntimeError("this probe requires Windows DPAPI")
     package = (manager.absolute(), before.absolute(), after.absolute())
@@ -134,6 +182,7 @@ def run(manager, before, after):
         active = make_visible(new)
         if (active / db_name).exists() or sha256((prior / db_name).read_bytes()).hexdigest() != prior_hash:
             raise RuntimeError("activating the next release touched the previous profile")
+        date_result = fixture(new, "dates", "日程") if dates else None
         after_result = fixture(new, "seed", "乙")
         after_hash = sha256((active / db_name).read_bytes()).hexdigest()
         if before_result["digest"] == after_result["digest"]:
@@ -146,7 +195,7 @@ def run(manager, before, after):
                 sha256((active / db_name).read_bytes()).hexdigest() != after_hash or
                 sha256(sentinel.read_bytes()).hexdigest() != initial):
             raise RuntimeError("rollback/recovery changed another profile or lost a turn")
-        return {"versions": [old, new, old], "installed_tk_smoke": 3,
+        return {**({"installed_dates": date_result} if dates else {}), "versions": [old, new, old], "installed_tk_smoke": 3,
                 "separate_dpapi_profiles": True, "older_archive_replayed": True,
                 "older_fixture_turns": restored["fixture_turns"], "ordinary_fixture_untouched": True}
 
@@ -156,8 +205,9 @@ def main():
     parser.add_argument("--manager", type=Path, required=True)
     parser.add_argument("--before", type=Path, required=True)
     parser.add_argument("--after", type=Path, required=True)
+    parser.add_argument("--dates", action="store_true", help="Check installed calendar and Tk work sidebar")
     opts = parser.parse_args()
-    print(json.dumps(run(opts.manager, opts.before, opts.after)))
+    print(json.dumps(run(opts.manager, opts.before, opts.after, dates=opts.dates)))
     return 0
 
 

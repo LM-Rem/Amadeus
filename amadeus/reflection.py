@@ -20,6 +20,7 @@ class Source:
     kind: str
     label: str
     excerpt: str
+    turn_id: str
 
 
 @dataclass(frozen=True)
@@ -82,7 +83,7 @@ def diary(db, scope, version, now, anchor=None):
     except (ValueError, OverflowError, OSError) as exc:
         raise ValueError("日期格式为 YYYY-MM-DD。") from exc
     rows = db.execute("""
-        SELECT t.seq,t.question,t.answer,t.lang,
+        SELECT t.seq,t.id,t.question,t.answer,t.lang,
                CASE WHEN experience_tag(t.question, 0) IS NOT NULL AND t.answer IN (?, ?, ?)
                     THEN 1 ELSE 0 END AS experience
         FROM episode_time et JOIN turns t ON t.id=et.turn
@@ -94,10 +95,10 @@ def diary(db, scope, version, now, anchor=None):
         ORDER BY t.seq DESC LIMIT ?""", (*ACK.values(), start, end, now, scope, *ACK.values(), version, LIMIT + 1)).fetchall()
     sources, observations, candidates, opinions, corrected, commitments = [], [], [], {}, set(), set()
     questions = {}
-    for seq, question, answer, lang, experience in rows[:LIMIT]:
+    for seq, turn_id, question, answer, lang, experience in rows[:LIMIT]:
         if experience:
             note = parse_note(question)
-            sources.append(Source(seq, "经历更正" if note.correction else "经历", note.label, excerpt(note.body)))
+            sources.append(Source(seq, "经历更正" if note.correction else "经历", note.label, excerpt(note.body), turn_id))
             if note.correction and note.label not in corrected:
                 corrected.add(note.label)
                 candidates.append(Insight(f"「{note.label}」有一条更正，可对照原文确认现在该怎么描述。",
@@ -106,7 +107,7 @@ def diary(db, scope, version, now, anchor=None):
         inquiry = parse_statement(question)
         body = translated(answer, lang)
         kind = "承诺提案" if inquiry.kind == "承诺" else inquiry.title()
-        sources.append(Source(seq, kind, inquiry.label, excerpt(body)))
+        sources.append(Source(seq, kind, inquiry.label, excerpt(body), turn_id))
         if inquiry.kind == "观点":
             questions.setdefault(question, (seq, body))
             current = opinions.setdefault(inquiry.label, (seq, answer))
@@ -119,6 +120,20 @@ def diary(db, scope, version, now, anchor=None):
                                       (seq,)))
     return Diary(day, tuple(sources), len(rows) > LIMIT, tuple(observations[:4]), tuple(candidates[:4]),
                  compare_days(db, scope, version, start, questions))
+
+
+def diary_source(store, scope, version, now, day, turn_id):
+    """A displayed sequence is only a label; reauthorize the stable source."""
+    from .management import source_text
+    from .timeline import canonical
+
+    valid = diary(store.db, scope, version, now, day)
+    hidden = {canonical(label) for label in store.memory.hidden(scope)}
+    item = next((source for source in valid.sources if source.turn_id == turn_id), None)
+    if (item is None or canonical(item.label) in hidden or not store.db.execute(
+            "SELECT 1 FROM visible_context WHERE id=? AND provider=?", (turn_id,scope)).fetchone()):
+        raise ValueError("日记原文已删除、暂停或不再属于此日，请刷新日记。")
+    return source_text(store, scope, turn_id)
 
 
 def format_diary(result):

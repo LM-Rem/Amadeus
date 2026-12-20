@@ -113,6 +113,7 @@ class PocketConnectionTest(unittest.TestCase):
                 plan=json.loads(body)["agenda"][0]
                 edit={"key":plan["key"],"revision":plan["revision"],"original":plan["due"],
                       "due":(date.fromisoformat(plan["due"])+timedelta(days=2)).isoformat(),"source":plan["source"]}
+                edit["reason"]="考官出差"
                 ident="5"*32
                 probe=dict(revision=plan["revision"], source=plan["source"],
                            binding=plan["binding"], operation=ident)
@@ -126,6 +127,7 @@ class PocketConnectionTest(unittest.TestCase):
                         sleep(.02)
                     self.fail("No read-only receipt")
                 self.assertEqual(wire(code,"pocket_check",ident=ident,obj=edit)[0],"invalid")
+                self.assertEqual(wire(code,"pocket_check",ident=ident,obj=dict(probe,reason="考官出差"))[0],"invalid")
                 self.assertEqual(inspect_draft(code,11),"current")
                 self.assertEqual(wire(code,"pocket_plan",ident=ident,obj=edit)[0],"pending")
                 for _ in range(100):
@@ -136,6 +138,9 @@ class PocketConnectionTest(unittest.TestCase):
                 else:
                     self.fail("No projected date change after actual ledger commit")
                 self.assertEqual(wire(code,"pocket_plan",ident=ident,obj=edit)[0],"applied")
+                self.assertEqual(wire(code,"pocket_plan",ident=ident,obj=dict(edit,reason="场地冲突"))[0],"conflict")
+                projected=json.loads(wire(code,"pocket_view")[2])["agenda"][0]
+                self.assertEqual(set(projected),{"key","revision","due","source","binding"})
                 code=link.authorize_pocket()
                 self.assertEqual(wire(code,"pocket_result",ident=ident)[0],"unknown")
                 self.assertEqual(inspect_draft(code,12),"confirmed")

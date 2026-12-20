@@ -7,7 +7,7 @@ kurisu_tts kurisu_voice_worker local_readiness local management mobile_agenda mo
 persona phone_memory phone pictures playback pocket_import preview protection providers readiness_panel
 recall recovery reflection retrieval review screenshot_qa self_view session speech_resume speech
 startup_check startup_dependencies threads timeline voice_fast work_brief work_inbox work_sidebar
-mini video_input video_panel video_qa windows_material windows_release windows_release_policy"""
+mini video_input video_panel video_qa window_layout windows_material windows_release windows_release_policy"""
 _LAUNCHERS = ("Amadeus","Amadeus-Gemma","Amadeus-Live2D","Amadeus-Memory","Amadeus-Companion","Amadeus-Check")
 REQUIRED = frozenset([*(f"{name}.cmd" for name in _LAUNCHERS),"README.md",
                       "amadeus/desktop.py","amadeus/__init__.py","amadeus/cards/kurisu-v3.json"])

@@ -16,7 +16,7 @@ from amadeus.providers import Mock
 from amadeus.session import Session
 
 
-def run(adb, serial, port, provider, *, resume=False, reclaim=False):
+def run(adb, serial, port, provider, *, resume=False, reclaim=False, dates=False):
     if not re.fullmatch(r"emulator-\d+", serial):
         raise ValueError("requires a test emulator")
 
@@ -65,7 +65,7 @@ def run(adb, serial, port, provider, *, resume=False, reclaim=False):
                 return
 
     def connect():
-        device("reverse","--no-rebind",route,route)
+        device("reverse","--no-rebind",route,f"tcp:{bridge.server_address[1]}")
         time.sleep(.5)
         nodes = ui()
         enter(nodes,"电脑端 16 位连接码",link.code)
@@ -81,7 +81,7 @@ def run(adb, serial, port, provider, *, resume=False, reclaim=False):
         speaker = Speaker(lambda *_: None)
         link = Link(session, speaker)
         session.link = link
-        bridge = Bridge(link)
+        bridge = Bridge(link, 0) if dates else Bridge(link)
         beats = []
         starts, releases = [], []
         stalled = True
@@ -109,6 +109,39 @@ def run(adb, serial, port, provider, *, resume=False, reclaim=False):
 
         link.outputs.control = observe
         try:
+            if dates:
+                check(isinstance(provider, Mock) and port != 5037, "isolated mock only")
+                def show(value):
+                    deadline = time.monotonic() + 25
+                    while time.monotonic() < deadline:
+                        nodes = ui()
+                        if contains(nodes, value):
+                            return nodes
+                    raise AssertionError("Missing control: " + value)
+                def choose():
+                    tap(show("核对日期"), "核对日期")
+                    nodes = show("选择要核对的电脑安排")
+                    row, = [n["text"] for n in nodes if n["text"].endswith("  面试")]
+                    tap(nodes, row)
+                    return show("面试改了几次？")
+                action("send", "明天有面试")
+                action("send", "面试改到后天，因为考官出差")
+                check(contains(connect(), "考官出差"), "initial synthetic projection")
+                tap(choose(), "取消")
+                check(not link.seen, "cancel sent a message")
+                tap(choose(), "面试改了几次？")
+                check(not link.seen, "radio selection sent a message")
+                tap(show("发送问题"), "发送问题")
+                show("改期有1次")
+                answer = link.snapshot.rsplit("Amadeus  ·  ", 1)[-1]
+                check("改期有1次" in answer and "考官出差" not in answer, "count disclosed a reason")
+                check(len(link.seen) == 1, "unexpected extra request")
+                action("forget", "面试")
+                nodes = show("已连接，开始聊天吧")
+                check(not any(contains(nodes, value) for value in ("面试","考官出差","改期有1次")), "stale answer")
+                check(not link.blocks, "forgotten reading")
+                print("Link canceled preview, count only, live withdrawal and audio reset passed", flush=True)
+                return
             if resume:
                 stalled = False
                 check(isinstance(provider, Mock), "fixture provider required")
@@ -237,13 +270,16 @@ if __name__ == "__main__":
     parser.add_argument("--gemma", action="store_true")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--reclaim", action="store_true")
+    parser.add_argument("--dates", action="store_true")
     options = parser.parse_args()
+    if options.dates and (options.gemma or options.reclaim or options.resume or options.port == 5037):
+        parser.error("dates requires dedicated ADB with Mock only")
     service = LocalOllama() if options.gemma else None
     try:
         if service and not service.start():
             raise RuntimeError("local Ollama not available")
         run(options.adb, options.serial, options.port, Ollama(GEMMA) if service else Mock(0),
-            resume=options.resume or options.reclaim, reclaim=options.reclaim)
+            resume=options.resume or options.reclaim, reclaim=options.reclaim, dates=options.dates)
     finally:
         if service:
             service.close()

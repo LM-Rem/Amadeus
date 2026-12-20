@@ -18,6 +18,9 @@ def normalize_query(question):
     if jp:
         topic = (jp[1] or "") + JA_KEYS[jp[2]]
         for pattern, suffix in (
+            ("何回(?:変更された|延期された|日程が変わった)", "改了几次"),
+            ("(?:どのように|どう)変更された", "改期过程"),
+            ("(?:変更の理由はそれぞれ何|なぜ変更を繰り返した)", "每次为什么改期"),
             ("(?:元々|もともと|当初|最初は?)いつ", "原定哪天"),
             ("変更前は?いつ", "改期前是哪天"),
             ("(?:今は?)?いつ|何日", "是哪天"),
@@ -55,6 +58,43 @@ def current_reply(memory, scope, key, now, lang):
     return "\n".join(replies), tuple(evidence)
 
 
+def change_summary(rows, memory, scope, now, lang, reasons):
+    """Collapse adjacent equal dates, retaining the latest evidence for each date."""
+    dates = []
+    for row in rows:
+        if row.due and (not dates or dates[-1].due != row.due):
+            dates.append(row)
+    count = max(0, len(dates) - 1)
+    lines = [localized(f"確認できる日程変更は{count}回です。", f"能核实的改期有{count}次。", lang)]
+    if dates:
+        first = dates[-1].due
+        if count:
+            lines.append(localized(f"最初の記録は{first}です。", f"最早记录是{first}。", lang))
+        if count > 4:
+            lines.append(localized("直近の4回を示します。", "这里只列最近4次。", lang))
+        for index in reversed(range(min(count, 4))):
+            day = dates[index].due
+            number = count - index
+            ja, zh = f"{number}回目は{day}に変更。", f"第{number}次改到{day}。"
+            if reasons:
+                reason = memory.plan_reason(scope, dates[index].revision)
+                if reason:
+                    ja += f"理由は「{reason}」。"
+                    zh += f"当时记录的原因是「{reason}」。"
+                else:
+                    ja += "理由は確認できません。"
+                    zh += "这次没有可核实的原因。"
+            lines.append(localized(ja, zh, lang))
+    current = rows[0].due
+    if not current:
+        lines.append(localized("今はキャンセルされています。", "这项安排已取消。", lang))
+    elif current < day_at(now).isoformat():
+        lines.append(localized(f"最後の予定日{current}は過ぎています。", f"最后记录的日期是{current}，已过期。", lang))
+    else:
+        lines.append(localized(f"今の予定は{current}です。", f"现在定在{current}。", lang))
+    return "\n".join(lines), tuple(row.revision for row in rows)
+
+
 def history_reply(question, memory, scope, now, lang):
     """Return a local answer and its evidence, never prompt the model with old dates."""
     text = normalize_query(question)
@@ -69,9 +109,15 @@ def history_reply(question, memory, scope, now, lang):
     current_date = re.fullmatch(
         rf"(?:我的)?({EVENT})(?:现在)?(?:是|定在|在|改到|改在|改成|推迟到)?"
         r"(?:哪天|哪一天|几号|什么时候|何时)(?:了|来着)?", text)
-    if not match and not why and not current_date:
+    summary = re.fullmatch(
+        rf"(?:我的)?({EVENT})(?:一共|总共|前后|都)?((?:改(?:期)?了?几次|改过几次)"
+        r"(?:,?分别(?:为什么|是什么原因))?|(?:的)?改期过程|是怎么改期的|"
+        r"每次为什么改期|每次改期的原因(?:是什么)?|历次改期原因)", text)
+    if not match and not why and not current_date and not summary:
         return None, ()
-    if why:
+    if summary:
+        key = event_key(summary[1])
+    elif why:
         key = event_key(why[1] or why[3] or why[5])
         cancellation = (why[2] or why[4] or why[6]) == "取消"
     elif match:
@@ -99,6 +145,8 @@ def history_reply(question, memory, scope, now, lang):
     rows = memory.plan_history(scope, key)
     if not rows:
         return unknown, ()
+    if summary:
+        return change_summary(rows, memory, scope, now, lang, "为什么" in summary[2] or "原因" in summary[2])
     current = rows[0]
     if why:
         reason = memory.plan_reason(scope, current.revision) if cancellation == (current.due is None) else None

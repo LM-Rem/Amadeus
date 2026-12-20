@@ -9,6 +9,7 @@ class Resume:
         self.capture = capture
         self.complete = False
         self.paused = False
+        self.failed = False
         self.blocks = []
         self.confirmed = set()
 
@@ -28,8 +29,27 @@ class Resume:
     def remaining(self):
         return tuple(block for block in self.blocks if block[0] not in self.confirmed)
 
+    def fail(self, receipts):
+        if not self.capture or receipts is None:
+            self.reset()
+        else:
+            self.confirmed.update(receipts)
+            self.failed = True
+            self.paused = False
+
+    def can_retry(self):
+        return self.failed and self.complete and bool(self.remaining())
+
+    def take_retry(self, receipts):
+        if not self.can_retry() or receipts is None:
+            self.reset()
+            return ()
+        self.confirmed.update(receipts)
+        self.failed = False
+        return self.remaining()
+
     def pause(self, receipts):
-        if not self.complete or receipts is None:
+        if self.failed or not self.complete or receipts is None:
             self.reset()
         elif not self.paused:
             self.confirmed.update(receipts)

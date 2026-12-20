@@ -7,6 +7,9 @@ import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.view.inputmethod.EditorInfo
 import org.json.JSONObject
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -88,6 +91,7 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
     private var checkedId: String? = null
     private var draftState = ""
     private var draftNotice = ""
+    private var successor:AgendaItem? = null
 
     private val installation by lazy {
         val file = android.util.AtomicFile(java.io.File(app.noBackupFilesDir,"pocket-install.id"))
@@ -117,19 +121,23 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
 
     private fun resetCheck() {
         checkedId = null
+        successor = null
         draftState = ""
         draftNotice = ""
     }
 
     private fun canSubmit(draft:AgendaDraft):Boolean {
         if (draft.blocked || draft.due==draft.source.original || code==null || revision<=0) return false
-        return draft.id!=checkedId || draftState !in setOf("paused","changed","unverified","retired","confirmed")
+        return draft.source.binding==null || (draft.id==checkedId && draftState=="current")
     }
 
     // This request contains only references. The proposal stays on the phone.
-    private fun checkDraft(stamp:Long, token:String, draft:AgendaDraft):String {
+    private fun checkDraft(stamp:Long, token:String, draft:AgendaDraft, candidate:AgendaItem?):String {
         val key=UUID.randomUUID().toString().replace("-","")
-        var state=call(stamp,token,"pocket_check",key,draft.probe().toString()).first
+        val probe=draft.probe()
+        candidate?.let { probe.put("candidate",it.binding) }
+        var state=call(stamp,token,"pocket_check",key,probe.toString()).first
+        if(state=="invalid" && candidate!=null) return checkDraft(stamp,token,draft,null)
         repeat(6) {
             if (state!="pending") return state
             Thread.sleep(100)
@@ -138,9 +146,11 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
         return state
     }
 
-    private fun reconcile(draft:AgendaDraft, state:String) {
+    private fun reconcile(draft:AgendaDraft, state:String, candidate:AgendaItem?) {
         if (rows()==null || runCatching { drafts.read() }.getOrNull()!=draft) return
-        val changed = checkedId!=draft.id || draftState!=state
+        val verified=candidate?.takeIf { state=="successor" && it in agendaItems }
+        val changed = checkedId!=draft.id || draftState!=state || successor!=verified
+        successor=verified
         checkedId=draft.id
         draftState=state
         draftNotice=when(state) {
@@ -151,13 +161,14 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
                 if (runCatching { drafts.clear() }.isSuccess) "$reason，已清除本机草稿。"
                 else "$reason，本机清理失败，请手动删除草稿。"
             }
-            "changed" -> "电脑安排已有更新，草稿保留。请核对后重新选取。"
+            "successor" -> "电脑已改期，打开「改期草稿」核对差异。"
+            "changed" -> "电脑安排已有更新，未核实为同一段日程。已保留草稿。"
             "paused" -> "电脑已暂停该安排，草稿保留，暂不可提交。"
             "unverified" -> "无法核对草稿来源，草稿保留。请连接原电脑和模式。"
             "current" -> if(draft.sent) "上次改期尚未确认，可手动核对重试。" else "草稿来源有效，尚未提交。"
             else -> "草稿暂未核对，未自动提交。"
         }
-        if(changed && state in setOf("changed","paused","unverified")) draftDialog?.dismiss()
+        if(changed && state !in setOf("current","confirmed","retired")) draftDialog?.dismiss()
     }
 
     private fun alert(title:String,message:String) {
@@ -182,7 +193,10 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
                 }.setNegativeButton("取消",null).show()
         } else {
             val items=mutableListOf<Pair<String,()->Unit>>()
-            if (!draft.sent) items.add("修改草稿日期" to { editDraft(draft) })
+            if (!draft.sent) items.add("修改日期和原因" to { editDraft(draft) })
+            successor?.takeIf { checkedId==draft.id && it in agendaItems }?.let { latest ->
+                items.add("核对改期差异" to { compareDraft(draft,latest) })
+            }
             if (canSubmit(draft)) {
                 items.add("核对并提交" to { confirmDraft(draft) })
             }
@@ -199,6 +213,33 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
         }
     }
 
+    private fun compareDraft(draft:AgendaDraft, latest:AgendaItem) {
+        val stamp=generation
+        fun valid() = rows()!=null && code!=null && generation==stamp && revision>0 &&
+            draft.id==checkedId && successor==latest && latest in agendaItems &&
+            runCatching { drafts.read() }.getOrNull()==draft
+        if(!valid()) return
+        val same=latest.original==draft.due
+        val message="草稿依据 #${draft.source.revision}：${draft.source.original}\n"+
+            "电脑最新 #${latest.revision}：${latest.original}\n手机拟改：${draft.due}"+
+            (draft.reason?.let { "\n手机原因：$it" } ?: "")+
+            if(same) "\n\n日期已一致。可删除本机草稿，电脑不会收到草稿原因。"
+            else "\n\n按电脑新版重新起草会保留拟改日期和原因。仍需另行确认提交。"
+        draftDialog=AlertDialog.Builder(app).setTitle("核对改期 · ${latest.key}")
+            .setMessage(message).setNegativeButton("保留原稿",null)
+            .setPositiveButton(if(same) "删除本机草稿" else "按新版起草") {_,_->
+                if(!valid()) return@setPositiveButton alert("安排已变化","请重新核对电脑安排。")
+                runCatching {
+                    if(same) drafts.clear()
+                    else drafts.save(AgendaDraft.new(latest).copy(due=draft.due,reason=draft.reason))
+                    resetCheck()
+                }.onSuccess {
+                    alert(if(same) "本机草稿已删除" else "已按新版起草","未提交任何改动。")
+                    refresh()
+                }.onFailure { alert("操作失败","请重新核对本机草稿。") }
+            }.show()
+    }
+
     private fun editDraft(draft:AgendaDraft,creating:Boolean=false) {
         if(rows()==null || draft.sent) return
         val input=EditText(app).apply {
@@ -206,16 +247,32 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
             setText(draft.due)
             isSaveEnabled=false
         }
-        draftDialog=AlertDialog.Builder(app).setTitle("设置草稿日期").setView(input)
+        val reason=EditText(app).apply {
+            hint="改期原因（选填，最多 60 字）"
+            setText(draft.reason)
+            isSaveEnabled=false
+            importantForAutofill=android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+            imeOptions=EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        }
+        val fields=LinearLayout(app).apply {
+            orientation=LinearLayout.VERTICAL
+            addView(input)
+            addView(reason)
+        }
+        draftDialog=AlertDialog.Builder(app).setTitle("设置草稿日期").setView(ScrollView(app).apply { addView(fields) })
             .setNegativeButton("取消",null).setPositiveButton("保存草稿") {_,_->
                 if(rows()!=null) {
                     val due=AgendaDraft.date(input.text.toString().trim())
-                    if(due==null) alert("日期无效","请输入有效的 YYYY-MM-DD 日期。")
+                    val cause=java.text.Normalizer.normalize(reason.text.toString(),java.text.Normalizer.Form.NFKC)
+                        .trim().ifEmpty { null }
+                    if(cause!=null && !AgendaDraft.validReason(cause))
+                        alert("请核对原因","只填确定的原因，限 60 字，可用文字、数字、空格、短横线和下划线。")
+                    else if(due==null) alert("日期无效","请输入有效的 YYYY-MM-DD 日期。")
                     else if(runCatching {
                         val stored = drafts.read()
                         if (creating) check(stored==null && draft.source in agendaItems && revision>0 && code!=null)
                         else check(stored==draft)
-                        drafts.save(draft.copy(due=due))
+                        drafts.save(draft.copy(due=due,reason=cause))
                     }.isSuccess) {
                         if(checkedId!=draft.id) resetCheck()
                         alert("草稿已加密保存","只留在本机，重连后仍需确认才能提交。")
@@ -229,7 +286,8 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
         val token=code ?: return
         if(rows()==null || !canSubmit(draft)) return
         draftDialog=AlertDialog.Builder(app).setTitle("确认更改电脑安排？")
-            .setMessage("${draft.source.key}：${draft.source.original} → ${draft.due}\n电脑会核对原修订。")
+            .setMessage("${draft.source.key}：${draft.source.original} → ${draft.due}"+
+                (draft.reason?.let { "\n原因：$it" } ?: "")+"\n电脑会核对原修订，并保存为普通对话。")
             .setNegativeButton("取消",null).setPositiveButton("确认提交") {_,_->
                 val stamp=generation
                 if(code!=token || rows()==null || !canSubmit(draft) ||
@@ -331,6 +389,8 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
             var newRevision = previous
             var items = sameItems
             var busyView = false
+            var checked:String? = null
+            var candidate:AgendaItem? = null
             val failure = runCatching {
                 val (state,version,body) = call(stamp,token,"pocket_view","","",previous)
                 if (state == "busy") {
@@ -360,8 +420,9 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
                 projection = items.joinToString("\n") { "${it.original}  ${it.key}" }
                 }
                 if (draft!=null) {
-                    val result=checkDraft(stamp,token,draft)
-                    ui.post { if(generation==stamp && code==token) reconcile(draft,result) }
+                    candidate=items.singleOrNull { it.key==draft.source.key && it.revision>draft.source.revision &&
+                        it.marker!=null && it.binding!=null }
+                    checked=checkDraft(stamp,token,draft,candidate)
                 }
                 if (state=="pocket_state" || !alreadyChecked) {
                     flags = syncHistory(stamp,token,version,current)
@@ -386,12 +447,15 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
                     revision = 0L
                     agendaText = ""
                     agendaItems = emptyList()
+                    if(successor!=null) draftDialog?.dismiss()
+                    resetCheck()
                     render("电脑暂忙，正在重新核对…",true)
                     ui.postDelayed(tick,1800)
                 } else {
                     revision = newRevision
                     agendaText = projection
                     agendaItems = items
+                    if(draft!=null) checked?.let { reconcile(draft,it,candidate) }
                     flags?.let { result ->
                         if (rows()==current) {
                             inspected = current

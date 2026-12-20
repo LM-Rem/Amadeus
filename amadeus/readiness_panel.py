@@ -47,10 +47,12 @@ class ReadinessPanel:
         avatar = owner.avatar
         if avatar and avatar.process and avatar.process.poll() is None:
             role = "本机角色窗进程在运行；未验证是否渲染出画面。"
-        elif owner.avatar_launch_failed:
-            role = "上次角色窗启动失败。只读检查不会重开；修复后重启客户端。"
-        elif owner.avatar_problem:
-            role = "本次启动未建立角色窗；修复后重启客户端。文字对话仍可用。"
+        elif owner.avatar_retry is not None:
+            role = "主窗已明确请求重试角色。只读检查不会另开窗口。"
+        elif owner.avatar_launch_failed or owner.avatar_problem:
+            role = ("角色窗未打开。补齐材料后到聊天主窗点「重试角色」。文字对话仍可用。"
+                    if owner.avatar_btn is not None else
+                    "角色控制器未加载；补齐后重启客户端。文字对话仍可用。")
         elif avatar and avatar.process is not None:
             role = "角色窗进程已退出；检查不会重开。"
         else:
