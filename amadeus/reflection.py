@@ -37,6 +37,68 @@ class Diary:
     observations: tuple[Insight, ...]
     candidates: tuple[Insight, ...]
     comparisons: tuple[Insight, ...] = ()
+    mark_available: bool = False
+
+
+@dataclass(frozen=True)
+class DiaryMark:
+    day: str
+    turn_id: str
+    scope: str
+    version: str
+
+
+def eligible_mark_sources(result):
+    candidates = {i.sources[0] for i in result.candidates if len(i.sources) == 1}
+    return tuple(s for s in result.sources if s.kind == "承诺提案" and s.seq in candidates)
+
+
+def mark_reply_lifetime(now):
+    """Bound a queued confirmation without scheduling any work."""
+    local = datetime.fromtimestamp(now)
+    quiet = local.replace(hour=22,minute=0,second=0,microsecond=0).timestamp()
+    tomorrow = datetime.combine(day_at(now)+timedelta(days=1),datetime.min.time(),ZONE).timestamp()
+    return max(0,min(8,quiet-now,tomorrow-now))
+
+
+def resolve_mark(store, scope, version, now, selected):
+    """Resolve a single live ordinary candidate; the window alone can remember its opaque key."""
+    from .threads import detect, paused, review_threads
+    from .timeline import canonical
+
+    if isinstance(selected, DiaryMark):
+        if (selected.scope, selected.version) != (scope, version):
+            return None
+        day, turn_id = selected.day, selected.turn_id
+    else:
+        day, turn_id = selected
+    if scope not in ALLOWED or day != day_at(now).isoformat() or not 8 <= datetime.fromtimestamp(now).hour < 22:
+        return None
+    view = diary(store.db,scope,version,now,day)
+    pref = store.memory.versions(scope,"交流偏好")
+    if pref and pref[0].value == "只倾听":
+        return None
+    source = next((source for source in eligible_mark_sources(view) if source.turn_id == turn_id),None)
+    if source is None:
+        return None
+    label = canonical(source.label)
+    if paused(review_threads(store.db,scope,now).get(label,())):
+        return None
+    # Never revive this particular source if later explicitly paused or withdrawn,
+    # even when the topic is resumed. Fail closed if the bounded lookback is exceeded.
+    later = store.db.execute("""
+        SELECT t.question FROM visible_context t JOIN episode_time e ON e.turn=t.id
+        WHERE t.provider=? AND t.seq>? AND e.recorded<=?
+          AND NOT EXISTS (SELECT 1 FROM pictures p WHERE p.turn=t.id)
+        ORDER BY t.seq LIMIT 501
+        """,(scope,source.seq,now)).fetchall()
+    if len(later) > 500:
+        return None
+    for (question,) in later:
+        report = detect(question)
+        if report and report.topic == label and report.kind in ("暂停跟进","撤回"):
+            return None
+    return DiaryMark(day,turn_id,scope,version), source
 
 
 def excerpt(body):
@@ -56,7 +118,7 @@ def compare_days(db, scope, version, start, opinions):
         return ()
     previous = db.execute("""
         SELECT t.seq, et.recorded, t.question, t.answer, t.lang
-        FROM turns t JOIN episode_time et ON et.turn=t.id
+        FROM visible_context t JOIN episode_time et ON et.turn=t.id
         WHERE t.provider=? AND t.card=? AND t.status='done' AND t.answer<>''
           AND et.recorded<? AND t.question LIKE '问观点「%'
           AND NOT EXISTS (SELECT 1 FROM pictures p WHERE p.turn=t.id)
@@ -82,16 +144,21 @@ def diary(db, scope, version, now, anchor=None):
         end = int(datetime.combine(day + timedelta(days=1), datetime.min.time(), ZONE).timestamp())
     except (ValueError, OverflowError, OSError) as exc:
         raise ValueError("日期格式为 YYYY-MM-DD。") from exc
+    # Apply the source resolver's eligibility and pause before the cap so
+    # disallowed excerpts never reach the diary or its local drafting request.
     rows = db.execute("""
         SELECT t.seq,t.id,t.question,t.answer,t.lang,
                CASE WHEN experience_tag(t.question, 0) IS NOT NULL AND t.answer IN (?, ?, ?)
                     THEN 1 ELSE 0 END AS experience
-        FROM episode_time et JOIN turns t ON t.id=et.turn
+        FROM episode_time et JOIN visible_context t ON t.id=et.turn
         WHERE et.recorded>=? AND et.recorded<? AND et.recorded<=?
           AND t.provider=? AND t.status='done'
           AND NOT EXISTS (SELECT 1 FROM pictures p WHERE p.turn=t.id)
           AND ((experience_tag(t.question, 0) IS NOT NULL AND t.answer IN (?, ?, ?))
                OR (t.card=? AND t.answer<>'' AND self_topic(t.question) IS NOT NULL))
+          AND NOT EXISTS (
+              SELECT 1 FROM quiet_topics q WHERE q.scope=t.provider
+                AND episode_normal(q.name)=COALESCE(experience_tag(t.question,0),self_topic(t.question)))
         ORDER BY t.seq DESC LIMIT ?""", (*ACK.values(), start, end, now, scope, *ACK.values(), version, LIMIT + 1)).fetchall()
     sources, observations, candidates, opinions, corrected, commitments = [], [], [], {}, set(), set()
     questions = {}
@@ -119,7 +186,8 @@ def diary(db, scope, version, now, anchor=None):
             candidates.append(Insight(f"「{inquiry.label}」有一条对话提案，可决定是否另行处理；未创建任务。",
                                       (seq,)))
     return Diary(day, tuple(sources), len(rows) > LIMIT, tuple(observations[:4]), tuple(candidates[:4]),
-                 compare_days(db, scope, version, start, questions))
+                 compare_days(db, scope, version, start, questions),
+                 day == day_at(now) and 8 <= datetime.fromtimestamp(now).hour < 22)
 
 
 def diary_source(store, scope, version, now, day, turn_id):

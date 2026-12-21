@@ -39,6 +39,16 @@ class Inbox:
         return self.candidate is not None or self.agenda is not None
 
 
+@dataclass(frozen=True)
+class Dismissal:
+    """A fresh in-window undo receipt; no copies of the underlying content."""
+    token: tuple[str, ...]
+    sequences: tuple[int, ...]
+    scope: str
+    until: int
+    stamp: int
+
+
 def _local(scope, private):
     if private or scope not in ALLOWED:
         raise Refused("主动收件箱仅适用于普通本机模式。")
@@ -228,20 +238,59 @@ def inspect(store, scope, now, *, private=False):
 
 
 def dismiss(store, scope, now, token, *, private=False):
+    return dismiss_receipt(store, scope, now, token, private=private) is not None
+
+
+def dismiss_receipt(store, scope, now, token, *, private=False):
     _local(scope, private)
     db = store.db
     with db:
         db.execute("BEGIN IMMEDIATE")
         current = inspect(store, scope, now)
         if not current.has_item or tuple(token or ()) != current.token:
-            return False
+            return None
         if current.agenda:
             _agenda_schema(db)
             db.execute("INSERT OR IGNORE INTO work_inbox_agenda_dismissals VALUES(?,?,?)",
                        (scope,current.agenda.revision,current.agenda.source))
-            return True
-        key = current.source_ids[-1]
-        db.execute("DELETE FROM work_inbox_dismissals WHERE dismissed_at<?", (now - 8 * 86400,))
-        db.execute("INSERT OR IGNORE INTO work_inbox_dismissals VALUES(?,?)", (key, now))
-        return True
+            sequences = (current.agenda.seq,)
+        else:
+            key = current.source_ids[-1]
+            db.execute("DELETE FROM work_inbox_dismissals WHERE dismissed_at<?", (now - 8 * 86400,))
+            db.execute("INSERT OR IGNORE INTO work_inbox_dismissals VALUES(?,?)", (key, now))
+            sequences = current.candidate.sources
+        return Dismissal(current.token, sequences, scope, current.valid_until, now)
 
+
+class _UndoRejected(Exception):
+    """Roll back the tentative visibility change while the owner holds the DB."""
+
+
+def undo_dismiss(store, scope, now, receipt, *, private=False, cancelled=None):
+    _local(scope, private)
+    if (not isinstance(receipt, Dismissal) or receipt.scope != scope
+            or not receipt.stamp <= now < receipt.until
+            or day_at(now) != day_at(receipt.stamp) or (cancelled and cancelled.is_set())):
+        return False
+    db = store.db
+    try:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            token = receipt.token
+            if token[0] == "agenda":
+                matched = db.execute(
+                    "DELETE FROM work_inbox_agenda_dismissals WHERE scope=? AND revision=? AND source=?",
+                    (scope, int(token[1]), token[2]))
+            else:
+                matched = db.execute(
+                    """DELETE FROM work_inbox_dismissals WHERE source=? AND dismissed_at=?
+                       AND EXISTS (SELECT 1 FROM turns WHERE provider=? AND id=?)""",
+                    (token[-1],receipt.stamp,scope,token[-1]))
+            # Do not expose a new revision, another source, quiet hours, a paused
+            # topic or a deleted (even if display numbering has been reused) card.
+            if (matched.rowcount != 1 or inspect(store,scope,now).token != token
+                    or (cancelled and cancelled.is_set())):
+                raise _UndoRejected()
+    except _UndoRejected:
+        return False
+    return True

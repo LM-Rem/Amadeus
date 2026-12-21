@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'self' file:;style-src 'unsafe-inline'">
+<title>PortraitLab · 无声表演</title>
+<style>
+*{box-sizing:border-box}body{max-width:1060px;margin:5vh auto;background:#112631;color:#f7f1de;font:16px/1.65 system-ui;padding:0 3vw}
+main{display:grid;grid-template-columns:1.3fr 1fr;gap:4vw;align-items:center}canvas{width:100%;border-radius:12px;display:block}
+p,small{color:#acd0cb}h1{font-size:26px}button,select{background:#223f4b;color:inherit;border:1px solid #41626b;padding:8px 13px;border-radius:7px;margin:4px 2px;font:inherit;cursor:pointer}
+button:hover{border-color:#eed089}#play{background:#f5cf83;color:#152533}input{accent-color:#f5cf83}#time{width:100%}output{font:15px monospace}
+@media(max-width:760px){main{display:block}canvas{max-width:420px;margin:auto}}
+</style>
+<h1>PortraitLab　/　无声表演</h1>
+<main>
+<div><canvas width="512" height="512" id="view" aria-label="白大褂半身分层校样"></canvas>
+<input id="time" type="range" min="0" max="4000" value="0" aria-label="播放位置">
+<output id="stamp"></output></div>
+<section>
+<select id="shot" aria-label="镜头"><option value="scene">三十秒交互</option><option value="listen">四秒倾听</option><option value="doubt">四秒疑惑</option></select>
+<select id="seed" aria-label="节奏"><option>17</option><option>29</option></select>
+<p>观察眼神、呼吸和嘴角的变化。遇到突兀的动作可标记时间，或逐帧检查。</p>
+<button id="play">播放</button><button id="cut">打断</button><button id="reset">复位</button>
+<p><button id="prev">上一帧</button><button id="next">下一帧</button><button id="save">导出原始曲线</button></p>
+<button id="mark">标记此刻</button><button id="clear">清除标记</button>
+<ol id="marks"></ol>
+<label><input id="show" type="checkbox">查看参数</label>
+<p id="readout" hidden></p>
+<p><small>白大褂校样 02　·　24 fps　·　本地运行<br>口型为合成节奏。拖动进度条可回到原始镜头。</small></p>
+</section>
+</main>
+<script src="motion.js"></script><script src="model.js"></script><script src="stage.js"></script>
+</html>

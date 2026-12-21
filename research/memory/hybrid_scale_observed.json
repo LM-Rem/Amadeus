@@ -1,0 +1,333 @@
+{
+  "schema": "amadeus.fact-scale.synthetic.v1",
+  "date": "2026-12-21",
+  "source_head": "1832260",
+  "environment": "Windows; SQLite in memory for timing; process-local fixed encoder (shared 1024-tuples); single serial reader",
+  "active_source": {
+    "python": "3.13.5",
+    "sqlite": "3.49.1",
+    "vector_width": 1024,
+    "warm_n": 20,
+    "distance": "dot",
+    "profiles": [
+      {
+        "distractor_keys": 256,
+        "versions_per_distractor": 1,
+        "all_scopes_fact_rows_initial": 261,
+        "eligible_initial": 258,
+        "checked_queries": 26,
+        "observations": {
+          "first_cache_empty": {
+            "n": 1,
+            "single_ms": 12.07,
+            "docs_encoded": 258,
+            "batches": 17
+          },
+          "keyword_control": {
+            "n": 1,
+            "single_ms": 11.98,
+            "docs_encoded": 0,
+            "batches": 0
+          },
+          "no_evidence_control": {
+            "n": 1,
+            "single_ms": 11.98,
+            "docs_encoded": 0,
+            "batches": 0
+          },
+          "warm": {
+            "n": 20,
+            "p50_ms": 12.26,
+            "p95_ms": 13.42,
+            "docs_encoded": 0,
+            "batches": 0
+          },
+          "after_one_unrelated_edit": {
+            "n": 1,
+            "single_ms": 12.06,
+            "docs_encoded": 258,
+            "batches": 17
+          },
+          "after_target_forget": {
+            "n": 1,
+            "single_ms": 12.02,
+            "docs_encoded": 257,
+            "batches": 17
+          },
+          "withdrawn_keyword_control": {
+            "n": 1,
+            "single_ms": 11.96,
+            "docs_encoded": 0,
+            "batches": 0
+          }
+        }
+      },
+      {
+        "distractor_keys": 256,
+        "versions_per_distractor": 8,
+        "all_scopes_fact_rows_initial": 2053,
+        "eligible_initial": 258,
+        "checked_queries": 26,
+        "observations": {
+          "first_cache_empty": {
+            "n": 1,
+            "single_ms": 13.14,
+            "docs_encoded": 258,
+            "batches": 17
+          },
+          "keyword_control": {
+            "n": 1,
+            "single_ms": 12.45,
+            "docs_encoded": 0,
+            "batches": 0
+          },
+          "no_evidence_control": {
+            "n": 1,
+            "single_ms": 12,
+            "docs_encoded": 0,
+            "batches": 0
+          },
+          "warm": {
+            "n": 20,
+            "p50_ms": 11.89,
+            "p95_ms": 12.3,
+            "docs_encoded": 0,
+            "batches": 0
+          },
+          "after_one_unrelated_edit": {
+            "n": 1,
+            "single_ms": 12.11,
+            "docs_encoded": 258,
+            "batches": 17
+          },
+          "after_target_forget": {
+            "n": 1,
+            "single_ms": 11.97,
+            "docs_encoded": 257,
+            "batches": 17
+          },
+          "withdrawn_keyword_control": {
+            "n": 1,
+            "single_ms": 11.19,
+            "docs_encoded": 0,
+            "batches": 0
+          }
+        }
+      },
+      {
+        "distractor_keys": 2048,
+        "versions_per_distractor": 1,
+        "all_scopes_fact_rows_initial": 2053,
+        "eligible_initial": 2050,
+        "checked_queries": 26,
+        "observations": {
+          "first_cache_empty": {
+            "n": 1,
+            "single_ms": 92.26,
+            "docs_encoded": 2050,
+            "batches": 129
+          },
+          "keyword_control": {
+            "n": 1,
+            "single_ms": 92.44,
+            "docs_encoded": 0,
+            "batches": 0
+          },
+          "no_evidence_control": {
+            "n": 1,
+            "single_ms": 94.92,
+            "docs_encoded": 0,
+            "batches": 0
+          },
+          "warm": {
+            "n": 20,
+            "p50_ms": 91.56,
+            "p95_ms": 94.77,
+            "docs_encoded": 0,
+            "batches": 0
+          },
+          "after_one_unrelated_edit": {
+            "n": 1,
+            "single_ms": 91.08,
+            "docs_encoded": 2050,
+            "batches": 129
+          },
+          "after_target_forget": {
+            "n": 1,
+            "single_ms": 90.09,
+            "docs_encoded": 2049,
+            "batches": 129
+          },
+          "withdrawn_keyword_control": {
+            "n": 1,
+            "single_ms": 87.22,
+            "docs_encoded": 0,
+            "batches": 0
+          }
+        }
+      }
+    ]
+  },
+  "isolated_candidate": {
+    "isolated_profiles": [
+      {
+        "distractor_keys": 256,
+        "versions_per_distractor": 1,
+        "all_scopes_fact_rows_initial": 261,
+        "eligible_initial": 258,
+        "checked_queries": 26,
+        "observations": {
+          "first_cache_empty": {
+            "n": 1,
+            "single_ms": 12.58,
+            "docs_encoded": 258,
+            "batches": 17
+          },
+          "keyword_control": {
+            "n": 1,
+            "single_ms": 12.27,
+            "docs_encoded": 0,
+            "batches": 0
+          },
+          "no_evidence_control": {
+            "n": 1,
+            "single_ms": 12.18,
+            "docs_encoded": 0,
+            "batches": 0
+          },
+          "warm": {
+            "n": 20,
+            "p50_ms": 12.17,
+            "p95_ms": 12.36,
+            "docs_encoded": 0,
+            "batches": 0
+          },
+          "after_one_unrelated_edit": {
+            "n": 1,
+            "single_ms": 12.43,
+            "docs_encoded": 1,
+            "batches": 1
+          },
+          "after_target_forget": {
+            "n": 1,
+            "single_ms": 12.43,
+            "docs_encoded": 0,
+            "batches": 0
+          },
+          "withdrawn_keyword_control": {
+            "n": 1,
+            "single_ms": 11.77,
+            "docs_encoded": 0,
+            "batches": 0
+          }
+        }
+      },
+      {
+        "distractor_keys": 256,
+        "versions_per_distractor": 8,
+        "all_scopes_fact_rows_initial": 2053,
+        "eligible_initial": 258,
+        "checked_queries": 26,
+        "observations": {
+          "first_cache_empty": {
+            "n": 1,
+            "single_ms": 11.98,
+            "docs_encoded": 258,
+            "batches": 17
+          },
+          "keyword_control": {
+            "n": 1,
+            "single_ms": 11.19,
+            "docs_encoded": 0,
+            "batches": 0
+          },
+          "no_evidence_control": {
+            "n": 1,
+            "single_ms": 11.64,
+            "docs_encoded": 0,
+            "batches": 0
+          },
+          "warm": {
+            "n": 20,
+            "p50_ms": 12.15,
+            "p95_ms": 12.51,
+            "docs_encoded": 0,
+            "batches": 0
+          },
+          "after_one_unrelated_edit": {
+            "n": 1,
+            "single_ms": 12.38,
+            "docs_encoded": 1,
+            "batches": 1
+          },
+          "after_target_forget": {
+            "n": 1,
+            "single_ms": 12.1,
+            "docs_encoded": 0,
+            "batches": 0
+          },
+          "withdrawn_keyword_control": {
+            "n": 1,
+            "single_ms": 12.2,
+            "docs_encoded": 0,
+            "batches": 0
+          }
+        }
+      },
+      {
+        "distractor_keys": 2048,
+        "versions_per_distractor": 1,
+        "all_scopes_fact_rows_initial": 2053,
+        "eligible_initial": 2050,
+        "checked_queries": 26,
+        "observations": {
+          "first_cache_empty": {
+            "n": 1,
+            "single_ms": 91.72,
+            "docs_encoded": 2050,
+            "batches": 129
+          },
+          "keyword_control": {
+            "n": 1,
+            "single_ms": 95.33,
+            "docs_encoded": 0,
+            "batches": 0
+          },
+          "no_evidence_control": {
+            "n": 1,
+            "single_ms": 94.55,
+            "docs_encoded": 0,
+            "batches": 0
+          },
+          "warm": {
+            "n": 20,
+            "p50_ms": 91.99,
+            "p95_ms": 94.45,
+            "docs_encoded": 0,
+            "batches": 0
+          },
+          "after_one_unrelated_edit": {
+            "n": 1,
+            "single_ms": 91.26,
+            "docs_encoded": 1,
+            "batches": 1
+          },
+          "after_target_forget": {
+            "n": 1,
+            "single_ms": 92.64,
+            "docs_encoded": 0,
+            "batches": 0
+          },
+          "withdrawn_keyword_control": {
+            "n": 1,
+            "single_ms": 88.89,
+            "docs_encoded": 0,
+            "batches": 0
+          }
+        }
+      }
+    ],
+    "guardrails": "cross_scope,private,mute,source_guard,forget,rollback_id_reuse,DPAPI_restore+rebuild,encoder_rebind+generation,untagged_fallback,auto_revision",
+    "product_retrieval_tests": 7
+  }
+}

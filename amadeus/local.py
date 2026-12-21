@@ -8,8 +8,8 @@ import socket
 from time import monotonic
 
 from .core import Refused
-from .persona import LANG
-from .voice_fast import MAX_PREFIX, closed_first_japanese
+from .persona import LANG, pair
+from .voice_fast import MAX_PREFIX, OPEN, closed_first_japanese
 
 GEMMA = "gemma4:12b-it-q4_K_M"
 MODELS = ("qwen3.5:4b", "Qwen3.6-35B:latest", "Qwen3.6-35B-M:latest", GEMMA)
@@ -20,7 +20,58 @@ SHORT_PAIR = {**PAIR_SCHEMA, "properties": {
 }}
 
 
-def decode_pair(raw, *, picture=False):
+class LocalAttachmentUnreachable(Refused):
+    """A refused loopback connection before any document request was sent."""
+
+
+_BILINGUAL_CHECK = "双语内容未通过基础语言检查。"
+_LINE_ENDS = frozenset("。！？")
+_LINE_WRAPPERS = frozenset((*OPEN, *OPEN.values(), "'", '"', "`", "<", ">", "《", "》", "〈", "〉",
+                            "〔", "〕", "［", "］", "｛", "｝"))
+
+
+class BilingualReplyRejected(ValueError):
+    """Ordinary local text had both fields but no safe bilingual reply."""
+
+    def __init__(self):
+        super().__init__(_BILINGUAL_CHECK)
+
+
+def _printable_pair(ja, zh):
+    return all(isinstance(text,str) and text.isprintable() and "｜" not in text for text in (ja,zh))
+
+
+def _bilingual_scripts(ja, zh):
+    return re.search("[ぁ-んァ-ヶ]",ja) and re.search("[一-龯]",zh)
+
+
+def _fold_parallel_sentences(ja, zh):
+    """Keep one pair: accept only clearly parallel, complete single lines."""
+    if not isinstance(ja,str) or not isinstance(zh,str):
+        raise BilingualReplyRejected()
+    japanese, chinese = (text.replace("\r\n","\n").split("\n",3) for text in (ja,zh))
+    if not 2 <= len(japanese) == len(chinese) <= 3:
+        raise BilingualReplyRejected()
+    for left,right in zip(japanese,chinese):
+        if not _printable_pair(left,right) or not _bilingual_scripts(left,right):
+            raise BilingualReplyRejected()
+        if any(line != line.strip() or line[-1] not in _LINE_ENDS
+               or set(line[:-1]).intersection("。！？!?") or set(line) & _LINE_WRAPPERS
+               for line in (left,right)):
+            raise BilingualReplyRejected()
+        try:
+            pair(left+"｜"+right)
+        except ValueError:
+            raise BilingualReplyRejected() from None
+    ja,zh = "".join(japanese),"".join(chinese)
+    try:
+        pair(ja+"｜"+zh)  # Retain the ordinary numeric-pair gate on the full reply.
+    except ValueError:
+        raise BilingualReplyRejected() from None
+    return ja,zh
+
+
+def decode_pair(raw, *, picture=False, ordinary_text=False):
     def no_duplicates(items):
         result = dict(items)
         if len(result) != len(items):
@@ -30,15 +81,19 @@ def decode_pair(raw, *, picture=False):
     if not isinstance(data, dict) or set(data) != {"ja", "zh"}:
         raise Refused("双语字段不完整。")
     ja, zh = data["ja"], data["zh"]
-    if not all(isinstance(x, str) and x.isprintable() and "｜" not in x for x in (ja, zh)):
-        raise Refused("双语内容未通过基础语言检查。")
+    ordinary_text = ordinary_text and not picture
+    if ordinary_text and any(isinstance(text,str) and "\n" in text for text in (ja,zh)):
+        ja,zh = _fold_parallel_sentences(ja,zh)
+    failure = BilingualReplyRejected if ordinary_text else lambda:Refused(_BILINGUAL_CHECK)
+    if not _printable_pair(ja,zh):
+        raise failure()
     # A chart label such as 赤色、左 can be valid Japanese without kana.
     labels = r"[一-龯0-9]{1,8}(?:[、,，] *[一-龯0-9]{1,8}){1,5}[。.]?"
     if picture and ((ja == zh and re.fullmatch(r"[0-9]{1,32}", ja))
                     or all(re.fullmatch(labels, item) and re.search("[一-龯]", item) for item in (ja, zh))):
         return ja + "｜" + zh
-    if not re.search("[ぁ-んァ-ヶ]", ja) or not re.search("[一-龯]", zh):
-        raise Refused("双语内容未通过基础语言检查。")
+    if not _bilingual_scripts(ja,zh):
+        raise failure()
     return ja + "｜" + zh
 
 
@@ -95,9 +150,12 @@ class _StopSocket:
 class Ollama:
     name = "ollama"
 
-    def __init__(self, model=MODELS[0]):
+    def __init__(self, model=MODELS[0], *, port=11434):
         if model not in MODELS:
             raise Refused("只允许已核对的本机模型。")
+        if type(port) is not int or not 1 <= port <= 65535:
+            raise Refused("仅允许本机 Ollama 端口。")
+        self.port = port
         self.model = model
 
     def prepare(self, messages):
@@ -154,12 +212,26 @@ class Ollama:
         picture = self.model == GEMMA and bool(request["messages"][-1].get("images"))
         if document and (not dual or picture or request.get("model") != GEMMA or request.get("tools")):
             raise Refused("本机文档请求格式无效。")
+        ordinary_text = (not document and not picture and preview is None
+                         and request.get("format") == PAIR_SCHEMA and not request.get("tools")
+                         and all(isinstance(message,dict) and message.keys() <= {"role","content"}
+                                 for message in request["messages"]))
         preview = preview if dual and self.model == GEMMA and not picture and not document else None
         prefix = ""
         pieces = []
-        conn = http.client.HTTPConnection("127.0.0.1",11434,timeout=120)
+        conn = http.client.HTTPConnection("127.0.0.1",self.port,timeout=120)
         reader = response = None
         try:
+            if document:
+                # Only a refusal before request() is known not to have sent the preview.
+                try:
+                    conn.connect()
+                except ConnectionRefusedError as exc:
+                    if cancelled is not None and cancelled.is_set():
+                        raise KeyboardInterrupt() from None
+                    raise LocalAttachmentUnreachable("本机 Gemma 未接受连接，本次没有发送附件。") from exc
+                if cancelled is not None and cancelled.is_set():
+                    raise KeyboardInterrupt()
             conn.request("POST","/api/chat",body,{"Content-Type":"application/json"})
             if cancelled is not None and isinstance(conn.sock,socket.socket):
                 reader = _StopSocket(conn.sock,cancelled)
@@ -207,9 +279,17 @@ class Ollama:
                     if document:
                         return "".join(pieces)
                     if dual:
-                        emit(decode_pair("".join(pieces), picture=picture))
+                        emit(decode_pair("".join(pieces),picture=picture,ordinary_text=ordinary_text))
                     return
             raise Refused("本机生成提前断开。")
+        except TimeoutError as exc:
+            if cancelled is not None and cancelled.is_set():
+                raise KeyboardInterrupt() from None
+            raise Refused("等待本机 Ollama 答复超时，请检查本机服务后手动重试；未切换至云端。") from exc
+        except BilingualReplyRejected:
+            if cancelled is not None and cancelled.is_set():
+                raise KeyboardInterrupt() from None
+            raise
         except (OSError,http.client.HTTPException,ValueError,AttributeError) as exc:
             if cancelled is not None and cancelled.is_set():
                 raise KeyboardInterrupt() from None

@@ -11,7 +11,7 @@ from amadeus.core import Chat, Refused, Store
 from amadeus.local import Ollama, GEMMA
 from amadeus.extraction import ZONE
 from amadeus.providers import Mock
-from amadeus.reflection import LIMIT, diary, format_diary, generate
+from amadeus.reflection import LIMIT, diary, diary_source, format_diary, generate
 
 
 class DiaryTests(unittest.TestCase):
@@ -127,6 +127,83 @@ class DiaryTests(unittest.TestCase):
             self.assertIsNone(generate(result, provider, stop))
         with self.assertRaisesRegex(Refused, "本机 Gemma"):
             generate(result, Mock(), stop)
+
+    def test_paused_diary_sources_never_reach_preview_or_reflection(self):
+        q = "问观点「北辰」：看哪张图？"
+        self.send("经历「北辰」：可补充的初始记录")
+        self.send(q, "昔の図。｜暂停主题的旧观点。")
+        self.now += 86400
+        self.send("更正经历「北辰」：暂停主题的更正")
+        self.send(q, "一枚目。｜暂停主题的当日观点一。")
+        self.send(q, "二枚目。｜暂停主题的当日观点二。")
+        self.send("问承诺「北辰」：下次讨论什么？", "絵を比べたい。｜承诺专属合成原话。")
+        self.send("经历「远山」：可见旁支的记录")
+        initial = self.view()
+        self.assertTrue(initial.observations and initial.candidates and initial.comparisons)
+        commitment = next(s for s in initial.sources if s.kind == "承诺提案")
+
+        memory = self.store.memory
+        memory.put("mock", "北辰", "合成主题", self.now)
+        memory.mute("mock", "北辰", True)
+        before = self.store.db.total_changes
+        paused = self.view()
+        self.assertEqual([s.label for s in paused.sources], ["远山"])
+        self.assertFalse(paused.truncated)
+        self.assertEqual((paused.observations, paused.candidates, paused.comparisons), ((), (), ()))
+        self.assertNotIn("北辰", format_diary(paused))
+        with self.assertRaisesRegex(ValueError, "暂停"):
+            diary_source(self.store, "mock", "kurisu-v4", self.now,
+                         str(paused.day), commitment.turn_id)
+        unrelated, = paused.sources
+        self.assertIn("可见旁支", diary_source(self.store, "mock", "kurisu-v4", self.now,
+                                               str(paused.day), unrelated.turn_id))
+        sent = []
+        provider = Ollama(GEMMA)
+
+        def stream(body, emit):
+            sent.append(json.loads(body))
+            emit("記録を確認する。[#7]｜可核对这条记录。[#7]")
+
+        with patch.object(provider, "stream", side_effect=stream):
+            draft = generate(paused, provider, Event())
+        self.assertEqual(draft.sources, (unrelated,))
+        self.assertEqual(json.loads(sent[0]["messages"][-1]["content"]), [
+            {"编号": "[#7]", "类型": "经历", "标签": "远山", "节选": "可见旁支的记录"}])
+        self.assertEqual(self.store.db.total_changes, before)
+        # A diary is an eligible projection; explicit raw history is retained.
+        self.assertTrue(self.store.timeline.find("mock", "承诺专属合成原话"))
+
+        memory.mute("mock", "北辰", False)
+        self.assertEqual(self.view(), initial)
+        self.assertIn("承诺专属合成原话", diary_source(self.store, "mock", "kurisu-v4", self.now,
+                                                       str(initial.day), commitment.turn_id))
+        memory.mute("mock", "北辰", True)
+        self.store.timeline.erase("mock", self.store.timeline.preview("mock", commitment.seq))
+        memory.mute("mock", "北辰", False)
+        self.assertNotIn(commitment.turn_id, [s.turn_id for s in self.view().sources])
+        self.assertFalse(self.store.timeline.find("mock", "承诺专属合成原话"))
+        with self.assertRaises(ValueError):
+            diary_source(self.store, "mock", "kurisu-v4", self.now,
+                         str(initial.day), commitment.turn_id)
+
+    def test_paused_rows_do_not_consume_daily_capacity_or_cross_scope(self):
+        self.send("经历「远山」：早些时候、仍可用的经历")
+        for i in range(LIMIT + 2):
+            self.send(f"经历「北辰」：暂停的合成记录{i}")
+
+        class LocalFixture(Mock):
+            name = "ollama"
+
+        other = Chat(self.store, LocalFixture(0), "dual", clock=lambda: self.now)
+        self.assertEqual(other.send("经历「北辰」：独立范围仍可查看", lambda _: None), "done")
+        memory = self.store.memory
+        memory.put("mock", "北辰", "仅暂停模拟范围", self.now)
+        memory.mute("mock", "北辰", True)
+        result = self.view()
+        self.assertEqual([s.label for s in result.sources], ["远山"])
+        self.assertFalse(result.truncated)
+        self.assertEqual([s.excerpt for s in diary(self.store.db, "ollama", "kurisu-v3", self.now).sources],
+                         ["独立范围仍可查看"])
 
     def test_limits_and_no_fabricated_entries(self):
         self.assertIn("没有可用的来源", format_diary(self.view()))

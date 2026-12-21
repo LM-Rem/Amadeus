@@ -141,6 +141,8 @@ class PocketActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        // Restore only task chrome, never a private question, answer, or connection.
+        privateMode = PocketPrivateRestore.restore(state?.let { saved -> { key -> saved.getBoolean(key,false) } })
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -271,7 +273,8 @@ class PocketActivity : Activity() {
                 if (!isDestroyed) {
                     file = ready
                     controls()
-                    if (ready == null) status.text = "模型未就绪，请检查安装和可用空间后重新打开"
+                    if (ready == null) status.text = (if (privateMode) "私密 · " else "")+
+                        "模型未就绪，请检查安装和可用空间后重新打开"
                 }
             }
         }.start()
@@ -299,10 +302,10 @@ class PocketActivity : Activity() {
         }
         export.isEnabled = canExport() && pendingExport == null
         status.text = when {
+            privateMode -> PocketPrivateRestore.privateStatus(file != null,job != 0L)
             unreadable -> "记录无法读取，已阻止覆盖。可切换私密或清空"
             file == null -> "首次准备模型 · 约需 500 MB 可用空间"
             job != 0L -> "正在手机上思考…"
-            privateMode -> "私密 · 离开页面即清空，不写入记录"
             sharing -> "本机回答 · 普通对话同步中，切到联机页会断开同步"
             else -> "离线 · 仅在手机加密保留最近 30 轮"
         }
@@ -355,7 +358,7 @@ class PocketActivity : Activity() {
 
     private fun reload() {
         unreadable = false
-        turns = if (privateMode) emptyList() else try { journal.read() }
+        turns = try { PocketPrivateRestore.rows(privateMode) { journal.read() } }
             catch (_: Exception) { unreadable = true; emptyList() }
         redraw()
         controls()
@@ -389,6 +392,7 @@ class PocketActivity : Activity() {
 
     override fun onSaveInstanceState(state: Bundle) {
         super.onSaveInstanceState(state)
+        PocketPrivateRestore.save(privateMode,state::putBoolean)
         val selected = pendingExport ?: return
         if (!canExport()) return
         val positions = selected.map { turns.indexOf(it) }
@@ -398,9 +402,10 @@ class PocketActivity : Activity() {
     }
 
     private fun restoreExport(state: Bundle?) {
+        if (!canExport()) return
         val positions = state?.getIntArray("pocket_export_positions") ?: return
         val fingerprint = state.getByteArray("pocket_export_journal") ?: return
-        if (canExport() && positions.size in 1..30 && positions.distinct().size == positions.size &&
+        if (positions.size in 1..30 && positions.distinct().size == positions.size &&
             positions.all { it in turns.indices } && fingerprint.contentEquals(journalFingerprint())) {
             pendingExport = positions.map { turns[it] }
         }

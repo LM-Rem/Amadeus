@@ -12,8 +12,7 @@ def localized(ja, zh, lang):
     return {"zh":zh, "ja":ja, "dual":ja+"｜"+zh}[lang]
 
 
-def normalize_query(question):
-    text = unicodedata.normalize("NFKC", question).strip().rstrip("?。!")
+def _comparison_query(text):
     # A comparison requests both endpoints of the same event's history.
     # Keep evidence selection, redaction and ambiguity checks in history_reply.
     compare = re.fullmatch(
@@ -29,6 +28,34 @@ def normalize_query(question):
         r"(?:で|は)?(?:それぞれ)?(?:いつ|何日)(?:ですか)?)", text)
     if compare:
         return (compare[1] or "") + JA_KEYS[compare[2]] + "原定哪天"
+    return None
+
+
+_COMPARISON_SOURCE = re.compile(
+    r"(?:分别|各自)?(?:的?依据(?:是)?|根据)?哪(?:一|两|二)?条(?:消息|记录|原文)(?:能确认|可核实)?"
+    r"|(?:それぞれ)?どの(?:記録|発言)(?:ですか|が根拠ですか)"
+    r"|根拠(?:になった|の)(?:発言|記録)(?:も(?:教えて(?:ください)?)?)?")
+
+
+def _comparison_source_query(question):
+    # Only peel a short, separate evidence question from a fully matched
+    # single-event comparison. Do not drop another fact request or event.
+    text = unicodedata.normalize("NFKC", question).strip().rstrip("?。!")
+    pair = re.fullmatch(r"([^?。!]+)[?。!]\s*(.+)", text)
+    comparison = _comparison_query(pair[1].strip()) if pair else None
+    if comparison:
+        if _COMPARISON_SOURCE.fullmatch(pair[2]):
+            return comparison, False
+        if _COMPARISON_SOURCE.search(pair[2]):
+            return None, True
+    return None, False
+
+
+def normalize_query(question):
+    text = unicodedata.normalize("NFKC", question).strip().rstrip("?。!")
+    comparison = _comparison_query(text)
+    if comparison:
+        return comparison
     jp = re.fullmatch(rf"(?:(「\w{{1,20}}」)の?)?({'|'.join(JA_KEYS)})は(.+)", text)
     if jp:
         topic = (jp[1] or "") + JA_KEYS[jp[2]]
@@ -359,7 +386,11 @@ def named_query(text, memory, scope, now, lang):
 
 def history_reply(question, memory, scope, now, lang):
     """Return a local answer and its evidence, never prompt the model with old dates."""
-    text = normalize_query(question)
+    comparison_source, mixed = _comparison_source_query(question)
+    if mixed:
+        return localized("予定と根拠を一件ずつ確認してください。",
+                         "请分别核对每一项日程及其来源。", lang), ()
+    text = comparison_source or normalize_query(question)
     period = r"(?:原定|原来|最初|上一次|上次|改期前|之前|最早)"
     match = re.fullmatch(
         rf"(?:我的)?(?:({period})的?({EVENT})|({EVENT})({period}))(?:是)?(?:定在|在|安排在|改到)?"
@@ -434,6 +465,18 @@ def history_reply(question, memory, scope, now, lang):
                                f"最后记录的日期是{current.value}，已过期。", lang))
     else:
         lines.append(localized(f"今の予定は{current.due}です。", f"现在定在{current.value}。", lang))
+    if comparison_source:
+        current_number = memory.plan_source_number(scope, current.revision)
+        first_number = memory.plan_source_number(scope, old.revision) if old != current else None
+        if current_number is None or (old != current and first_number is None):
+            return unknown, ()
+        if first_number is None:
+            lines.append(localized(f"現在の状態の根拠は発言 #{current_number} です。",
+                                   f"当前状态依据是消息 #{current_number}。", lang))
+        else:
+            lines.append(localized(
+                f"最初の根拠は発言 #{first_number}、現在の状態の根拠は発言 #{current_number} です。",
+                f"原定记录依据是消息 #{first_number}，当前状态依据是消息 #{current_number}。", lang))
     return "\n".join(lines), (old.revision, current.revision)
 
 

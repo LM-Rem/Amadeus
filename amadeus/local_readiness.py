@@ -20,11 +20,11 @@ class LocalReadiness:
     resident: bool | None = None
 
 
-def _get(path):
+def _get(path, *, port=PORT):
     if path not in PATHS:
         raise ValueError("endpoint not permitted")
     deadline = monotonic() + TIMEOUT
-    conn = http.client.HTTPConnection(HOST, PORT, timeout=TIMEOUT)
+    conn = http.client.HTTPConnection(HOST, port, timeout=TIMEOUT)
     try:
         conn.request("GET",path, headers={"Accept":"application/json"})
         reply = conn.getresponse()
@@ -99,6 +99,33 @@ def model_lines(state):
     if state.installed is False:
         return ("本机 Ollama 已响应。", "未在登记清单中找到目标模型；按安装说明核对目标模型，再手动重新检查。")
     return ("本机 Ollama 已响应。", installed[state.installed]+"；"+resident[state.resident]+"。")
+
+
+def startup_model_notice(outcome=None):
+    """Summarize only what this launch already learned, without touching the service."""
+    return {
+        None:"尚未核对本机模型 · 点「本机就绪」",
+        "listed":"启动时已登记目标模型 · 未检查是否驻留",
+        "invalid_path":"所选模型仓不可用 · 核对所选目录后重新打开",
+        "missing_tag":"启动时未登记目标模型 · 核对 Ollama 模型后点「本机就绪」",
+        "not_ready":"启动时本机服务未就绪 · 打开 Ollama 后点「本机就绪」",
+    }.get(outcome, "启动时未能确认本机模型 · 点「本机就绪」")
+
+
+def checked_model_notice(state):
+    """Show the last read-only snapshot, not a permanent availability guarantee."""
+    if state.service == "unreachable":
+        return "上次检查：本机服务未响应 · 打开 Ollama 后重新检查"
+    if state.service != "responsive":
+        return "上次检查：未能核实本机服务 · 可重新检查"
+    if state.installed is False and state.resident is True:
+        return "上次检查：登记与驻留不一致 · 请重新检查"
+    if state.installed is False:
+        return "上次检查：未登记目标模型 · 核对 Ollama 模型后重新检查"
+    if state.installed is not True:
+        return "上次检查：目标模型是否登记未知 · 可重新检查"
+    residency = {True:"当时已驻留",False:"当时未驻留，首问可能等待加载",None:"是否驻留未知"}
+    return "上次检查：已登记目标模型 · " + residency[state.resident]
 
 
 class ReadinessJobs:

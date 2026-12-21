@@ -1,0 +1,20 @@
+--- a/amadeus/retrieval.py
++++ b/amadeus/retrieval.py
+@@ -2,6 +2,7 @@
+ import http.client
+ import json
+ import math
++from operator import mul
+ import unicodedata
+ from dataclasses import dataclass
+ from .extraction import match_rank, event_parts
+@@ -58,7 +59,8 @@
+         if any(len(v) != len(q) for v in self.cache.values()):
+             self.cache.clear()
+             raise Unavailable("模型维度变化")
+-        return {key:sum(a*b for a,b in zip(q,v)) for key,v in self.cache.items()}
++        # Same rounded products, order and Python sum; avoid the generator frame.
++        return {key:sum(map(mul,q,v)) for key,v in self.cache.items()}
+ 
+ 
+ @dataclass(frozen=True)

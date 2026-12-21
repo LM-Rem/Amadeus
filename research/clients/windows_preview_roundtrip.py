@@ -91,6 +91,24 @@ if op == "seed":
         archive.export()
         if chat.send(expected[1], lambda _: None) != "done" or archive.verify() < 1:
             raise SystemExit("failed to append verified fixture")
+elif op == "private":
+    from amadeus import desktop, pipelined_voice
+    if not Path(pipelined_voice.__file__).resolve().is_relative_to(Path.cwd()):
+        raise RuntimeError("missing installed speech support")
+    private_text = "synthetic_private_marker_release_roundtrip"
+    with cli_store(db_path) as store:
+        chat = Chat(store, Mock(0), "dual")
+        if not chat.history():
+            raise RuntimeError("ordinary synthetic rows missing")
+        chat.toggle_private()
+        if chat.history() or chat.send(private_text, lambda _: None) != "done" or not chat.history():
+            raise RuntimeError("ordinary/private view boundary failed")
+        chat.toggle_private()
+        if (private_text in repr(chat.history())
+                or any(private_text in line for line in store.db.iterdump())):
+            raise RuntimeError("private synthetic marker persisted")
+elif op == "read":
+    pass
 elif op == "recover":
     tomb = db_path.with_name("isolated-fixture-removed.sqlite3")
     if not db_path.is_file() or tomb.exists():
@@ -113,7 +131,7 @@ def _parse(stdout):
     return json.loads(lines[-1])
 
 
-def run(manager, before, after, *, dates=False):
+def run(manager, before, after, *, dates=False, private_probe=False, installed_check=None, return_check=None):
     if os.name != "nt":
         raise RuntimeError("this probe requires Windows DPAPI")
     package = (manager.absolute(), before.absolute(), after.absolute())
@@ -183,7 +201,14 @@ def run(manager, before, after, *, dates=False):
         if (active / db_name).exists() or sha256((prior / db_name).read_bytes()).hexdigest() != prior_hash:
             raise RuntimeError("activating the next release touched the previous profile")
         date_result = fixture(new, "dates", "日程") if dates else None
+        extra = None
+        if installed_check is not None:
+            installed = profile_root / "versions" / new
+            new_env = {**env, "LOCALAPPDATA": str(active), "APPDATA": str(active), "TEMP": temp, "TMP": temp}
+            extra = installed_check(execute, installed, new_env, case)
         after_result = fixture(new, "seed", "乙")
+        if private_probe and fixture(new, "private", "乙") != after_result:
+            raise RuntimeError("private use altered ordinary history")
         after_hash = sha256((active / db_name).read_bytes()).hexdigest()
         if before_result["digest"] == after_result["digest"]:
             raise RuntimeError("fixture content was not distinguishable")
@@ -195,7 +220,20 @@ def run(manager, before, after, *, dates=False):
                 sha256((active / db_name).read_bytes()).hexdigest() != after_hash or
                 sha256(sentinel.read_bytes()).hexdigest() != initial):
             raise RuntimeError("rollback/recovery changed another profile or lost a turn")
-        return {**({"installed_dates": date_result} if dates else {}), "versions": [old, new, old], "installed_tk_smoke": 3,
+        revisited = None
+        if return_check is not None:
+            restored_hash = sha256((prior / db_name).read_bytes()).hexdigest()
+            revisited = return_check(execute,case,profile_root,old,new,env,make_visible)
+            if (command("status")["active"] != new or fixture(new, "read", "乙") != after_result
+                    or sha256((prior / db_name).read_bytes()).hexdigest() != restored_hash
+                    or sha256((active / db_name).read_bytes()).hexdigest() != after_hash
+                    or sha256(sentinel.read_bytes()).hexdigest() != initial):
+                raise RuntimeError("return to new release failed or changed another profile")
+        return {**({"rollback_and_return": revisited} if revisited is not None else {}),
+                **({"installed_combined_checks": extra} if extra is not None else {}),
+                **({"installed_private_isolation": True} if private_probe else {}), **({"installed_dates": date_result} if dates else {}),
+                "versions": [old, new, old, *([new] if return_check is not None else [])],
+                "installed_tk_smoke": 4 if return_check is not None else 3,
                 "separate_dpapi_profiles": True, "older_archive_replayed": True,
                 "older_fixture_turns": restored["fixture_turns"], "ordinary_fixture_untouched": True}
 

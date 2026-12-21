@@ -8,6 +8,7 @@ from tkinter.scrolledtext import ScrolledText
 from .core import Refused
 from .document_input import read_document
 from .document_qa import ask, normalized_question
+from .local import LocalAttachmentUnreachable
 from .pictures import dimensions
 from .screenshot_qa import ask as ask_screenshot
 
@@ -34,6 +35,8 @@ def _work(fn, args, stop, result, action):
         if stop.is_set():
             return
         report = "error","本机临时问答已取消。"
+    except LocalAttachmentUnreachable as exc:
+        report = "unreachable",str(exc)
     except Refused as exc:
         report = "error",str(exc)
     except ValueError as exc:
@@ -114,7 +117,7 @@ class DocumentPanel:
         else:
             _replace(self.preview,"")
         _replace(self.answer,"")
-        self.ask_btn.configure(state="disabled")
+        self.ask_btn.configure(text="确认并在本机问", state="disabled")
 
     def choose(self):
         if not self.active() or self.owner.busy or self.owner.recorder:
@@ -152,6 +155,7 @@ class DocumentPanel:
             self.status.set(str(exc))
             return "break"
         _replace(self.answer,"")
+        self.ask_btn.configure(text="确认并在本机问")
         self.status.set("本机 Gemma 正在读取这份预览。Esc 可撤回。")
         source = self.document
         if self.screenshot:
@@ -186,7 +190,12 @@ class DocumentPanel:
         self.job = None
         if stop.is_set() or not self.active():
             return
-        if state == "error":
+        if (state == "unreachable" and action == "ask" and not self.screenshot
+                and self.document is not None):
+            self.status.set(value+" 已保留当前预览和问题，服务恢复后可点「确认重试」。")
+            self.ask_btn.configure(text="确认重试", state="normal")
+            return
+        if state in ("error", "unreachable"):
             self._clear()
             self.status.set(value+(" 请重新贴截图。" if self.screenshot else " 请重新选择文件。"))
             return

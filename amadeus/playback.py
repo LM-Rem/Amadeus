@@ -51,14 +51,19 @@ class SilentPreview:
     samples: object = None
 
 
+class GenerationFailed(Exception):
+    pass
+
+
 class Speaker:
     """One producer per console. A new turn invalidates every older ticket."""
     def __init__(self, notify, factory=JapaneseVoice, sink=output, *, warmup=False, segment=False, chunk_size=240,
-                 on_failure=None):
+                 on_failure=None, prefetch_parts=False):
         self.notify, self.factory, self.sink = notify, factory, sink
         self.on_failure = on_failure
         self.warmup = warmup
         self.segment = segment
+        self.prefetch_parts = prefetch_parts
         if not 40 <= chunk_size <= 240:
             raise ValueError("朗读分段长度无效")
         self.chunk_size = chunk_size
@@ -70,6 +75,7 @@ class Speaker:
         self.ticket = Event()
         self.drained = set()
         self.failed_ticket = None
+        self._failed_stage = None
         self.output_active = False
         self._playing = None
         self._voice_stage = "starting" if warmup else "idle"
@@ -111,7 +117,7 @@ class Speaker:
             self.discard_preview(self.ticket)
             self.ticket = Event()
             self.drained.clear()
-            self.failed_ticket = None
+            self.failed_ticket = self._failed_stage = None
             return self.ticket
 
     def cancel_report(self, ticket, *, include_stopped=False):
@@ -132,6 +138,12 @@ class Speaker:
             if ticket is None or ticket is not self.ticket or ticket is not self.failed_ticket:
                 return None
             return frozenset(self.drained)
+
+    def failure_stage(self, ticket):
+        """Report only the fixed category for the current failed ticket."""
+        with self.condition:
+            if ticket is not None and ticket is self.ticket and ticket is self.failed_ticket:
+                return self._failed_stage
 
     def output_idle(self, ticket=None):
         """Non-blocking acknowledgement that no output sink still owns the device."""
@@ -177,11 +189,16 @@ class Speaker:
             if self.closed or ticket is not self.ticket or ticket.is_set() or len(self.pending) >= 8:
                 return False
             parts = split_utterance(text, self.chunk_size) if self.segment else ((text,) if 0 < len(text) <= 240 and text.strip() else ())
+            planned = ()
+            if self.prefetch_parts:
+                from .pipelined_voice import pilot_parts
+                planned = pilot_parts(text)
+                parts = planned or parts
             if not parts:
                 return False
             if index == 1 and self.preview and self.preview.text != parts[0]:
                 self.discard_preview(ticket)
-            self.pending.append((ticket, index, parts))
+            self.pending.append((ticket, index, parts, bool(planned)))
             self.condition.notify()
             return True
 
@@ -246,48 +263,34 @@ class Speaker:
                         except Exception:
                             pass
                     continue
-                ticket, index, parts = task
+                ticket, index, parts, planned = task
+                fault = "load"
                 try:
                     if voice is None:
                         voice = self._make_voice()
+                    fault = None
                     interruptible = getattr(voice, "generate_interruptible", None)
-                    for position, text in enumerate(parts):
-                        if ticket.is_set():
-                            break
-                        samples = None
-                        if index == 1 and position == 0:
-                            with self.condition:
-                                draft = self.preview
-                                if draft and draft.ticket is ticket and draft.text == text and not draft.quit.is_set():
-                                    samples = draft.samples
-                                self.discard_preview(ticket)
-                        if samples is None:
-                            try:
-                                samples = interruptible(text, ticket) if interruptible else voice.generate(text)
-                            except Exception:
-                                # A later, explicit plan may reinitialize the same voice;
-                                # leave a healthy engine intact on an output-device fault.
-                                if not ticket.is_set():
-                                    prior, voice = voice, None
-                                    self._voice_status("failed")
-                                    close = getattr(prior,"close",None)
-                                    if close:
-                                        try:
-                                            close()
-                                        except Exception:
-                                            pass
-                                raise
+                    def synth(text, stop):
+                        try:
+                            samples = interruptible(text, stop) if interruptible else voice.generate(text)
+                            return samples, voice.rate
+                        except Exception as exc:
+                            raise GenerationFailed() from exc
+
+                    def deliver(samples, rate):
+                        nonlocal fault
                         with self.condition:
                             if ticket.is_set():
-                                break
+                                return
                             self.output_active = True
                             self._playing = ticket, index
                         try:
-                            self.sink(samples, voice.rate, ticket)
+                            self.sink(samples, rate, ticket)
                             with self.condition:
                                 if not ticket.is_set():
                                     self._device_stage = "drained"
                         except Exception:
+                            fault = "output"
                             with self.condition:
                                 if not ticket.is_set():
                                     self._device_stage = "failed"
@@ -297,14 +300,46 @@ class Speaker:
                                 self.output_active = False
                                 self._playing = None
                                 self.condition.notify_all()
+
+                    if planned:
+                        from .pipelined_voice import overlap
+                        overlap(parts, ticket, synth, deliver)
+                    else:
+                        for position, text in enumerate(parts):
+                            if ticket.is_set():
+                                break
+                            samples = None
+                            if index == 1 and position == 0:
+                                with self.condition:
+                                    draft = self.preview
+                                    if draft and draft.ticket is ticket and draft.text == text and not draft.quit.is_set():
+                                        samples = draft.samples
+                                    self.discard_preview(ticket)
+                            if samples is None:
+                                samples, rate = synth(text, ticket)
+                            else:
+                                rate = voice.rate
+                            deliver(samples, rate)
                     status = "drained"
+                except GenerationFailed:
+                    fault = "synthesis"
+                    if not ticket.is_set():
+                        prior, voice = voice, None
+                        self._voice_status("failed")
+                        close = getattr(prior,"close",None)
+                        if close:
+                            try:
+                                close()
+                            except Exception:
+                                pass
+                    status = "unavailable"
                 except Exception:
                     status = "unavailable"
                 with self.condition:
                     if not ticket.is_set():
                         if status == "unavailable":
                             self.pending.clear()
-                            self.failed_ticket = ticket
+                            self.failed_ticket, self._failed_stage = ticket, fault
                             ticket.set()
                             if self.on_failure:
                                 self.on_failure(ticket)

@@ -76,6 +76,75 @@ class PlanHistoryTest(unittest.TestCase):
         self.assertIn("标签", self.say("面试最初和现在分别是哪天？"))
         self.assertEqual(len(self.memory.versions("mock", "面试-星河")), 3)
 
+    def test_compound_date_comparison_cites_both_exact_source_turns(self):
+        self.say("明天有会议")
+        self.say("会议改到后天")
+        self.say("会议改到下周一")
+        self.say("明天有「星河」面试")
+        self.say("「星河」面试改到下周一")
+        self.say("本周日有「星河2」面试")
+        for question, key, original, updated in (
+            ("会议最初和现在分别是哪天？依据是哪两条消息？", "会议", 1, 3),
+            ("会議の当初と現在の日程を教えてください。根拠になった発言も。", "会议", 1, 3),
+            ("会議の当初と現在の日程を教えてください。どの記録ですか？", "会议", 1, 3),
+            ("「星河」面试最初和现在分别是哪天？分别依据哪条原文？", "面试-星河", 4, 5),
+            ("「星河」の面接の初回と今の日程を順に教えて？どの記録ですか？", "面试-星河", 4, 5),
+        ):
+            with self.subTest(question=question):
+                answer = self.say(question)
+                current, *_, first = self.memory.plan_history("mock", key)
+                self.assertIn(first.due, answer)
+                self.assertIn(current.due, answer)
+                self.assertLess(answer.index(first.due), answer.index(current.due))
+                self.assertIn(f"原定记录依据是消息 #{original}，当前状态依据是消息 #{updated}", answer)
+                self.assertIn(f"最初の根拠は発言 #{original}、現在の状態の根拠は発言 #{updated}", answer)
+                self.assertNotIn("2027-01-02", answer)
+                self.assertNotIn("2027-01-03", answer)
+                turn, = self.store.db.execute("SELECT id FROM turns ORDER BY seq DESC LIMIT 1").fetchone()
+                self.assertEqual({r for r, _ in self.memory.dependencies(turn)}, {first.revision, current.revision})
+        self.assertNotIn("消息 #", self.say("会议最初和现在分别是哪天？"))
+
+    def test_compound_comparison_keeps_unknown_ambiguous_and_other_clause_closed(self):
+        self.say("明天有「雁湾」会议")
+        self.say("「雁湾」会议改到下周一")
+        self.say("后天有「雁湾2」会议")
+        for q in ("会议原定和现在各是几号？分别依据哪条消息？",
+                  "「雁湾3」会议原定和现在各是几号？分别依据哪条消息？",
+                  "「雁湾」会议原定和现在各是几号？「雁湾2」会议依据是哪条消息？",
+                  "会议原定和现在各是几号？依据是哪条消息？还记得其他安排吗？"):
+            with self.subTest(question=q):
+                answer = self.say(q)
+                self.assertNotIn("2027", answer)
+                self.assertNotIn("消息 #", answer)
+
+    def test_compound_comparison_omits_paused_private_withdrawn_and_missing_sources(self):
+        self.say("明天有会议")
+        self.say("会议改到下周一")
+        first = self.memory.plan_history("mock", "会议")[-1]
+        q = "会議の当初と現在の日程を教えてください。どの記録が根拠ですか？"
+        self.assertIn("原定记录依据是消息 #1", self.say(q))
+        self.chat.toggle_private()
+        self.assertNotIn("2027", self.say(q))
+        self.assertNotIn("消息 #", self.say(q))
+        self.chat.toggle_private()
+        self.memory.mute("mock", "会议", True)
+        self.assertNotIn("2027", self.say(q))
+        self.assertNotIn("消息 #", self.say(q))
+        self.memory.mute("mock", "会议", False)
+        with self.store.db:
+            self.store.db.execute("UPDATE extraction SET source=NULL WHERE revision=?", (first.revision,))
+        answer = self.say(q)
+        self.assertIn("没有更早的日期记录", answer)
+        self.assertIn("当前状态依据是消息 #2", answer)
+        self.assertNotIn("消息 #1", answer)
+        self.assertNotIn(first.due, answer)
+        self.store.timeline.build()
+        self.memory.forget("mock", "会议")
+        self.store.timeline.build()
+        answer = self.say(q)
+        self.assertNotIn("2027", answer)
+        self.assertNotIn("消息 #", answer)
+
     def test_compare_dates_respects_withdrawal_and_private(self):
         q = "会議の最初と今の日程を教えてください。"
         self.say("明天有会议")

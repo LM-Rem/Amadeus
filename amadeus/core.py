@@ -196,13 +196,13 @@ class Chat:
         self.recollection = None
         self.project_focus = None
         self.last_plan = None
-        self.saved = None
+        self.saved = self.completed_turn_id = None
 
     def toggle_private(self):
         self.recollection = None
         self.project_focus = None
         self.last_plan = None
-        self.saved = None
+        self.saved = self.completed_turn_id = None
         self.transient.clear()
         self.private = [] if self.private is None else None
 
@@ -230,13 +230,14 @@ class Chat:
         self.store.begin(key, scope, question, self.card["version"], self.lang, billable=False, recorded=now)
         self.store.finish(key, answer, "done", None)
         emit(answer)
+        self.completed_turn_id = key
         return "done"
 
     def send(self, question, emit, *, cancelled=None, prepare_voice=None):
         self.recollection = None
         focus, self.project_focus = self.project_focus, None
         prior_plan, self.last_plan = self.last_plan, None
-        self.saved = None
+        self.saved = self.completed_turn_id = None
         if not question.strip() or len(question.encode()) > MAX_BYTES:
             raise Refused("请输入非空文本，单条上限 12000 个 UTF-8 字节。")
         ephemeral = self.private is not None
@@ -366,7 +367,10 @@ class Chat:
         if not inquiry and not text_task:
             direct = direct or render(question, change, facts, self.lang)
         if not direct and not change and not text_task:
-            direct = grounded_reply(prompt_question, self.lang, len(messages) > 2, self.card["version"])
+            # Reconsideration embeds the verified opinion chain in a single user
+            # message. This proves a previous statement, not a shared experience.
+            direct = grounded_reply(prompt_question, self.lang, len(messages) > 2,
+                                    self.card["version"], selected_opinion=bool(inquiry and quoted))
         request = provider.prepare(messages) if not direct else None
         key = uuid4().hex
         if not ephemeral:
@@ -438,6 +442,8 @@ class Chat:
             else:
                 learned = (change, now) if change else None
                 rev = self.store.finish(key, answer, status, cost, impulse, learned)
+                if status == "done":
+                    self.completed_turn_id = key
                 if rev:
                     self.saved = (rev, change)
                     if change.due:

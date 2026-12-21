@@ -1,17 +1,26 @@
 """Explicit portable preview assets; no imports or binaries from material roots."""
 import argparse
+from contextlib import ExitStack, contextmanager
 import http.client
 from hashlib import sha256
+from importlib.util import find_spec
 import json
 import math
 import os
+import sys
 from time import monotonic
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from .windows_release import ReleaseError, _chain, fixed_material_location
+from .windows_release import ReleaseError, _chain, fixed_material_location, model_store_location
 from .avatar import KURISU, RUNTIME, ROOT
 
+MODEL_STORE_LAUNCH_API = 1
+ASR_ROOT_LAUNCH_API = 1
+ASR_FILES = {
+    "tokens.txt": (315894,"f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"),
+    "model.int8.onnx": (239233841,"c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51"),
+}
 F1 = {
     "config.json": "4099082b107a9d4029849ac76b89eca65e03732660969c2babe5bf308c7357f2",
     "onnx/duration_predictor.onnx": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db",
@@ -77,6 +86,40 @@ def load(directory, staging=None):
     return files
 
 
+def stage_asr(source, destination):
+    """The isolated process uses exactly the bytes verified from this fixed pair."""
+    from tools.build_windows_preview import _windows_read
+    for name,(size,digest) in ASR_FILES.items():
+        raw = _windows_read(source/name,size)
+        if len(raw) != size or sha256(raw).hexdigest() != digest:
+            raise ReleaseError("识别素材不是该试用已核对的 SenseVoice 版本。")
+        with (destination/name).open("xb") as target:
+            target.write(raw)
+        del raw
+
+
+@contextmanager
+def preview_asr(selected, blocked=()):
+    if selected is not None:
+        try:
+            source = model_store_location(selected,blocked)
+            if any(find_spec(module) is None for module in ("numpy","sherpa_onnx")):
+                raise ReleaseError("本机缺少转写依赖。")
+        except (ReleaseError,ImportError,OSError,ValueError):
+            print("未启用本机转写：素材目录不可用或缺少依赖。文字输入仍可用。",file=sys.stderr)
+        else:
+            with ExitStack() as owned:
+                try:
+                    folder = Path(owned.enter_context(TemporaryDirectory(prefix="amadeus-preview-asr-")))
+                    stage_asr(source,folder)
+                except (ReleaseError,OSError,ValueError):
+                    print("未启用本机转写：无法核验 SenseVoice 模型和词表。文字输入仍可用。",file=sys.stderr)
+                else:
+                    yield folder
+                    return
+    yield None
+
+
 class PortablePose:
     """Small packaged idle/envelope controller, never loads an external DLL."""
     def envelope(self, samples, rate):
@@ -97,11 +140,32 @@ class PortablePose:
 
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode",choices=("check","live2d","live2d-smoke","live2d-verify"))
-    parser.add_argument("--material-root",required=True,type=Path)
+    parser.add_argument("mode",choices=("check","mock","gemma","live2d","live2d-smoke","live2d-verify"))
+    parser.add_argument("--material-root",type=Path)
+    parser.add_argument("--model-store",type=Path)
+    parser.add_argument("--asr-root",type=Path)
     args=parser.parse_args(argv)
+    blocked=(ROOT,*[os.environ[k] for k in ("APPDATA","LOCALAPPDATA") if os.environ.get(k)])
     try:
-        directory=material_root(args.material_root, (ROOT,*[os.environ[k] for k in ("APPDATA","LOCALAPPDATA") if os.environ.get(k)]))
+        store=None
+        if args.model_store is not None:
+            if args.mode not in ("gemma","live2d"):
+                raise ReleaseError("模型仓参数只用于显式启动。")
+            store=model_store_location(args.model_store,blocked)
+        if args.asr_root is not None and args.mode not in ("gemma","live2d"):
+            raise ReleaseError("识别素材仅用于显式启动 Gemma 或 Live2D。")
+        if args.mode in ("gemma","mock"):
+            if args.material_root is not None:
+                raise ReleaseError("角色素材仅用于角色预览或检查。")
+            from .desktop import main as desktop_main
+            from .local import GEMMA
+            cli = ["--local","--model",GEMMA] if args.mode=="gemma" else []
+            with preview_asr(args.asr_root,blocked) as asr_root:
+                desktop_main(argv=cli,preview_model_store=store,preview_asr_root=asr_root)
+            return 0
+        if args.material_root is None:
+            raise ReleaseError("角色预览须明确指定素材根。")
+        directory=material_root(args.material_root,blocked)
         if args.mode=="check":
             load(directory)
             from .avatar import find_browser
@@ -127,7 +191,8 @@ def main(argv=None):
                 result=qualify(files,folder,fixture=True)
                 print(json.dumps({"synthetic_fixture":True,**result}))
                 return 0 if all(result.values()) else 2
-            return launch_window(args.mode,files,folder)
+            with preview_asr(args.asr_root,blocked) as asr_root:
+                return launch_window(args.mode,files,folder,model_store=store,asr_root=asr_root)
     except (ReleaseError, OSError, ValueError) as exc:
         print("Portable materials unavailable: "+str(exc))
         return 2
@@ -361,7 +426,7 @@ def qualify(files, folder, *, fixture=False):
         window.speaker.close()
         session.worker.join(2)
 
-def launch_window(mode, files, folder):
+def launch_window(mode, files, folder, *, model_store=None, asr_root=None):
     import tkinter as tk
     from .avatar import find_browser
     from .desktop import Window
@@ -370,15 +435,33 @@ def launch_window(mode, files, folder):
 
     if mode != "live2d" or not find_browser():
         raise ReleaseError("未找到受支持的本机浏览器。")
-    root=tk.Tk()
-    session=Session(folder/"preview.sqlite3",Ollama(GEMMA),motion=True,persona="kurisu-v3")
-    window=Window(root,session,live2d=True,installed_preview=(files,folder/"f1",PortablePose()))
+    from .ollama_service import LocalOllama, PORT
+    service=LocalOllama() if model_store is not None else None
+    root=session=window=None
     try:
+        if service and not service.start_for(GEMMA,model_store=model_store):
+            raise ReleaseError("显式模型仓未提供已登记的目标 Gemma；未打开推理窗，不会自动下载。")
+        root=tk.Tk()
+        session=Session(folder/"preview.sqlite3",Ollama(GEMMA,port=service.port if service else PORT),
+                        motion=True,persona="kurisu-v3",asr_root=asr_root)
+        window=Window(root,session,live2d=True,installed_preview=(files,folder/"f1",PortablePose()))
         root.mainloop()
+        return 0
     finally:
-        window.speaker.close()
-        session.worker.join(2)
-    return 0
+        try:
+            if window:
+                window.speaker.close()
+            if session:
+                session.request("exit")
+                session.worker.join(2)
+            if root:
+                try:
+                    root.destroy()
+                except tk.TclError:
+                    pass  # The close handler may have destroyed the existing window.
+        finally:
+            if service:
+                service.close()
 
 
 if __name__=="__main__":

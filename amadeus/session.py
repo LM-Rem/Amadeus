@@ -6,6 +6,7 @@ from time import monotonic
 
 from .core import Chat, Refused, cli_store
 from .providers import Mock
+from .local import BilingualReplyRejected, Ollama
 from .speech import Transcriber
 from .extraction import event_parts
 from .capture import DecoderWarmup, recognize
@@ -15,7 +16,7 @@ from .episodes import connections, entries as experience_entries
 from .persona import CARDS
 from .pictures import ask, observe, observations
 from .self_view import statements
-from .reflection import diary, diary_source, generate
+from .reflection import diary, diary_source, generate, mark_reply_lifetime, resolve_mark
 from .threads import review_threads
 from . import followup, management, pocket_import, work_brief, work_inbox
 
@@ -24,21 +25,34 @@ def work_deadline(state, now):
     return monotonic() + max(0,state.valid_until-now) if state.has_item and state.valid_until is not None else None
 
 
+SOURCE_ASR = object()
+ASR_DISABLED = "此试用未启用本机转写，可以直接键入。"
+
+
 class Session:
-    def __init__(self, path, provider, *, motion=False, persona=CARDS[0], idle_index=False):
+    def __init__(self, path, provider, *, motion=False, persona=CARDS[0], idle_index=False, asr_root=SOURCE_ASR):
         self.path, self.provider = path, provider
         self.persona = persona
         self.motion = motion
         self.idle_index = idle_index
         self.notify_speech_complete = False
         self.link = None
-        self.capture_warmup = DecoderWarmup(lambda: Transcriber())
+        self.asr_root = asr_root
+        self.asr_preview = asr_root is not SOURCE_ASR
+        self.asr_enabled = asr_root is not None
+        self.capture_warmup = DecoderWarmup(self._transcriber)
         self.commands, self.events = Queue(), Queue()
         self.worker = Thread(target=self._run, daemon=True)
         self.worker.start()
 
+    def _transcriber(self):
+        if not self.asr_enabled:
+            raise Refused(ASR_DISABLED)
+        return Transcriber() if not self.asr_preview else Transcriber(model_dir=self.asr_root)
+
     def prepare_capture(self):
-        self.capture_warmup.start()
+        if self.asr_enabled:
+            self.capture_warmup.start()
 
     def request(self, action, value=None, *, prepare_voice=None):
         if self.link and action in ("private", "exit", "erase", "forget"):
@@ -61,7 +75,7 @@ class Session:
 
     def _serve(self, store):
         chat = Chat(store, self.provider, "dual", persona=self.persona)
-        decoder = None
+        decoder = work_undo = None
         memory, scope = store.memory, self.provider.name
         def reflect():
             if self.motion:
@@ -129,6 +143,10 @@ class Session:
                 if not stop.is_set():
                     self.events.put(("work_surface",(generation,deadline,view,agenda,draft_token,draft_ok)))
                 continue
+            if action not in ("work_peek","work_source","work_dates","work_brief","work_undo_dismiss"):
+                work_undo = None
+            if action == "work_clear_undo":
+                continue  # Invalidate the current permit without touching the DB or conversation.
             if action == "phone_pocket":
                 if self.link:
                     self.link.pocket.apply(self.link,chat,value)
@@ -161,6 +179,8 @@ class Session:
                                         and chat.recollection is None and not stop.is_set())
                         if self.notify_speech_complete and desktop_done:
                             self.events.put(("speech_complete", None))
+                            if chat.completed_turn_id and chat.provider.name in ("mock", "ollama"):
+                                self.events.put(("speech_delivery", (stop, chat.completed_turn_id)))
                         if state == "done" and chat.recollection and not stop.is_set():
                             self.events.put(("recall_sources", chat.recollection.notes()))
                             chat.recollection = None
@@ -179,7 +199,7 @@ class Session:
                 elif action == "work_brief":
                     text = work_brief.render(store, scope, int(chat.clock()), value)
                     self.events.put(("work_brief", (value,text)))
-                elif action in ("work_peek","work_enable","work_dismiss","work_source","work_defer"):
+                elif action in ("work_peek","work_enable","work_dismiss","work_source","work_defer","work_undo_dismiss"):
                     try:
                         now = int(chat.clock())
                         if action == "work_enable":
@@ -188,8 +208,27 @@ class Session:
                             mode, token = value
                             if not work_inbox.defer(store, scope, now, token, mode):
                                 raise ValueError("安排或暂缓时间已变化，请刷新。")
-                        elif action == "work_dismiss" and not work_inbox.dismiss(store, scope, now, value):
-                            raise ValueError("建议已变化，请刷新。")
+                        elif action == "work_dismiss":
+                            if not stop.is_set():
+                                receipt = work_inbox.dismiss_receipt(store,scope,now,value)
+                                if receipt is None:
+                                    raise ValueError("建议已变化，请刷新。")
+                                if not stop.is_set():
+                                    permit = object()
+                                    work_undo = permit, receipt
+                                    deadline = monotonic() + max(0,receipt.until-chat.clock())
+                                    self.events.put(("work_dismissed",(stop,permit,receipt.sequences,deadline)))
+                        elif action == "work_undo_dismiss":
+                            if stop.is_set():
+                                work_undo = None
+                            elif work_undo is not None and value is work_undo[0]:
+                                _, receipt = work_undo
+                                work_undo = None
+                                recovered = work_inbox.undo_dismiss(store,scope,now,receipt,cancelled=stop)
+                                note = "已撤销本次忽略。" if recovered else "原建议已变化或不再可展示，未恢复。"
+                                self.events.put(("work_undo_note",(stop,note)))
+                            else:
+                                self.events.put(("work_undo_note",(stop,"撤销已失效，请刷新建议。")))
                         view = work_inbox.inspect(store, scope, now)
                         if action == "work_source":
                             if not view.token or value != view.token:
@@ -198,7 +237,10 @@ class Session:
                                                     (scope, key)).fetchone() for key in view.source_ids]
                             if not all(rows):
                                 raise ValueError("原文已变化，请刷新建议。")
-                            self.events.put(("work_source", "\n\n".join(f"#{n}\n你：{q}\nAmadeus：{a}" for n,q,a in rows)))
+                            if not stop.is_set():
+                                deadline = work_deadline(view,chat.clock())
+                                text = "\n\n".join(f"#{n}\n你：{q}\nAmadeus：{a}" for n,q,a in rows)
+                                self.events.put(("work_source",(stop,deadline,text)))
                         else:
                             self.events.put(("work_inbox",(view,work_brief.recent(store,scope,now),work_deadline(view,now))))
                     except ValueError as exc:
@@ -264,16 +306,20 @@ class Session:
                         data = store.timeline.picture(scope, value)
                     except ValueError as exc:
                         raise Refused(str(exc)) from exc
-                    self.events.put(("picture_data", (value, data, observations(store, scope, value))))
+                    self.events.put(("picture_data", (stop, value, data, observations(store, scope, value))))
                 elif action == "picture_observe":
                     if observe(chat, *value, stop):
                         self.events.put(("picture_observed", None))
                 elif action in ("transcribe", "pcm"):
                     if not stop.is_set():
+                        if not self.asr_enabled:
+                            raise Refused(ASR_DISABLED)
+                        if chat.private is not None:
+                            raise Refused("私密模式不启用本机语音转写。")
                         if decoder is None:
                             decoder = self.capture_warmup.take(stop)
                             if decoder is None and not stop.is_set():
-                                decoder = Transcriber()
+                                decoder = self._transcriber()
                         if not stop.is_set():
                             draft = decoder.file(value) if action == "transcribe" else recognize(decoder, value)
                             if not stop.is_set():
@@ -329,19 +375,29 @@ class Session:
                     except ValueError as exc:
                         raise Refused(str(exc)) from exc
                     self.events.put(("threads", result))
+                elif action == "diary_mark":
+                    intent, selected = value
+                    if intent not in ("preview","confirm","inspect"):
+                        raise Refused("请选择一个本窗标记操作。")
+                    if not stop.is_set():
+                        now = chat.clock()
+                        deadline = monotonic() + mark_reply_lifetime(now)
+                        proof = resolve_mark(store,scope,chat.card["version"],int(now),selected)
+                        if not stop.is_set():
+                            self.events.put(("diary_mark",(stop,(intent,proof,deadline))))
                 elif action == "diary_source":
                     try:
                         text = diary_source(store, scope, chat.card["version"], int(chat.clock()), *value)
                     except ValueError as exc:
                         raise Refused(str(exc)) from exc
                     if not stop.is_set():
-                        self.events.put(("diary_source", text))
+                        self.events.put(("diary_source", (stop,text)))
                 elif action == "diary":
                     try:
                         result = diary(store.db, scope, chat.card["version"], int(chat.clock()), value)
                     except ValueError as exc:
                         raise Refused(str(exc)) from exc
-                    self.events.put(("diary", result))
+                    self.events.put(("diary", (stop,result)))
                 elif action == "draft_reflection":
                     try:
                         result = diary(store.db, scope, chat.card["version"], int(chat.clock()), value)
@@ -349,7 +405,7 @@ class Session:
                     except ValueError as exc:
                         raise Refused(str(exc)) from exc
                     if draft and not stop.is_set():
-                        self.events.put(("reflection_draft", draft))
+                        self.events.put(("reflection_draft", (stop,draft)))
                 elif action == "self_view":
                     label, before = value
                     try:
@@ -415,6 +471,13 @@ class Session:
                     raise Refused("未知操作。")
                 if action in ("send","private","correct","mute","forget","erase"):
                     reflect()
+            except BilingualReplyRejected as exc:
+                if not stop.is_set():
+                    if (action == "send" and chat.private is None and self.link is None
+                            and isinstance(chat.provider, Ollama)):
+                        self.events.put(("local_bilingual_rejected", stop))
+                    else:
+                        self.events.put(("error", str(exc)))
             except Refused as exc:
                 self.events.put(("error", str(exc)))
             except Exception:

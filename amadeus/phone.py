@@ -9,9 +9,10 @@ from threading import Event, Lock, RLock, Thread
 from time import monotonic
 
 from .handoff import Coordinator
-from .episodes import review_requested
+from .episodes import Relation, parse as parse_experience, review_requested
 from .persona import pair
 from .phone_memory import OPS as POCKET_OPS, PocketChannel
+from .self_view import safe_tag as self_topic
 from .speech import JapaneseVoice
 
 PORT = 38194
@@ -99,6 +100,20 @@ class Outputs:
             return True
 
 
+def _notebook_labels(question):
+    """Only explicit notebook metadata, never word matching in normal chat."""
+    try:
+        note = parse_experience(question)
+    except ValueError:
+        return ()
+    if isinstance(note, Relation):
+        return (note.left, note.right)
+    if note:
+        return (note.label,)
+    label = self_topic(question)
+    return (label,) if label else ()
+
+
 class Link:
     """One server lifetime, one paired handset. Never write phone credentials to disk."""
     def __init__(self, session, speaker, voice=JapaneseVoice):
@@ -107,6 +122,8 @@ class Link:
         self.session = session
         self.outputs = Outputs(speaker)
         self.code = secrets.token_hex(8)
+        self.pair_generation = 0
+        self.revoked_remote_epoch = None
         self.lock = RLock()
         self.disabled = Event()
         self.voice_lock = Lock()
@@ -220,6 +237,15 @@ class Link:
                 WHERE e.turn=t.id)
             FROM turns t WHERE t.provider=? AND t.status!='observation'
             ORDER BY t.seq DESC LIMIT 12""", (chat.provider.name,)).fetchall()[::-1]
+        muted = chat.store.memory.hidden(chat.provider.name)
+        if muted:
+            # These explicit labels are not ordinary fact-evidence edges. Apply
+            # their own binding within the same twelve slots and voice check.
+            history = [
+                (turn, question, answer, state,
+                 paused or any(label in muted for label in _notebook_labels(question)))
+                for turn, question, answer, state, paused in history
+            ]
         lines = []
         for _, question, answer, state, paused in history:
             if paused:
@@ -288,12 +314,36 @@ class Link:
         finally:
             self.publish(chat)
             with self.lock:
+                if result == "readonly" and stop.is_set():
+                    # A canceled ephemeral read must not appear in a fresh
+                    # pairing's snapshot or seed its next contextual query.
+                    result = "stale"
+                    chat.recollection = chat.project_focus = None
                 if result == "readonly" and not self.private and not self.disabled.is_set():
                     self.snapshot += "\n\n本次只读查询\n" + "".join(parts)
                     self.reading = ""
                     self._reset_reading()
                 self.seen[key] = self.seen[key][0], result
                 self.pending = None
+
+    def replace_link_code(self):
+        """Explicit desktop revocation; the independent Pocket channel is not affected."""
+        with self.lock, self.outputs.lock:
+            if self.disabled.is_set() or self.private or self.closed:
+                return None
+            code = secrets.token_hex(8)
+            if self.code == code:
+                return None
+            self.code = code
+            self.pair_generation += 1
+            self.voice_version = self.remote_epoch = self.issued = self.returning = None
+            lease = self.outputs.core.current()
+            # Revocation is not a stop acknowledgement. Retain the old deadline
+            # and refuse release of that epoch even from the newly paired client.
+            self.revoked_remote_epoch = lease.epoch if lease and lease.device_id == "phone" else None
+            if self.pending:
+                self.pending[1].set()
+            return code
 
     def authorize_pocket(self):
         with self.lock:
@@ -308,10 +358,11 @@ class Link:
         if op in POCKET_OPS:
             with self.lock:
                 return self.pocket.receive(self,reply,code,op,int(raw),key,text)
-        if not secrets.compare_digest(self.code.encode(), code.encode()):
-            return reply("denied")
-        version = int(raw)
         with self.lock:
+            if not secrets.compare_digest(self.code.encode(), code.encode()):
+                return reply("denied")
+            generation = self.pair_generation
+            version = int(raw)
             if self.disabled.is_set() or self.private or self.closed:
                 return reply("locked")
             if op == "sync":
@@ -344,7 +395,8 @@ class Link:
             if op == "result":
                 return reply(self.seen[key][1] if key in self.seen else "unknown", self.version)
             if op == "release":
-                return reply("ok" if self.outputs.control(op, version) else "stale")
+                return reply("ok" if version != self.revoked_remote_epoch and self.outputs.control(op, version)
+                             else "stale")
             if op == "beat":
                 if self.voice_version != self.version or not self.outputs.control(op, version):
                     return reply("stale")
@@ -399,7 +451,7 @@ class Link:
         finally:
             self.voice_lock.release()
         with self.lock:
-            if self.disabled.is_set() or self.closed or self.private:
+            if generation != self.pair_generation or self.disabled.is_set() or self.closed or self.private:
                 return reply("stale")
             if op == "next_audio":
                 if not self._remote_valid(version) or key != str(self.cursor + 1):

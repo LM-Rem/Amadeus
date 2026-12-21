@@ -13,6 +13,7 @@ import android.view.inputmethod.EditorInfo
 import org.json.JSONObject
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.UUID
@@ -397,7 +398,7 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
                     busyView = true
                     return@runCatching
                 }
-                check(state == "pocket_state" || (state == "same" && previous > 0 && previous == version)) { state }
+                requirePocketView(state,version,body,previous)
                 // Report a file observation only after the UI applied this projection.
                 if (!report(stamp,token,version,if(state=="pocket_state") "enroll" else cacheState)) {
                     busyView = true
@@ -436,13 +437,7 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
                     return@post
                 }
                 if (failure != null) {
-                    stop(when (failure.message) {
-                        "upgrade" -> "请更新电脑端以核对草稿状态。"
-                        "backup" -> "电脑需先启用同机备份。"
-                        "failed" -> "电脑未能写入，已暂停同步。请检查电脑并重新配对。"
-                        "locked" -> "电脑暂不可同步，请在普通模式重新配对。"
-                        else -> "电脑记忆已断开，请重新连接。"
-                    })
+                    stop(pocketSyncRecoveryHint(failure))
                 } else if (busyView) {
                     revision = 0L
                     agendaText = ""
@@ -487,13 +482,13 @@ internal class PocketSync(private val app: Activity, private val rows: () -> Lis
                 output.writeInt(request.size); output.write(request); output.flush()
                 val input = DataInputStream(channel.getInputStream())
                 val size = input.readInt()
-                check(size in 1..16000)
+                if (size !in 1..16000) unrecognizedPocketReply()
                 val bytes = ByteArray(size)
                 input.readFully(bytes)
-                check(input.readInt() == 0)
-                val fields = bytes.toString(Charsets.UTF_8).split("\t",limit=3)
-                check(fields.size == 3)
-                Triple(fields[0],fields[1].toLong(),fields[2])
+                if (input.readInt() != 0) unrecognizedPocketReply()
+                decodePocketReply(bytes.toString(Charsets.UTF_8))
+            } catch (_: IOException) {
+                throw PocketReadInterrupted()
             } finally {
                 synchronized(lock) { if (socket == channel) socket = null }
             }

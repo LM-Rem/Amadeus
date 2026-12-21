@@ -31,7 +31,7 @@ python -B -X utf8 -m tools.build_windows_daily_candidate
 python -B -X utf8 -m tools.verify_windows_daily_candidate
 ```
 
-此为实验候选，.106 现场默认保持不变，不能沿用其验收结论。首验取以下同一组文件：
+此为实验候选，.106 现场默认保持不变。冻结 .107 已通过[本机普通与冲突双回放](First-story-local-gate.md#日常版复验)，不等于真机验收或生产发布。首验取以下同一组文件：
 
 - 标准 ZIP：`build/windows-preview/Amadeus-0.1.0-preview.107.zip`，SHA-256 `a49c21c2728daf729580fec155d7ae4ed6ccb2124475299868a780a519cd7681`。
 - 管理器：`build/windows-preview/Amadeus-Manager-0.1.0-preview.107.pyz`，SHA-256 `4fe63d47f8fa7fe200370a6224a1617fbab50eb9315ec1f477e6b47190ef8079`。

@@ -1,0 +1,92 @@
+--- a/amadeus/cognition.py
++++ b/amadeus/cognition.py
+@@ -148,7 +148,7 @@
+                 and (not update.reason or update.reason == self.plan_reason(scope, last[0].revision))):
+             revision = last[0].revision
+         else:
+-            self.invalidate()
++            self.invalidate(f.revision for f in last)
+             revision = self.db.execute(
+                 "INSERT INTO facts(scope,name,value,recorded) VALUES(?,?,?,?)",
+                 (scope, update.key, update.value, at)).lastrowid
+@@ -170,7 +170,7 @@
+             last = self.versions(scope, key)
+             if last and last[0].value == value:
+                 return last[0].revision
+-            self.invalidate()
++            self.invalidate(f.revision for f in last)
+             return self.db.execute("INSERT INTO facts(scope,name,value,recorded) VALUES(?,?,?,?)",
+                                    (scope,key,value,at)).lastrowid
+ 
+@@ -283,9 +283,14 @@
+         self.dense = Dense() if enabled else None
+         self.warning = ""
+ 
+-    def invalidate(self):
+-        if self.dense:
++    def invalidate(self, revisions=None):
++        if self.dense is None:
++            return
++        if revisions is None or not self.dense.fixed_encoder():
+             self.dense.cache.clear()
++            return
++        for rev in revisions:
++            self.dense.cache.pop(rev, None)
+ 
+     def search(self, scope, question, at=None, profile=False):
+         today = day_at(at).isoformat() if at is not None else None
+@@ -298,7 +303,11 @@
+         candidates = [f for f in facts if f.key not in PROFILE and f.value != "已取消"]
++        if self.dense and not candidates:
++            self.dense.cache.clear()
+         if self.dense and candidates:
+             try:
+-                sims = self.dense.scores(candidates, question)
++                # Never retain uncommitted revision IDs across rollback/reuse.
++                scorer = Dense(self.dense.encoder) if self.db.in_transaction else self.dense
++                sims = scorer.scores(candidates, question)
+             except Unavailable as exc:
+                 self.enable_dense(False)
+                 self.warning = f"{exc}，本次运行已退回关键词检索。"
+@@ -333,7 +342,6 @@
+             (scope,normalize(key))).fetchone()[0]
+ 
+     def forget(self, scope, key):
+-        self.invalidate()
+         args = scope, normalize(key)
+         with self.db:
+             if self.db.execute("""SELECT 1 FROM facts JOIN extraction USING(revision)
+@@ -342,6 +350,10 @@
+             self.db.execute("""DELETE FROM turns WHERE provider=? AND id IN
+                 (SELECT turn FROM evidence JOIN facts USING(revision)
+                 WHERE scope=? AND name=?)""", (scope,*args))
++            # The preceding DELETE holds the write transaction. Source and
++            # citing turns have been processed; evict this topic across versions.
++            self.invalidate(r for r, in self.db.execute(
++                "SELECT revision FROM facts WHERE scope=? AND name=?", args))
+             return self.db.execute("DELETE FROM facts WHERE scope=? AND name=?", args).rowcount
+ 
+ 
+--- a/amadeus/retrieval.py
++++ b/amadeus/retrieval.py
+@@ -44,8 +44,20 @@
+     def __init__(self, encoder=embed):
+         self.encoder = encoder
+         self.cache = {}
++        self._bound_encoder = encoder
++        self._identity = getattr(encoder, "cache_identity", None)
++
++    def fixed_encoder(self):
++        # A model name/tag alone is not an immutable model+tokenizer generation.
++        # Untagged backends keep the conservative entire-cache write invalidation.
++        identity = getattr(self.encoder, "cache_identity", None)
++        if self.encoder is not self._bound_encoder or self._identity != identity:
++            self.cache.clear()
++        self._bound_encoder, self._identity = self.encoder, identity
++        return isinstance(identity, str) and bool(identity)
+ 
+     def scores(self, facts, query):
++        self.fixed_encoder()
+         active = {f.revision for f in facts}
+         self.cache = {k:v for k,v in self.cache.items() if k in active}
+         missing = [f for f in facts if f.revision not in self.cache]

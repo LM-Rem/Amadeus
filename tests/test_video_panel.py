@@ -1,10 +1,12 @@
+import gc
 import json
 import tkinter as tk
 from io import BytesIO
-from threading import Event
+from threading import Event, Thread, current_thread, main_thread
 from time import monotonic, sleep
 import unittest
 from unittest.mock import patch
+from weakref import ref
 
 from amadeus.local import GEMMA, Ollama
 from amadeus.video_input import VideoPreview
@@ -29,13 +31,22 @@ class FixtureModel(Ollama):
 
 class PanelTest(unittest.TestCase):
     def test_explicit_once_and_private_close_cancels(self):
+        self.assertIs(current_thread(), main_thread())
+        tk_refs = self.exercise_panel()
+        # Tk timer callbacks can create Python cycles even after destroy().
+        # Collect here, after the exact fixture workers have quit and before
+        # another test's worker is able to finalize this interpreter.
+        gc.collect()
+        self.assertEqual(tuple(obj() is None for obj in tk_refs), (True, True, True))
+
+    def exercise_panel(self):
         from PIL import Image
         try:
             root = tk.Tk()
         except tk.TclError:
             self.skipTest("Tk display unavailable")
         root.withdraw()
-        self.addCleanup(root.destroy)
+        workers = []
 
         class Owner:
             private = False
@@ -50,11 +61,11 @@ class PanelTest(unittest.TestCase):
         model = FixtureModel()
         owner = Owner()
         owner.root = root
-        self.addCleanup(owner.close_video)
-        panel = owner.video_panel = VideoPanel(owner)
-        stream = BytesIO()
-        Image.new("RGB", (640,408), "red").save(stream, "PNG")
-        sample = VideoPreview(stream.getvalue(), (.3, 1., 1.64))
+
+        def track_worker(*args, **kwargs):
+            worker = Thread(*args, **kwargs)
+            workers.append(worker)
+            return worker
 
         def wait(until):
             deadline = monotonic()+5
@@ -63,30 +74,50 @@ class PanelTest(unittest.TestCase):
                 sleep(.02)
             self.assertTrue(until())
 
-        with (patch("amadeus.video_panel.filedialog.askopenfilename", return_value="synthetic.mp4"),
-              patch("amadeus.video_panel.read_video", return_value=sample)):
-            panel.choose()
-            wait(lambda: panel.preview is sample)
-            self.assertEqual(model.calls, [])
-            panel.form.insert(0, "What is visible?")
-            panel.button.invoke()
-            self.assertIsNone(panel.preview)
-            wait(lambda: not panel.inferring)
-            self.assertIn("画面是红色的", panel.answer.get("1.0","end"))
-            panel.submit()
-            self.assertEqual(len(model.calls), 1)
-            messages = model.calls[0]["messages"]
-            self.assertEqual(len(messages), 2)
-            self.assertEqual(messages[1]["content"], "What is visible?")
-            self.assertEqual(len(messages[1]["images"]), 1)
-            panel.choose()
-            wait(lambda: panel.preview is sample)
-            panel.form.insert(0, "Which color?")
-            model.pause = True
-            panel.submit()
-            wait(lambda: len(model.calls)==2)
-            owner.private = True
-            owner.close_video()
-            wait(model.cancelled.is_set)
-            self.assertIsNone(panel.photo)
-            self.assertFalse(panel.win.winfo_exists())
+        try:
+            panel = owner.video_panel = VideoPanel(owner)
+            panel.win.withdraw()
+            tk_refs = ref(root), ref(panel), ref(panel.status)
+            stream = BytesIO()
+            Image.new("RGB", (640,408), "red").save(stream, "PNG")
+            sample = VideoPreview(stream.getvalue(), (.3, 1., 1.64))
+            with (patch("amadeus.video_panel.Thread", track_worker),
+                  patch("amadeus.video_panel.filedialog.askopenfilename", return_value="synthetic.mp4"),
+                  patch("amadeus.video_panel.read_video", return_value=sample)):
+                panel.choose()
+                wait(lambda: panel.preview is sample)
+                self.assertEqual(model.calls, [])
+                panel.form.insert(0, "What is visible?")
+                panel.button.invoke()
+                self.assertIsNone(panel.preview)
+                wait(lambda: not panel.inferring)
+                self.assertIn("画面是红色的", panel.answer.get("1.0","end"))
+                panel.submit()
+                self.assertEqual(len(model.calls), 1)
+                messages = model.calls[0]["messages"]
+                self.assertEqual(len(messages), 2)
+                self.assertEqual(messages[1]["content"], "What is visible?")
+                self.assertEqual(len(messages[1]["images"]), 1)
+                panel.choose()
+                wait(lambda: panel.preview is sample)
+                panel.form.insert(0, "Which color?")
+                model.pause = True
+                panel.submit()
+                wait(lambda: len(model.calls)==2)
+                owner.private = True
+                owner.close_video()
+                wait(model.cancelled.is_set)
+                self.assertIsNone(panel.photo)
+                self.assertFalse(panel.win.winfo_exists())
+        finally:
+            try:
+                owner.close_video()
+            finally:
+                try:
+                    for worker in workers:
+                        worker.join(4)
+                    self.assertFalse(any(worker.is_alive() for worker in workers))
+                finally:
+                    root.destroy()
+        self.assertEqual(len(workers), 4)
+        return tk_refs

@@ -107,14 +107,15 @@ class JapaneseVoice:
 
 
 class Transcriber:
-    def __init__(self, language="auto"):
+    def __init__(self, language="auto", *, model_dir=None):
         if language not in ("auto", "zh", "ja"):
             raise ValueError("不支持的识别语言")
-        if not all((ASR / name).is_file() for name in ("model.int8.onnx", "tokens.txt")):
+        directory = ASR if model_dir is None else Path(model_dir)
+        if not all((directory / name).is_file() for name in ("model.int8.onnx", "tokens.txt")):
             raise FileNotFoundError("缺少本机语音识别模型")
         import sherpa_onnx
         self.engine = sherpa_onnx.OfflineRecognizer.from_sense_voice(
-            model=str(ASR/"model.int8.onnx"),tokens=str(ASR/"tokens.txt"),
+            model=str(directory/"model.int8.onnx"),tokens=str(directory/"tokens.txt"),
             num_threads=4,language=language,use_itn=True)
 
     def decode(self, samples, rate):

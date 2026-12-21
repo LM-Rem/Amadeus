@@ -32,8 +32,56 @@
     python Amadeus-Manager-0.1.0-preview.90.pyz launch live2d --material-root D:\LocalMaterials
     python Amadeus-Manager-0.1.0-preview.90.pyz launch live2d-smoke --material-root D:\LocalMaterials
 
-示例版本须同时使用同版本新构建的 ZIP 和管理器。check 只校验素材、浏览器及必要 Python 模块的存在，不连接 Ollama、打开音频设备或写预览库。live2d 用现有本机 Gemma 4 12B、V3、F1，须已有 Ollama 运行和对应模型，不启动服务、下载模型或切换云端。对话临时保留，关窗清理，不使用普通 APPDATA 会话，也不保留预览对话，不是迁移。此入口不接入独立 ASR 素材。live2d-smoke 以隐藏 Tk、独立 Edge 与离线 F1 合成验证，不播放、不启用麦克风、不请求 Gemma；口型控制用于试用，不等同真实声卡或更完整表现验收。
+示例版本须同时使用同版本新构建的 ZIP 和管理器。check 只校验素材、浏览器及必要 Python 模块的存在，不连接 Ollama、打开音频设备或写预览库。live2d 用现有本机 Gemma 4 12B、V3、F1，须已有 Ollama 运行和对应模型，不启动服务、下载模型或切换云端。对话临时保留，关窗清理，不使用普通 APPDATA 会话，也不保留预览对话，不是迁移。已封存 .117 及更早的便携预览不接入独立 ASR 素材。后续支持 `launch --asr-root` 的成套预览可按下节单独启用。live2d-smoke 以隐藏 Tk、独立 Edge 与离线 F1 合成验证，不播放、不启用麦克风、不请求 Gemma；口型控制用于试用，不等同真实声卡或更完整表现验收。
 
+
+## 显式选择本机模型仓（当前发布源码）
+
+仅使用支持 `launch --model-store` 的新构建预览管理器及同一版本安装包；已冻结的 .113 不受影响。不指定该参数时，安装版仍使用既有本机 11434。下面是命令形状，管理器文件名和路径请替换为当前独立试用版；它不是旧 .113 的升级命令。
+
+```powershell
+py -3 -I -B -X utf8 ./Amadeus-Manager-<版本>.pyz --root "D:\AmadeusTrial" launch gemma --model-store "D:\LocalModels"
+py -3 -I -B -X utf8 ./Amadeus-Manager-<版本>.pyz --root "D:\AmadeusTrial" launch live2d --material-root "D:\LocalMaterials" --model-store "D:\LocalModels"
+```
+
+- 仅这两种明确启动使用此参数。要求已有本机普通目录，不能用安装目录、应用档案、目录联接或远程盘；模型仓和角色素材根不是一回事，安装包不含模型。
+- 既有 11434 已登记准确目标时直接复用。否则只在另一个回环端口启动本次持有的 Ollama，使用此显式目录。新服务未登记目标、没有可用 Ollama 或服务退出时，不打开推理窗口、不回退到空的 11434，也不自动下载。
+- 关闭或失败只清理本次持有的服务，不停已有 11434，不写系统环境、安装清单或用户会话的模型设置。此参数只对本次启动生效，不会覆盖已保存的选择；`check`、`smoke` 和静音验收不接受它。
+
+### 已有模型仓只选一次（后续预览源码）
+
+使用支持 `model-store` 的匹配管理器，对已安装的独立 `$trial` 根设置一次。示例中的 `$manager` 是匹配管理器的路径，模型仓要替换成已存在的本机目录：
+
+```powershell
+py -3 -I -B -X utf8 $manager --root $trial model-store set "D:\LocalModels"
+py -3 -I -B -X utf8 $manager --root $trial model-store show
+py -3 -I -B -X utf8 $manager --root $trial launch gemma
+# 若不再需要，在同一根清除；不会删除模型文件
+py -3 -I -B -X utf8 $manager --root $trial model-store clear
+```
+
+支持 `choose` 的新管理器也可用以下命令代替手写路径的 `set`。先确认同一试用根已激活支持模型仓设置的完整版本；已冻结 .116 的管理器仍用原 `set/show/clear`。
+
+```powershell
+py -3 -I -B -X utf8 $manager --root $trial model-store choose
+```
+
+选择已有本机目录后，会再次显示确切路径和本次试用安装根。明确确认才保存，取消、路径无效或活动版本变化都保留原设置。它不会扫描模型、试连服务、读取普通聊天资料或更改 Windows 环境。Tk 不可用时可继续手工用 `model-store set`；合法目录不代表目标模型已经登记。
+
+设置只留在该安装根，不写入已验证版本、应用档案或系统；不会导出或分发其目录路径。常规 `gemma` / `live2d` 以后可复用，角色模式仍需其独立素材根；当次 `--model-store` 优先且不保存。路径失效时阻止真实启动，不自动猜目录、不暗降到可能为空的 11434；可重新选择或清除。没有保存项时沿用缺省行为。新管理器回退到不支持该选项的旧版本时忽略保存项，切回支持版本仍可使用；旧管理器也不会读这个独立文件。检查、Mock 和静音预检不使用保存项。
+
+## 显式选择本机语音识别素材（后续预览源码）
+
+只在安装包与管理器均支持此参数时使用，冻结的 .117 不支持。Gemma 文本和 Live2D 预览都可用，不影响源码日常入口。把已审的 SenseVoice INT8 模型和词表放在同一个已有本机普通目录；`--asr-root` 与 Ollama 模型仓和角色素材根无关。
+
+```powershell
+py -3 -I -B -X utf8 $manager --root "D:\AmadeusTrial" launch gemma --asr-root "D:\LocalModels\sensevoice"
+py -3 -I -B -X utf8 $manager --root "D:\AmadeusTrial" launch live2d --material-root "D:\LocalMaterials" --asr-root "D:\LocalModels\sensevoice"
+```
+
+只读取 `model.int8.onnx`（239233841 字节）和 `tokens.txt`（315894 字节），按已核对的完整摘要验收。拒绝网络位置、目录联接、符号链接、压缩包、特殊文件及与安装或普通档案重叠的位置；不查找其他文件，不下载、不随包分发。验证后的同一份字节只为本次窗口在独占临时目录保存，不改源，退出清理。目录或文件不合格、未配置或缺转写依赖时，只显示「转写未启用 · 可键入」及相关说明，仍可打字。
+
+启用素材不是录音许可；只有在普通模式明确按住说话才尝试打开输入，或主动选择本机音频才转写。松开后只是草稿，检查后再手动发送。私密模式不录不转写。该路径不验证真实麦克风体验、扬声器、全双工或实时声学指标。
 
 ## 实装静音链路验收
 

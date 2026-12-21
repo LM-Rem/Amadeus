@@ -1,0 +1,481 @@
+{
+  "schema": "amadeus.hybrid-hotpath.synthetic.v1",
+  "date": "2026-12-21",
+  "source_head": "1832260",
+  "environment": "Windows / Python 3.13.5 SQLite 3.49.1; in-memory SQLite; serial; no profiling during timed samples; deterministic synthetic encoder; vector width 1024",
+  "warm_quantile": "nearest rank with n=20 for each row in each run",
+  "exact_topk_origin_and_score_witness": {
+    "topk": [
+      [
+        117,
+        "谱号00111",
+        "普通资料",
+        "手动记录 · 谱号00111 = 普通资料",
+        "语义",
+        "3fdf38dd2f8ae7da",
+        "3fec8593047176d7"
+      ],
+      [
+        256,
+        "谱号00250",
+        "普通资料",
+        "手动记录 · 谱号00250 = 普通资料",
+        "语义",
+        "3fdf34a9ce70d694",
+        "3fec7f92c2de82bc"
+      ],
+      [
+        254,
+        "谱号00248",
+        "普通资料",
+        "手动记录 · 谱号00248 = 普通资料",
+        "语义",
+        "3fdf313ce2f11940",
+        "3fec7aae04ba4fb4"
+      ],
+      [
+        155,
+        "谱号00149",
+        "普通资料",
+        "手动记录 · 谱号00149 = 普通资料",
+        "语义",
+        "3fdf2e188505f94c",
+        "3fec7630ec45d8ea"
+      ],
+      [
+        183,
+        "谱号00177",
+        "普通资料",
+        "手动记录 · 谱号00177 = 普通资料",
+        "语义",
+        "3fdf2cbf5c6da442",
+        "3fec7443d6d9f1b5"
+      ]
+    ],
+    "keyword_control": [
+      [
+        129,
+        "谱号00123",
+        "普通资料",
+        "手动记录 · 谱号00123 = 普通资料",
+        "主题",
+        "4008c5d97c412a70",
+        "bfccfea916d5745d"
+      ],
+      [
+        2,
+        "咖啡",
+        "已戒咖啡",
+        "自动提取 · 我已经戒掉咖啡了",
+        "语义",
+        "3fdcfc80535ea027",
+        "3fe8f3b00212269f"
+      ]
+    ],
+    "source_control": [
+      [
+        2,
+        "咖啡",
+        "已戒咖啡",
+        "自动提取 · 我已经戒掉咖啡了",
+        "语义",
+        "3fe0f5c28f5c28f6",
+        "3ff0000000000000"
+      ]
+    ]
+  },
+  "runs": [
+    {
+      "execution_order": [
+        "baseline",
+        "candidate"
+      ],
+      "baseline": {
+        "checked_dot_product_bits": 624,
+        "product_retrieval_tests": 7,
+        "shared_shapes": [
+          {
+            "facts_total": 261,
+            "active": 258,
+            "queries_checked": 26,
+            "warm": {
+              "n": 20,
+              "p50_ms": 11.52,
+              "p95_ms": 12.38,
+              "docs_encoded": 0,
+              "batches": 0
+            },
+            "after_edit": {
+              "n": 1,
+              "single_ms": 11.53,
+              "docs_encoded": 258,
+              "batches": 17
+            },
+            "after_forget": {
+              "n": 1,
+              "single_ms": 11.6,
+              "docs_encoded": 257,
+              "batches": 17
+            }
+          },
+          {
+            "facts_total": 2053,
+            "active": 258,
+            "queries_checked": 26,
+            "warm": {
+              "n": 20,
+              "p50_ms": 11.96,
+              "p95_ms": 12.61,
+              "docs_encoded": 0,
+              "batches": 0
+            },
+            "after_edit": {
+              "n": 1,
+              "single_ms": 12.03,
+              "docs_encoded": 258,
+              "batches": 17
+            },
+            "after_forget": {
+              "n": 1,
+              "single_ms": 11.97,
+              "docs_encoded": 257,
+              "batches": 17
+            }
+          },
+          {
+            "facts_total": 2053,
+            "active": 2050,
+            "queries_checked": 26,
+            "warm": {
+              "n": 20,
+              "p50_ms": 89.8,
+              "p95_ms": 92.13,
+              "docs_encoded": 0,
+              "batches": 0
+            },
+            "after_edit": {
+              "n": 1,
+              "single_ms": 92.79,
+              "docs_encoded": 2050,
+              "batches": 129
+            },
+            "after_forget": {
+              "n": 1,
+              "single_ms": 89.17,
+              "docs_encoded": 2049,
+              "batches": 129
+            }
+          }
+        ],
+        "distinct_vectors": {
+          "n": 20,
+          "p50_ms": 10.908,
+          "p95_ms": 11.921
+        },
+        "profile": {
+          "queries": 4,
+          "search": {
+            "calls": 4,
+            "cumulative_s": 1.3467
+          },
+          "scores": {
+            "calls": 4,
+            "cumulative_s": 1.2652
+          },
+          "rank": {
+            "calls": 4,
+            "cumulative_s": 0.0619
+          },
+          "versions": {
+            "calls": 4,
+            "cumulative_s": 0.0184
+          },
+          "<built-in method builtins.sum>": {
+            "calls": 8200,
+            "cumulative_s": 1.2568
+          }
+        }
+      },
+      "candidate": {
+        "checked_dot_product_bits": 624,
+        "product_retrieval_tests": 7,
+        "shared_shapes": [
+          {
+            "facts_total": 261,
+            "active": 258,
+            "queries_checked": 26,
+            "warm": {
+              "n": 20,
+              "p50_ms": 6.53,
+              "p95_ms": 6.68,
+              "docs_encoded": 0,
+              "batches": 0
+            },
+            "after_edit": {
+              "n": 1,
+              "single_ms": 5.9,
+              "docs_encoded": 258,
+              "batches": 17
+            },
+            "after_forget": {
+              "n": 1,
+              "single_ms": 5.79,
+              "docs_encoded": 257,
+              "batches": 17
+            }
+          },
+          {
+            "facts_total": 2053,
+            "active": 258,
+            "queries_checked": 26,
+            "warm": {
+              "n": 20,
+              "p50_ms": 6.52,
+              "p95_ms": 6.81,
+              "docs_encoded": 0,
+              "batches": 0
+            },
+            "after_edit": {
+              "n": 1,
+              "single_ms": 6.71,
+              "docs_encoded": 258,
+              "batches": 17
+            },
+            "after_forget": {
+              "n": 1,
+              "single_ms": 6.04,
+              "docs_encoded": 257,
+              "batches": 17
+            }
+          },
+          {
+            "facts_total": 2053,
+            "active": 2050,
+            "queries_checked": 26,
+            "warm": {
+              "n": 20,
+              "p50_ms": 49.52,
+              "p95_ms": 51.38,
+              "docs_encoded": 0,
+              "batches": 0
+            },
+            "after_edit": {
+              "n": 1,
+              "single_ms": 49.21,
+              "docs_encoded": 2050,
+              "batches": 129
+            },
+            "after_forget": {
+              "n": 1,
+              "single_ms": 48.2,
+              "docs_encoded": 2049,
+              "batches": 129
+            }
+          }
+        ],
+        "distinct_vectors": {
+          "n": 20,
+          "p50_ms": 6.591,
+          "p95_ms": 6.739
+        },
+        "profile": null
+      }
+    },
+    {
+      "execution_order": [
+        "candidate",
+        "baseline"
+      ],
+      "baseline": {
+        "checked_dot_product_bits": 624,
+        "product_retrieval_tests": 7,
+        "shared_shapes": [
+          {
+            "facts_total": 261,
+            "active": 258,
+            "queries_checked": 26,
+            "warm": {
+              "n": 20,
+              "p50_ms": 11.42,
+              "p95_ms": 11.95,
+              "docs_encoded": 0,
+              "batches": 0
+            },
+            "after_edit": {
+              "n": 1,
+              "single_ms": 11.89,
+              "docs_encoded": 258,
+              "batches": 17
+            },
+            "after_forget": {
+              "n": 1,
+              "single_ms": 11.67,
+              "docs_encoded": 257,
+              "batches": 17
+            }
+          },
+          {
+            "facts_total": 2053,
+            "active": 258,
+            "queries_checked": 26,
+            "warm": {
+              "n": 20,
+              "p50_ms": 11.75,
+              "p95_ms": 12.08,
+              "docs_encoded": 0,
+              "batches": 0
+            },
+            "after_edit": {
+              "n": 1,
+              "single_ms": 11.3,
+              "docs_encoded": 258,
+              "batches": 17
+            },
+            "after_forget": {
+              "n": 1,
+              "single_ms": 11.07,
+              "docs_encoded": 257,
+              "batches": 17
+            }
+          },
+          {
+            "facts_total": 2053,
+            "active": 2050,
+            "queries_checked": 26,
+            "warm": {
+              "n": 20,
+              "p50_ms": 90.37,
+              "p95_ms": 93.12,
+              "docs_encoded": 0,
+              "batches": 0
+            },
+            "after_edit": {
+              "n": 1,
+              "single_ms": 93.21,
+              "docs_encoded": 2050,
+              "batches": 129
+            },
+            "after_forget": {
+              "n": 1,
+              "single_ms": 89.81,
+              "docs_encoded": 2049,
+              "batches": 129
+            }
+          }
+        ],
+        "distinct_vectors": {
+          "n": 20,
+          "p50_ms": 10.929,
+          "p95_ms": 11.658
+        },
+        "profile": {
+          "queries": 4,
+          "search": {
+            "calls": 4,
+            "cumulative_s": 1.4082
+          },
+          "scores": {
+            "calls": 4,
+            "cumulative_s": 1.3257
+          },
+          "rank": {
+            "calls": 4,
+            "cumulative_s": 0.0627
+          },
+          "versions": {
+            "calls": 4,
+            "cumulative_s": 0.0185
+          },
+          "<built-in method builtins.sum>": {
+            "calls": 8200,
+            "cumulative_s": 1.317
+          }
+        }
+      },
+      "candidate": {
+        "checked_dot_product_bits": 624,
+        "product_retrieval_tests": 7,
+        "shared_shapes": [
+          {
+            "facts_total": 261,
+            "active": 258,
+            "queries_checked": 26,
+            "warm": {
+              "n": 20,
+              "p50_ms": 6.35,
+              "p95_ms": 6.5,
+              "docs_encoded": 0,
+              "batches": 0
+            },
+            "after_edit": {
+              "n": 1,
+              "single_ms": 6.5,
+              "docs_encoded": 258,
+              "batches": 17
+            },
+            "after_forget": {
+              "n": 1,
+              "single_ms": 6.61,
+              "docs_encoded": 257,
+              "batches": 17
+            }
+          },
+          {
+            "facts_total": 2053,
+            "active": 258,
+            "queries_checked": 26,
+            "warm": {
+              "n": 20,
+              "p50_ms": 6.59,
+              "p95_ms": 6.74,
+              "docs_encoded": 0,
+              "batches": 0
+            },
+            "after_edit": {
+              "n": 1,
+              "single_ms": 6.12,
+              "docs_encoded": 258,
+              "batches": 17
+            },
+            "after_forget": {
+              "n": 1,
+              "single_ms": 6.02,
+              "docs_encoded": 257,
+              "batches": 17
+            }
+          },
+          {
+            "facts_total": 2053,
+            "active": 2050,
+            "queries_checked": 26,
+            "warm": {
+              "n": 20,
+              "p50_ms": 49.55,
+              "p95_ms": 51.38,
+              "docs_encoded": 0,
+              "batches": 0
+            },
+            "after_edit": {
+              "n": 1,
+              "single_ms": 51.98,
+              "docs_encoded": 2050,
+              "batches": 129
+            },
+            "after_forget": {
+              "n": 1,
+              "single_ms": 51.21,
+              "docs_encoded": 2049,
+              "batches": 129
+            }
+          }
+        ],
+        "distinct_vectors": {
+          "n": 20,
+          "p50_ms": 6.367,
+          "p95_ms": 6.697
+        },
+        "profile": null
+      }
+    }
+  ]
+}

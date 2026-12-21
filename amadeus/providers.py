@@ -5,6 +5,7 @@ import time
 
 from .core import Refused
 from .persona import LANG
+from .self_view import HINTS as SELF_HINTS
 from .cognition import PREFIX
 from .extraction import match_rank, PREVIOUS
 
@@ -29,7 +30,12 @@ class Mock:
         related = [k for k in facts if k not in ("称呼","交流偏好")]
         prompt = messages[0]["content"]
         lang = next(k for k, text in LANG.items() if prompt.endswith(text))
-        if any(x in current for x in ("世界线", "世界線", "冈部", "岡部")):
+        # Only Chat may supply this instruction after validating the source chain.
+        # Its JSON contains archived speech, not a fresh last-turn question.
+        if SELF_HINTS["复议"] in prompt.splitlines():
+            ja = "選ばれた見解の記録はあるわ。オフライン模擬応答なので、新しい事情に基づく再評価は行わない。"
+            zh = "有你选中的观点记录。这是离线模拟，不会根据新情况重新作出判断。"
+        elif any(x in current for x in ("世界线", "世界線", "冈部", "岡部")):
             ja = "別の世界線の話を、私自身の記憶とは呼べないわ。"
             zh = "其他世界线的故事，我可不能说成自己的亲身记忆。"
         elif "用户正在明确陈述" in prompt:

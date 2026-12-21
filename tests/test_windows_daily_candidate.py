@@ -21,6 +21,15 @@ class DailyCandidateTests(TestCase):
             f"deploy/windows-conversation/{daily.PREFIX}.cmd"}
         for name in sorted(names):
             daily.put(self.root/name, daily.preview._read_member(daily.ROOT/name))
+        # The fixture snapshots today's manager; the production .107 tuple is
+        # deliberately frozen and tested separately against its actual bytes.
+        anchored = self.root/"reviewed-manager"
+        for rel in ("amadeus/__init__.py","amadeus/windows_release.py","amadeus/windows_release_policy.py"):
+            daily.put(anchored/rel,(self.root/rel).read_bytes())
+        manager = daily.preview.build_manager(anchored,daily.VERSION)
+        manager_pin = patch.dict(daily.PINS,{daily.MANAGER:daily.digest(manager.read_bytes())})
+        manager_pin.start()
+        self.addCleanup(manager_pin.stop)
         self.expected = daily.generate(self.root, inspect=True)
 
     def test_reviewed_source_and_standard_pair_reproducible(self):
@@ -59,6 +68,14 @@ class DailyCandidateTests(TestCase):
         (self.root/"amadeus/desktop.py").unlink()
         with self.assertRaises(FileNotFoundError):
             daily.generate(self.root, inspect=True)
+
+    def test_drift_in_manager_still_fails_closed(self):
+        path=self.root/"amadeus/windows_release.py"
+        path.write_bytes(path.read_bytes()+b"\n# unreviewed synthetic manager byte change\n")
+        with self.assertRaisesRegex(ValueError,"Manager differs from the pinned"):
+            daily.generate(self.root,inspect=True)
+        self.assertFalse((self.root/"build/windows-preview"/daily.MANAGER).exists())
+        self.assertFalse((self.root/"build/windows-local-candidate"/daily.FILENAME).exists())
 
     def test_integration_rereads_source_and_cannot_override_canonical(self):
         with self.assertRaises(ValueError):

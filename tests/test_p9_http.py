@@ -30,8 +30,33 @@ class P9HTTPTest(unittest.TestCase):
             self.assertEqual(request("GET","/sync?epoch=x&after=0&after=1&limit=1",headers=bearer)[0],400)
             headers={**bearer,"Content-Type":"application/json"}
             self.assertEqual(request("POST","/events",b'{"event_id":1,"event_id":2}',headers)[0],400)
-            self.assertEqual(request("POST","/events",b" "*(MAX_BODY+1),headers)[0],413)
+            self.assertEqual(request("POST","/events",b" "*(MAX_BODY+1),headers),
+                             (413, {"error": "body_too_large"}))
             self.assertEqual(request("POST","/events",b"{}",bearer)[0],415)
+
+    def test_header_only_rejections_finish_before_any_body_is_sent(self):
+        # Both failures in the Windows logs occurred before the client saw a
+        # status line.  Check the documented replies without a racing body,
+        # in addition to (not instead of) the original complete POST tests.
+        with running_lab() as lab:
+            for path, length, status, code in (
+                ("/events", MAX_BODY + 1, 413, "body_too_large"),
+                ("/pair/claim", 2, 404, "path_unknown"),
+            ):
+                with self.subTest(path=path):
+                    conn = http.client.HTTPConnection("127.0.0.1", lab.port, timeout=3)
+                    try:
+                        conn.putrequest("POST", PREFIX + path)
+                        conn.putheader("Authorization", "Bearer " + lab.tokens["desktop-fixture"])
+                        conn.putheader("Content-Type", "application/json")
+                        conn.putheader("Content-Length", str(length))
+                        conn.endheaders()  # Do not send or half-close the body.
+                        response = conn.getresponse()
+                        self.assertEqual(response.status, status)
+                        self.assertEqual(response.getheader("Connection"), "close")
+                        self.assertEqual(json.loads(response.read()), {"error": code})
+                    finally:
+                        conn.close()
 
     def test_restart_only_returns_fresh_synthetic_epoch_and_credentials(self):
         with running_lab() as first:

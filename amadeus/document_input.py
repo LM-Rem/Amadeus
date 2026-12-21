@@ -1,4 +1,4 @@
-"""Explicit local document selection, returning only immutable plain text."""
+"""Confirmed Windows disk reads for explicit selections, plus plain-text decoding."""
 from dataclasses import dataclass
 import ntpath
 import os
@@ -17,7 +17,7 @@ class Document:
     kind: str = "txt"
 
 
-def _selection(path):
+def _selection(path, formats, format_error):
     value = os.fspath(path)
     if not isinstance(value, str) or not value:
         raise ValueError("请选择本机固定磁盘文件。")
@@ -32,13 +32,13 @@ def _selection(path):
                 or any(ord(ch) < 32 or ch in ':<>"|?*' for ch in part)
                 or ntpath.isreserved(part)):
             raise ValueError("文件路径包含不支持的部分。")
-    kind = FORMATS.get(p.suffix.lower())
+    kind = formats.get(p.suffix.lower())
     if kind is None:
-        raise ValueError("仅接受 UTF-8 的 TXT 或 Markdown 文件。")
+        raise ValueError(format_error)
     return p.anchor, tuple(parts), kind
 
 
-def _fixed_file(root, parts):
+def _fixed_file(root, parts, limit):
     # Do not resolve() a user path. Inspect and pin each ancestor in order,
     # disallowing shared write/delete and opening reparse points themselves.
     import ctypes
@@ -89,8 +89,8 @@ def _fixed_file(root, parts):
         pinned.pop()  # CRT owns the final handle from this point.
         try:
             data = bytearray()
-            while len(data) <= MAX_BYTES:
-                chunk = os.read(fd, MAX_BYTES + 1 - len(data))
+            while len(data) <= limit:
+                chunk = os.read(fd, limit + 1 - len(data))
                 if not chunk:
                     break
                 data.extend(chunk)
@@ -122,13 +122,20 @@ def _decode(data, kind):
     return Document(rows, kind)
 
 
-def read_document(path):
-    """Read a selected local TXT/Markdown snapshot; never interpret markup."""
+def read_fixed_selection(path, *, formats, limit, format_error):
+    """Read only a bounded snapshot from the selected, pinned Windows file."""
     try:
-        root, parts, kind = _selection(path)
+        root, parts, kind = _selection(path, formats, format_error)
         if os.name != "nt":
-            raise ValueError("本机文档选取目前只在 Windows 验证并开放。")
-        return _decode(_fixed_file(root, parts), kind)
+            raise ValueError("此固定磁盘选取入口只在 Windows 开放。")
+        return _fixed_file(root, parts, limit), kind
     except (TypeError, OSError) as exc:
         raise ValueError("无法读取这份本机文件。") from exc
+
+
+def read_document(path):
+    """Read a selected local TXT/Markdown snapshot; never interpret markup."""
+    raw, kind = read_fixed_selection(path, formats=FORMATS, limit=MAX_BYTES,
+                                   format_error="仅接受 UTF-8 的 TXT 或 Markdown 文件。")
+    return _decode(raw, kind)
 

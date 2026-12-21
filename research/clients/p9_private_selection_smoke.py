@@ -24,20 +24,77 @@ OPENSSL = Path("D:/Code/Git/mingw64/bin/openssl.exe")
 DOCS = {"com.android.documentsui", "com.google.android.documentsui"}
 RC = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
+
+class DedicatedAdbFailure(AssertionError):
+    def __init__(self, kind, detail):
+        super().__init__(f"{detail} ({kind})")
+        self.kind = kind
+
+
+def adb_failure_kind(output):
+    """Classify only startup messages; never put raw stdout/stderr in fixture logs."""
+    lowered = output.lower()
+    if any(value in lowered for value in ("device offline", "no devices/emulators found", "transport error",
+                                          "failed to read response", "error: closed")):
+        return "guest-transport-not-ready"
+    if ("device " in lowered and "not found" in lowered):
+        return "guest-transport-not-ready"
+    if any(value in lowered for value in ("can't find service", "cannot find service", "service not ready",
+                                          "system is not ready")):
+        return "guest-service-not-ready"
+    return "adb-command-failed"
+
+
+GUEST_SETUP = (
+    ("wifi-off", ("svc", "wifi", "disable")),
+    ("data-off", ("svc", "data", "disable")),
+    ("airplane-on", ("cmd", "connectivity", "airplane-mode", "enable")),
+    ("wake-display", ("input", "keyevent", "KEYCODE_WAKEUP")),
+    ("dismiss-lockscreen", ("wm", "dismiss-keyguard")),
+)
+RETRYABLE_SETUP = {"guest-transport-not-ready", "guest-service-not-ready", "guest-command-timeout"}
+
+
+def prepare_owned_guest(device, owned_ready, announce, *, monotonic=time.monotonic, delay=time.sleep):
+    """Wait out known adbd/framework start-up gaps without ever skipping a check."""
+    deadline = monotonic() + 36
+    for phase, args in GUEST_SETUP:
+        for attempt in range(1, 4):
+            remain = deadline - monotonic()
+            if remain <= 0:
+                raise RuntimeError(f"Owned guest setup timed out before {phase}; APK not installed")
+            try:
+                if not owned_ready():
+                    raise DedicatedAdbFailure("guest-transport-not-ready", "Dedicated guest not ready")
+                remain = deadline - monotonic()
+                if remain <= 0:
+                    raise RuntimeError(f"Owned guest setup timed out before {phase}; APK not installed")
+                device("shell", *args, timeout=min(7, remain))
+                announce(f"Restricted guest setup: {phase} complete.")
+                break
+            except subprocess.TimeoutExpired:
+                reason = "guest-command-timeout"
+            except DedicatedAdbFailure as failure:
+                reason = failure.kind
+            if reason not in RETRYABLE_SETUP or attempt == 3:
+                raise RuntimeError(f"Owned guest setup failed at {phase}: {reason}; APK not installed")
+            announce(f"Restricted guest setup: {phase} retry after {reason}.")
+            delay(min(.8, max(0, deadline-monotonic())))
+
 def run(broker, console, expected, *, scenario=None):
     assert sha256(V1.read_bytes()).hexdigest() == V1_SHA
     assert re.fullmatch(r"[0-9a-f]{64}", expected) and sha256(V2.read_bytes()).hexdigest() == expected
     return _run_isolated(broker, console, scenario=scenario)
 
 
-def run_linkclean(broker, console, scenario):
+def run_linkclean(broker, console, scenario, *, settled_guest=False):
     """Run a caller's synthetic scenario without requiring the P9 editor fixtures."""
     if not callable(scenario) or not __debug__:
         raise ValueError("LinkClean requires a scenario and enabled assertions")
-    return _run_isolated(broker, console, scenario=scenario)
+    return _run_isolated(broker, console, scenario=scenario, settled_guest=settled_guest)
 
 
-def _run_isolated(broker, console, *, scenario):
+def _run_isolated(broker, console, *, scenario, settled_guest=False):
     if not (5200 <= broker <= 5299 and 5600 <= console <= 5680 and console % 2 == 0):
         raise ValueError("Use dedicated non-default test ports")
     for port in (broker, console, console+1):
@@ -73,7 +130,9 @@ def _run_isolated(broker, console, *, scenario):
         def call(*args,timeout=18):
             process=subprocess.run(args, env=env, cwd=root, capture_output=True,
                                    encoding="utf-8",errors="replace",timeout=timeout,creationflags=RC)
-            assert process.returncode==0, f"Dedicated command failed: {Path(args[0]).name} {args[1:3]}"
+            if process.returncode != 0:
+                raise DedicatedAdbFailure(adb_failure_kind(process.stdout + "\n" + process.stderr),
+                                          f"Dedicated command failed: {Path(args[0]).name}")
             return process.stdout
         def device(*args,timeout=18):
             return call(*base,"-s",serial,*args,timeout=timeout)
@@ -112,16 +171,23 @@ def _run_isolated(broker, console, *, scenario):
                                     "-gpu","swiftshader_indirect","-no-metrics",
                                     "-feature","-Wifi","-qemu","-net","user,restrict=on"],
                                    cwd=child_workdir,env=env,stdout=output,stderr=output,creationflags=RC)
-                def booted():
-                    rows=[r.split() for r in call(*base,"devices").splitlines() if r.strip() and "List of devices" not in r]
-                    return rows==[[serial,"device"]] and device("shell","getprop","sys.boot_completed").strip()=="1"
+                def booted(timeout=18):
+                    rows=[r.split() for r in call(*base,"devices",timeout=timeout).splitlines() if r.strip() and "List of devices" not in r]
+                    return rows==[[serial,"device"]] and device("shell","getprop","sys.boot_completed",timeout=timeout).strip()=="1"
                 wait(booted,deadline=135,reason="Owned restricted LinkClean failed to boot")
                 assert device("emu","avd","name").splitlines()[0].strip()=="LinkClean"
                 verified=True
-                for args in (("svc","wifi","disable"),("svc","data","disable"),
-                             ("cmd","connectivity","airplane-mode","enable"),
-                             ("input","keyevent","KEYCODE_WAKEUP"),("wm","dismiss-keyguard")):
-                    device("shell",*args)
+                if settled_guest:
+                    def same_owned_guest():
+                        if p.poll() is not None or not booted(timeout=3):
+                            return False
+                        services = set(device("shell", "cmd", "-l", timeout=5).split())
+                        return {"connectivity", "input", "window"} <= services
+
+                    prepare_owned_guest(device,same_owned_guest,announce)
+                else:
+                    for _, args in GUEST_SETUP:
+                        device("shell",*args)
                 assert not device("reverse","--list").strip()
                 assert "default" not in device("shell","ip","route","show")
                 announce("Restricted dedicated emulator ready, no guest route or port reverse")

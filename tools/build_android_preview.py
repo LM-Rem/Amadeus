@@ -8,6 +8,7 @@ from zipfile import ZIP_STORED, ZipFile
 
 from check_android import inspect, MODEL, MODEL_HASH, file_hash
 from prepare_preview import prepare
+from pocket_connected_upgrade import keep_unsigned, update_target
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
@@ -19,7 +20,21 @@ def run(*args):
     subprocess.run([str(a) for a in args], cwd=ROOT, check=True)
 
 
-def build(sdk, studio, linked=False, abi="arm64-v8a", pocket=False, connected=False, pilot=False, single=False):
+def build(sdk, studio, linked=False, abi="arm64-v8a", pocket=False, connected=False, pilot=False, single=False,
+          *, connected_update_version=None):
+    if connected_update_version is not None:
+        if not connected or linked or pocket or pilot or single:
+            raise ValueError("无签升级仅用于显式 --pocket-connected")
+        target=update_target(BUILD,connected_update_version,abi)
+        target.parent.mkdir(parents=True,exist_ok=True)
+        # Preserve all existing work directories and run no signing command.
+        with TemporaryDirectory(dir=target.parent,prefix=".stage-") as stage:
+            return _build(sdk,studio,linked,abi,pocket,connected,pilot,single,
+                          unsigned=(Path(stage),target,connected_update_version))
+    return _build(sdk,studio,linked,abi,pocket,connected,pilot,single)
+
+
+def _build(sdk, studio, linked, abi, pocket, connected, pilot, single, *, unsigned=None):
     pilot = pilot or single
     connected = connected or pilot
     pocket = pocket or connected
@@ -32,10 +47,14 @@ def build(sdk, studio, linked=False, abi="arm64-v8a", pocket=False, connected=Fa
     cmake = PACKAGES / "cmake/bin"
     ndk = PACKAGES / "android-ndk-r28c"
     out = BUILD / ("android-pocket-p9-single-"+abi if single else "android-pocket-p9-candidate" if pilot else "android-pocket-connected" if connected else "android-pocket" if pocket else "android-link" if linked else "android-preview")
-    out.mkdir(parents=True,exist_ok=True)
     name = ("Amadeus-Pocket-P9-Single" if single else "Amadeus-Pocket-P9-Candidate" if pilot else "Amadeus-Pocket-Connected" if connected
             else "Amadeus-Pocket" if pocket else "Amadeus-Link" if linked else "Amadeus-Preview")
     target = BUILD/(name + ("" if abi == "arm64-v8a" else "-x86_64") + ".apk")
+    if unsigned is not None:
+        out,target,version_code=unsigned
+    else:
+        version_code=2 if single else 1
+    out.mkdir(parents=True,exist_ok=True)
     if pilot and (target.exists() or target.is_symlink()):
         raise FileExistsError("Candidate already exists; keep the earlier artifact unchanged")
     if pocket:
@@ -110,7 +129,7 @@ def build(sdk, studio, linked=False, abi="arm64-v8a", pocket=False, connected=Fa
     manifest.write(out/"AndroidManifest.xml",encoding="utf-8",xml_declaration=True)
     raw = out/"raw.apk"
     run(tools/"aapt2.exe","link","-o",raw,"-I",platform,"--manifest",out/"AndroidManifest.xml",
-        "--min-sdk-version","30","--target-sdk-version","36","--version-code","2" if single else "1",
+        "--min-sdk-version","30","--target-sdk-version","36","--version-code",str(version_code),
         "--version-name","0.1-preview")
     arch = "aarch64" if abi == "arm64-v8a" else "x86_64"
     runtime = ndk/f"toolchains/llvm/prebuilt/windows-x86_64/sysroot/usr/lib/{arch}-linux-android/libc++_shared.so"
@@ -129,6 +148,10 @@ def build(sdk, studio, linked=False, abi="arm64-v8a", pocket=False, connected=Fa
         for lib in [*libraries,runtime]:
             apk.write(lib,f"lib/{abi}/"+lib.name)
     run(tools/"zipalign.exe","-f","-P","16","4",raw,out/"aligned.apk")
+    if unsigned is not None:
+        keep_unsigned(out/"aligned.apk",target)
+        print("Unsigned input only; not installable or published:",target)
+        return target
     key = (BUILD/"android-pocket-p9-candidate" if single else BUILD/"android-pocket" if connected and not pilot else out)/"debug.keystore"
     if single and not key.is_file():
         raise FileNotFoundError("Use the prior independent Pocket candidate signer; do not regenerate")
@@ -177,7 +200,18 @@ if __name__ == "__main__":
     variant.add_argument("--pocket-p9-candidate",action="store_true")
     variant.add_argument("--pocket-p9-single",action="store_true")
     parser.add_argument("--abi",choices=("arm64-v8a","x86_64"),default="arm64-v8a")
+    parser.add_argument("--connected-update-version-code",type=int,
+                        help="explicitly build unsigned, non-installable Connected input with a higher version code")
     parser.add_argument("--sdk",type=Path,required=True)
     parser.add_argument("--studio",type=Path,required=True)
     args = parser.parse_args()
-    build(args.sdk.resolve(),args.studio.resolve(),args.link,args.abi,args.pocket,args.pocket_connected,args.pocket_p9_candidate,args.pocket_p9_single)
+    if args.connected_update_version_code is not None and not args.pocket_connected:
+        parser.error("--connected-update-version-code requires --pocket-connected")
+    try:
+        build(args.sdk.resolve(),args.studio.resolve(),args.link,args.abi,args.pocket,args.pocket_connected,
+              args.pocket_p9_candidate,args.pocket_p9_single,
+              connected_update_version=args.connected_update_version_code)
+    except (FileExistsError,ValueError) as exc:
+        if args.connected_update_version_code is None:
+            raise
+        parser.error(str(exc))

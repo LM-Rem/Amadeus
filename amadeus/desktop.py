@@ -14,13 +14,13 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 from .local import GEMMA, MODELS, Ollama
 from .core import Refused
-from .pictures import PREFIX, dimensions, load_preview
+from .pictures import PREFIX, crop_preview, dimensions, load_preview
 from .persona import CARDS, pair
 from .playback import Speaker
 from .voice_fast import first_sound_blocks
-from .speech_resume import Resume
+from .speech_resume import LocalDelivery, Resume
 from .providers import Mock
-from .session import Session
+from .session import SOURCE_ASR, Session
 from .review import PERIODS
 from .episodes import PAGE as EXPERIENCE_PAGE
 from .self_view import PAGE as SELF_PAGE
@@ -34,8 +34,9 @@ from .motion import Controller, Output, LISTEN, THINK, IDLE
 from .preview import Preview
 from .avatar import Avatar, prepare_avatar
 from .ollama_service import LocalOllama
-from .local_readiness import ReadinessJobs
+from .local_readiness import ReadinessJobs, _get as readiness_get, inspect as inspect_ollama
 from .readiness_panel import ReadinessPanel
+from .local_readiness import checked_model_notice, startup_model_notice
 from .kurisu_tts import KurisuOrFixed, STYLES as QWEN_VOICES
 from .window_layout import attach as attach_window_layout
 from .mini import LiveCaption
@@ -43,8 +44,19 @@ from .mini import LiveCaption
 BG, PANEL, FG, MUTED, GOLD, RED = "#101317", "#1D232A", "#F3EEE8", "#BAC3CC", "#FFB36B", "#782838"
 FONT = "Microsoft YaHei UI"
 LOCAL_WAIT = "等本机答复 · Esc 停止"
+LOCAL_BILINGUAL_REJECTED = "本机模型回复未通过中日双语检查，未开始朗读。"
+VOICE_WAIT = "朗读暂停 · 等答复结束"
+VOICE_RETRY = "可点「重试朗读」"
+VOICE_UNAVAILABLE = "本轮无法重试朗读"
+VOICE_HELP = {
+    "load": "固定声未能加载。点「本机就绪」，检查所选音色文件和语音依赖。",
+    "synthesis": "未能合成这段日语。点「本机就绪」检查固定声；文字仍可阅读。",
+    "output": "语音已合成，但播放器未确认输出完成。请检查 Windows 输出设备；不必重发问题。",
+}
 WORK_WRITES = frozenset(("send","picture","correct","mute","erase","forget","private","pocket_apply",
-                         "work_enable","work_dismiss","work_defer"))
+                         "work_enable","work_dismiss","work_defer","work_undo_dismiss"))
+DIARY_ACTIONS = {"diary":"diary", "diary_source":"diary_source", "reflection_draft":"draft_reflection",
+                 "diary_mark":"diary_mark"}
 
 
 @dataclass
@@ -79,23 +91,28 @@ def space_held():
 
 class Window:
     VOICE_INTERRUPT_SECONDS = 5.0
-    def __init__(self, root, session, style="F1", *, live2d=False, qwen_voice=None, companion=False, voice_lab=False, installed_preview=None):
+    def __init__(self, root, session, style="F1", *, live2d=False, qwen_voice=None, companion=False, voice_lab=False, installed_preview=None, qwen_prefetch=False):
         self.root, self.session = root, session
         self.session.notify_speech_complete = True
+        self.asr_enabled = getattr(session,"asr_enabled",True)
         self.bridge = None
         self.companion = None
         self.center = None
         self.work = None
-        self.work_source = None
+        self.work_source = self.diary_window = None
+        self.diary_mark = self.diary_mark_action = None
         self.work_generation = self.work_copy_counter = 0
         self.work_query = self.work_expiry = None
+        self.work_card = self.work_deadline = self.work_source_permit = None
         self.last_work_check = None
         self.work_dirty = True
         self.readiness_panel = None
         self.document_panel = None
         self.video_panel = None
+        self.picture_selection = self.picture_dialog = None
         self.mini = None
-        self.readiness_jobs = ReadinessJobs()
+        port = getattr(session.provider, "port", 11434)
+        self.readiness_jobs = ReadinessJobs(lambda model: inspect_ollama(model, lambda path: readiness_get(path, port=port)))
         self.wait_notice = None
         self.pending_local_draft = None
         # Stage a completion token and the editor revision, not a second draft copy.
@@ -115,6 +132,7 @@ class Window:
         self.stop_event, self.ticket = None, None
         self.index = 0
         self.recorder = None
+        self.capture_confirmed = False
         self.preview = self.avatar = None
         self.avatar_problem = None
         self.avatar_btn = self.avatar_retry = self.avatar_retry_timer = self.avatar_worker = None
@@ -145,10 +163,16 @@ class Window:
         def fallback_notice():
             session.events.put(("voice_fallback", style))
         def voice_factory():
+            if qwen_prefetch:
+                from .pipelined_voice import PrefetchPilot
+                return PrefetchPilot()
             return KurisuOrFixed(qwen_voice, fixed, fallback_notice) if qwen_voice else fixed()
         self.speaker = Speaker(lambda *_:None, voice_factory, warmup=live2d, segment=live2d,
-                               chunk_size=40 if qwen_voice else 240, on_failure=self.speech_failed, **options)
+                               chunk_size=40 if qwen_voice else 240, on_failure=self.speech_failed, prefetch_parts=qwen_prefetch, **options)
         self.resume = Resume()
+        self.voice_delivery = LocalDelivery()
+        self.voice_delivery_note = tk.StringVar(master=root, value="")
+        self.noted_voice_ticket = None
         self.caption_block = None
         self.replay_watch = None  # (ticket, submitted IDs, displayed status); no text/audio retained
         self.voiced = tk.BooleanVar(value=live2d)
@@ -187,8 +211,14 @@ class Window:
         self.top = top
         bar = tk.Frame(root, bg=BG)
         bar.pack(side="bottom", fill="x", pady=(9,0))
+        self.voice_bar = bar
+        self.voice_delivery_label = tk.Label(
+            root, textvariable=self.voice_delivery_note, anchor="e", bg=BG, fg=MUTED, padx=8)
         voice_name = "Kurisu 0.6B 试验" if qwen_voice == "pilot" else qwen_voice
         voice_label = f"{voice_name} · CPU 试听（备用 {style}）" if qwen_voice else style
+        if qwen_prefetch:
+            voice_label = "Kurisu 0.6B · CPU 分句实验（无自动换声）"
+            root.title("Amadeus · 独立分句朗读实验")
         if self.voice_lab:
             voice_label += " · 低延迟实验"
         self.voice = tk.Checkbutton(bar, text="日语朗读 " + voice_label, variable=self.voiced, bg=BG,
@@ -202,6 +232,9 @@ class Window:
         self.file_btn.pack(side="left", padx=6)
         self.talk = self.button(bar, "按住说话", lambda: None)
         self.talk.pack(side="left")
+        if not self.asr_enabled:
+            self.file_btn.configure(state="disabled")
+            self.talk.configure(text="转写未启用 · 可键入",state="disabled")
         self.talk.bind("<ButtonPress-1>", self.press)
         self.talk.bind("<ButtonRelease-1>", self.release)
         self.talk.bind("<Leave>", self.leave_talk)
@@ -216,8 +249,13 @@ class Window:
         self.button(bar, "停止  Esc", self.stop, RED).pack(side="right")
         self.work_btn = self.button(bar,"工作",self.toggle_work)
         self.work_btn.pack(side="right",padx=6)
-        self.readiness_btn = None
+        self.readiness_btn = self.local_model_label = self.local_model_note = None
         if session.provider.name == "ollama":
+            self.local_model_note = tk.StringVar(master=root,value=startup_model_notice())
+            self.local_model_label = tk.Label(root,textvariable=self.local_model_note,
+                                             anchor="w",bg=BG,fg=MUTED,padx=8,
+                                             wraplength=560,justify="left")
+            self.show_local_model_status()
             self.readiness_btn = self.button(bar,"本机就绪",self.open_readiness)
             self.readiness_btn.pack(side="right",padx=(0,4))
         tk.Label(bar, textvariable=self.status, fg=MUTED, bg=BG, anchor="e").pack(fill="x", padx=8)
@@ -295,13 +333,29 @@ class Window:
             if self.private:
                 return
             win = self.dialog("手机连接 · 仅限可信 USB")
-            win.geometry("530x435")
+            win.geometry("550x505")
             tk.Label(win,text="联机对话与朗读  ·  Link 连接码",bg=BG,fg=GOLD).pack(anchor="w")
             tk.Label(win,text="查看电脑近期对话、发送普通消息、核对日期和接管朗读。",bg=BG,fg=MUTED).pack(anchor="w")
-            field=tk.Entry(win,fg=FG,readonlybackground=PANEL,relief="flat")
-            field.insert(0,link.code)
-            field.configure(state="readonly")
-            field.pack(fill="x",pady=(3,16))
+            with link.lock:
+                link_value = tk.StringVar(master=win,value=link.code)
+            field=tk.Entry(win,textvariable=link_value,fg=FG,readonlybackground=PANEL,relief="flat",state="readonly")
+            field.pack(fill="x",pady=(3,4))
+            link_notice = tk.StringVar(master=win,value="")
+            def repair_link():
+                if self.private or self.bridge is None or self.bridge.link is not link:
+                    return
+                if messagebox.askyesno("更新对话与朗读码",
+                        "所有已连接的对话与朗读手机都要用新码手动连接。旧码不能继续读写或续播；"
+                        "若手机正在朗读，电脑须等原播放许可结束。不会影响「连接电脑记忆」或已保存记录。继续？",
+                        parent=win,default="no"):
+                    code = link.replace_link_code()
+                    if code is None:
+                        link_notice.set("未更新；请核对当前普通联机状态。")
+                    else:
+                        link_value.set(code)
+                        link_notice.set("旧对话与朗读码已失效，请用新码手动连接。")
+            self.button(win,"更新对话与朗读码…",repair_link).pack(fill="x")
+            tk.Label(win,textvariable=link_notice,bg=BG,fg=MUTED).pack(anchor="w",pady=(3,12))
             tk.Label(win,text="连接电脑记忆  ·  Pocket 同步码",bg=BG,fg=GOLD).pack(anchor="w")
             tk.Label(win,wraplength=465,justify="left",bg=BG,fg=FG,text=
                "用于手机普通对话同步和改期草稿。连接后会上传手机最近的普通已完成对话，"
@@ -421,8 +475,14 @@ class Window:
             self.avatar_controls()
 
     def activity(self):
-        if self.recorder and not self.recorder.release.is_set():
-            return LISTEN
+        if self.private:
+            return IDLE
+        if self.recorder:
+            # A held button is intent, not evidence the input stream opened.
+            # Only a live acknowledgement permits the listening pose.
+            if self.capture_confirmed and not self.recorder.release.is_set():
+                return LISTEN
+            return IDLE
         if self.busy and not self.stopped and self.action in ("send","picture","pcm","transcribe"):
             return THINK
         return IDLE
@@ -463,6 +523,9 @@ class Window:
             self._close_work_source()
             self.work.close()
             self.work = None
+            if self.busy and self.action in ("work_dismiss","work_undo_dismiss"):
+                self.stop_event.set()
+            self.session.request("work_clear_undo")
         elif not self.busy and not self.private:
             from .work_sidebar import WorkSidebar
             self.work = WorkSidebar(self)
@@ -475,11 +538,13 @@ class Window:
             self.work_query = None
 
     def _close_work_source(self):
+        self.work_source_permit = None
         source,self.work_source = self.work_source,None
         if source is not None and source.winfo_exists():
             source.destroy()
 
     def _clear_work_badge(self):
+        self.work_card = self.work_deadline = None
         if self.work_expiry is not None:
             self.root.after_cancel(self.work_expiry)
             self.work_expiry = None
@@ -492,11 +557,12 @@ class Window:
         self._close_work_source()
         if self.work:
             self.work.display(None)
+            self.work.clear_dismiss_undo()
             self.work.mark_stale_pending()
 
     def _expire_work_card(self):
         self.work_expiry = None
-        self.work_btn.configure(text="工作")
+        self._clear_work_badge()
         self._close_work_source()
         if self.work:
             # Expiring an in-app suggestion is not an agenda mutation.
@@ -507,12 +573,15 @@ class Window:
         left = deadline - monotonic() if deadline is not None else 0
         if self.private or left <= 0:
             return False
+        self.work_deadline = deadline
         self.work_btn.configure(text="工作 · 1")
         # Pure window presentation expiry. Never wakes the app or rereads a DB.
         self.work_expiry = self.root.after(max(1,int(left*1000)),self._expire_work_card)
         return True
 
     def _render_work(self, view, agenda, live):
+        self.work_card = ((view.token,self.work_deadline)
+                          if self.work and view is not None and view.has_item and live else None)
         if self.work and view is not None:
             if view.has_item and not live:
                 view = replace(view,candidate=None,agenda=None,token=(),source_ids=(),
@@ -615,6 +684,22 @@ class Window:
         if panel:
             panel.close()
 
+    def show_local_model_status(self):
+        if self.local_model_label is None:
+            return
+        if self.private:
+            self.local_model_label.pack_forget()
+        elif not self.local_model_label.winfo_manager():
+            self.local_model_label.pack(side="bottom",fill="x",after=self.voice_bar)
+
+    def local_startup_checked(self, outcome):
+        if self.local_model_note is not None and not self.private:
+            self.local_model_note.set(startup_model_notice(outcome))
+
+    def local_model_checked(self, state):
+        if self.local_model_note is not None and not self.private:
+            self.local_model_note.set(checked_model_notice(state))
+
     def open_readiness(self):
         if self.private or self.recorder or (self.busy and self.action == "private") or self.readiness_btn is None:
             return
@@ -643,19 +728,33 @@ class Window:
     def start(self, action, value=None):
         if self.busy or self.recorder:
             return
+        source_card = None
+        if action == "work_source":
+            if (self.private or self.work is None or self.work_card is None
+                    or value != self.work_card[0] or monotonic() >= self.work_card[1]):
+                self.status.set("这条建议已过期，可刷新。")
+                return
+            source_card = self.work,self.work_card
         self.clear_text_interrupt()
         self.clear_voice_interrupt()
         if self.video_panel and self.video_panel.inferring and action != "private":
             self.status.set("请等待视频问答，或关闭其窗口。")
             return
+        self.clear_delivery()
+        self.close_picture()
         if self.mini:
             self.mini.clear()
         self.caption_block = None
         if self.captions:
             self.captions.clear()
         self._clear_wait_notice()
+        if self.work and action not in ("work_peek","work_source","work_dates","work_brief"):
+            self.work.clear_dismiss_undo()
         if action in WORK_WRITES:
             self._invalidate_work()
+        if action in ("private","erase","forget","mute"):
+            self.diary_mark = None
+            self.close_diary_window()
         if action == "private":
             self.cancel_avatar_retry()
             if self.avatar_btn:
@@ -685,6 +784,8 @@ class Window:
             self.stop_event = self.session.request(action, value, prepare_voice=prepare)
         else:
             self.stop_event = self.session.request(action, value)
+        if source_card is not None:
+            self.work_source_permit = self.stop_event,*source_card
         if (action == "send" and self.readiness_btn is not None
                 and not self.private):
             stop = self.stop_event
@@ -779,11 +880,12 @@ class Window:
         self.write(text, "user")
         self.write("AMADEUS", "author")
         if self.readiness_btn is not None and not self.private and not self.bridge:
-            self.pending_local_draft = text
+            self.pending_local_draft = text, self.compose_revision
         self.start("send", text)
 
     def mute(self):
         if not self.voiced.get():
+            self.clear_delivery()
             self.clear_voice_interrupt("朗读设置已改 · 未打开麦克风")
             if self.replay_watch is not None and self.status.get() == self.replay_watch[2]:
                 self.status.set("已停止朗读")
@@ -799,15 +901,25 @@ class Window:
         return (not self.private and not self.bridge and not self.qwen_voice and self.voiced.get()
                 and self.action == "send" and isinstance(self.session.provider, Ollama))
 
+    def note_voice_fault(self, ticket):
+        if self.fixed_retry_context() and not self.stopped and self.noted_voice_ticket is not ticket:
+            note = VOICE_HELP.get(self.speaker.failure_stage(ticket))
+            self.noted_voice_ticket = ticket
+            if note:
+                self.write(note, "note")  # Window only: not a model turn, subtitle or stored memory.
+
     def plan_failed_voice(self, ticket):
         if (ticket is self.ticket and self.fixed_retry_context() and self.resume.capture
                 and ((self.busy and not self.stopped) or self.resume.complete)):
             receipts = self.speaker.failure_receipts(ticket)
             if receipts is not None:
+                first_notice = ticket is not self.noted_voice_ticket
                 self.resume.fail(receipts)
                 self.update_resume()
-                self.status.set("朗读未完成 · 答复结束后可重试" if self.busy else
-                                "朗读未完成 · 检查语音环境后可重试")
+                self.note_voice_fault(ticket)
+                if first_notice or self.status.get() in (VOICE_WAIT, VOICE_RETRY):
+                    status = VOICE_WAIT if self.busy else VOICE_RETRY if self.resume.can_retry() else VOICE_UNAVAILABLE
+                    self.status.set(status)
                 return True
         return False
 
@@ -847,6 +959,7 @@ class Window:
                 self.update_resume()
                 return
             self.ticket, actual = self.speaker.cancel_report(prior,include_stopped=True)
+            self.voice_delivery.seal(prior, actual)
             blocks = self.resume.take_retry(actual)
         else:
             blocks = self.resume.take()
@@ -862,7 +975,9 @@ class Window:
             else:
                 label = "重试未确认的日语" if retry else "继续朗读未确认的语句"
                 self.replay_watch = (self.ticket, frozenset(i for i, _ in blocks), label)
+                self.voice_delivery.rebind(self.ticket, (i for i, _ in blocks))
                 self.status.set(label)
+        self.refresh_delivery()
         self.update_resume()
 
     def sync_output_caption(self):
@@ -876,6 +991,28 @@ class Window:
                 and not (self.mini and self.mini.visible) and self.voiced.get()):
             self.captions.caption(*self.resume.captions[index])
 
+    def clear_delivery(self):
+        self.voice_delivery.clear()
+        if self.voice_delivery_note.get():
+            self.voice_delivery_note.set("")
+            self.voice_delivery_label.pack_forget()
+
+    def refresh_delivery(self):
+        delivery = self.voice_delivery
+        if not delivery.turn_id:
+            return
+        if self.private or self.bridge or not self.voiced.get():
+            self.clear_delivery()
+            return
+        if delivery.ticket is not None and delivery.ticket is self.ticket:
+            delivery.observe(self.ticket, self.speaker.drained_for(self.ticket))
+        note = f"本轮播放确认：{delivery.prefix}/{delivery.total} 语句组（仅软件回执）"
+        previous = self.voice_delivery_note.get()
+        if previous != note:
+            self.voice_delivery_note.set(note)
+        if not previous:
+            self.voice_delivery_label.pack(side="bottom", fill="x", after=self.voice_bar)
+
     def refresh_replay_status(self):
         if self.replay_watch is None:
             return
@@ -888,10 +1025,16 @@ class Window:
             self.status.set("本轮朗读已完成")
 
     def stop(self, event=None, *, hold_transition=False):
+        self.close_diary_window()
+        if self.work:
+            self.work.cancel_pending_copy("已停止复制，草稿已保留。")
+            self.work.clear_dismiss_undo()
+            self.session.request("work_clear_undo")
         self.clear_text_interrupt()
         self.clear_voice_interrupt()
         self.stop_keyboard_watch()
         self.pending_local_draft = None
+        self.close_picture()
         self.close_video()
         self.close_document()
         if self.mini:
@@ -904,15 +1047,24 @@ class Window:
             self.recorder.finish(cancel=True)
         if self.stop_event:
             self.stop_event.set()
+        prior = self.ticket
         if self.bridge:
+            self.clear_delivery()
             self.ticket = self.bridge.link.cancel_pc(stop_remote=True)
             self.resume.reset()
-        elif not self.busy and not self.private and self.voiced.get():
-            self.ticket, receipts = self.speaker.cancel_report(self.ticket)
-            self.resume.pause(receipts)
+        elif (not self.private and self.voiced.get()
+              and (not self.busy or (prior is not None and self.voice_delivery.ticket is prior))):
+            self.ticket, receipts = self.speaker.cancel_report(prior)
+            self.voice_delivery.seal(prior, receipts)
+            if self.busy:
+                self.resume.reset()
+            else:
+                self.resume.pause(receipts)
         else:
+            self.voice_delivery.seal(prior, None)
             self.ticket = self.speaker.cancel()
             self.resume.reset()
+        self.refresh_delivery()
         if self.avatar:
             self.avatar.host.reset()
         self.update_resume()
@@ -922,12 +1074,14 @@ class Window:
         self.status.set("已停止输出，等待本轮结束" if self.busy else "已停止朗读")
 
     def voice_interrupt_context(self):
-        return (os.name == "nt" and not self.private and not self.bridge
+        return (os.name == "nt" and self.asr_enabled and not self.private and not self.bridge
                 and self.recorder is None and self.document_panel is None and self.video_panel is None
                 and self.text_interrupt is None and isinstance(self.session.provider, Ollama))
 
     def update_talk(self):
-        if self.voice_interrupt:
+        if not self.asr_enabled:
+            self.talk.configure(text="转写未启用 · 可键入",bg=PANEL,state="disabled")
+        elif self.voice_interrupt:
             self.talk.configure(text="松开取消",bg=RED,state="normal")
         elif self.recorder:
             self.talk.configure(text="松开结束",bg=RED,state="normal")
@@ -977,6 +1131,8 @@ class Window:
             self.voice_interrupt_timer = self.root.after(25,self.poll_voice_interrupt,pending)
 
     def press(self, event=None, *, keyboard=False):
+        if not self.asr_enabled:
+            return "break"
         if keyboard and not self.voice_interrupt_context():
             return "break"
         if self.private or self.recorder or self.video_panel or self.voice_interrupt:
@@ -1003,13 +1159,14 @@ class Window:
         return "break"
 
     def begin_capture(self, *, keyboard=False):
-        if keyboard and not self.keyboard_held():
+        if not self.asr_enabled or (keyboard and not self.keyboard_held()):
             return
         self.cancel_avatar_retry()
         self.avatar_controls()
         self.ticket = self.bridge.link.cancel_pc() if self.bridge else self.speaker.cancel()
         self.resume.reset()
         self.update_resume()
+        self.capture_confirmed = False
         self.recorder = HoldRecorder(lambda name, value: self.session.events.put((name, value)))
         if keyboard:
             self.keyboard_recorder = self.recorder
@@ -1111,35 +1268,101 @@ class Window:
             if self.recorder:
                 self.recorder.finish(cancel=True)
 
+    def close_picture(self):
+        self.picture_selection = None
+        win, self.picture_dialog = self.picture_dialog, None
+        if win is not None and win.winfo_exists():
+            win.destroy()
+
+    def _open_picture(self, title):
+        win = self.picture_dialog = self.dialog(title)
+
+        def released(event):
+            if event.widget is win and self.picture_dialog is win:
+                self.picture_dialog = None
+
+        win.bind("<Destroy>", released, add="+")
+        return win
+
+    def _picture_can_share(self):
+        return (not self.busy and not self.private and not self.recorder and not self.document_inference()
+                and not (self.video_panel and self.video_panel.inferring))
+
     def choose_picture(self):
         if self.busy or self.private or self.recorder:
             return
         if self.document_inference():
             self.status.set("请等文档问答完成，或关闭文档窗口。")
             return
-        path = filedialog.askopenfilename(parent=self.root, title="选择一张本机 PNG 或 JPEG 图片",
-                                          filetypes=[("图片", ("*.png", "*.jpg", "*.jpeg")), ("PNG 图片", "*.png"),
-                                                     ("JPEG 图片", ("*.jpg", "*.jpeg"))])
-        if not path:
-            return
+        self.close_picture()
+        selection = self.picture_selection = object()
         try:
+            path = filedialog.askopenfilename(parent=self.root, title="选择一张本机 PNG 或 JPEG 图片",
+                                              filetypes=[("图片", ("*.png", "*.jpg", "*.jpeg")), ("PNG 图片", "*.png"),
+                                                         ("JPEG 图片", ("*.jpg", "*.jpeg"))])
+            # A native dialog has its own event loop. Do not read a path returned after revocation.
+            if self.picture_selection is not selection or not path or not self._picture_can_share():
+                return
             data, photo = load_preview(self.root, path)
         except Refused as exc:
             messagebox.showerror("图片未发送", str(exc), parent=self.root)
             return
-        win = self.dialog("分享一张图片给本机 Gemma")
-        self.show_thumbnail(win, photo)
-        tk.Label(win, text="只发送本图与问题。成功后图片副本和问答保存在本机明文库。\n"
-                 "可在「查原文」搜索“图片”回看或删除。透明区域按白底处理。",
-                 bg=BG, fg=MUTED).pack(pady=8)
+        finally:
+            if self.picture_selection is selection:
+                self.picture_selection = None
+        win = self._open_picture("分享一张图片给本机 Gemma")
+        original = data, photo
+        cropped = False
+        crop_dialog = None
+        preview = tk.Frame(win, bg=BG)
+        preview.pack()
+        self.show_thumbnail(preview, photo)
+        note = tk.StringVar(value="只发送当前预览与问题。成功后图片副本和问答保存在本机明文库。")
+        tk.Label(win, textvariable=note, bg=BG, fg=GOLD, wraplength=555).pack(pady=(8,2))
+        tk.Label(win, text="可在「查原文」搜索“图片”回看或删除。透明区域按白底处理。",
+                 bg=BG, fg=MUTED).pack(pady=(0,8))
         question = tk.Entry(win, width=48, bg=PANEL, fg=FG, insertbackground=FG, font=(FONT,12))
         question.pack(fill="x", ipady=6)
         question.insert(0, self.entry.get().strip() or "这张图里有什么？")
         question.focus_set()
         question.selection_range(0, "end")
+        def allowed():
+            return self.picture_dialog is win and self._picture_can_share()
+
+        def display(value, *, selection):
+            nonlocal data, photo, cropped
+            data, photo = value
+            cropped = selection
+            for widget in preview.winfo_children():
+                widget.destroy()
+            self.show_thumbnail(preview, photo)
+            restore.configure(state="normal" if cropped else "disabled")
+            send.configure(text="发送选区并保存问答" if cropped else "发送图片并保存问答")
+            note.set("只把预览中的选区交给本机 Gemma，选区与问答保存在本机明文库。原文件不变。" if cropped
+                     else "只发送当前预览与问题。成功后图片副本和问答保存在本机明文库。")
+
+        def pick_crop():
+            nonlocal crop_dialog
+            if not allowed() or crop_dialog is not None:
+                return
+            crop_dialog = self._pick_picture_crop(win, photo, lambda item: display(item, selection=True))
+
+            def release(event):
+                nonlocal crop_dialog
+                if event.widget is crop_dialog:
+                    crop_dialog = None
+
+            crop_dialog.bind("<Destroy>", release, add="+")
+
+        def restore_full():
+            if allowed() and crop_dialog is None and cropped:
+                display(original, selection=False)
+
         def confirm():
+            if not allowed() or crop_dialog is not None:
+                return
             text = question.get().strip()
-            if not text or self.busy or self.private or self.recorder or self.document_inference():
+            if not text:
                 return
             win.destroy()
             self.entry.delete(0,"end")
@@ -1147,7 +1370,84 @@ class Window:
             self.write("AMADEUS","author")
             self.start("picture", (text, data))
         self.button(win,"取消",win.destroy).pack(side="left",pady=10)
-        self.button(win,"发送图片并保存问答",confirm,GOLD,BG).pack(side="right",pady=10)
+        self.button(win,"裁剪图片…",pick_crop).pack(side="left",pady=10)
+        restore = self.button(win,"恢复整图",restore_full)
+        restore.configure(state="disabled")
+        restore.pack(side="left",pady=10)
+        send = self.button(win,"发送图片并保存问答",confirm,GOLD,BG)
+        send.pack(side="right",pady=10)
+
+    def _pick_picture_crop(self, parent, photo, apply):
+        win = tk.Toplevel(parent, bg=BG, padx=12, pady=10)
+        win.title("裁剪图片 · 只保留选区")
+        win.transient(parent)
+        width, height = photo.width(), photo.height()
+        scale = max(1, (width+599)//600, (height+359)//360)
+        sample = photo.subsample(scale, scale)
+        box = tk.Canvas(win, width=sample.width(), height=sample.height(), highlightthickness=0,
+                        borderwidth=0, cursor="crosshair")
+        box.sample = sample
+        box.create_image(0, 0, image=sample, anchor="nw")
+        box.pack()
+        status = tk.StringVar(value="拖动框选要保留的区域。应用后仍需核对预览，再确认发送。")
+        tk.Label(win, textvariable=status, bg=BG, fg=GOLD).pack(pady=6)
+        anchor = marked = None
+        region = None
+
+        def bound(event):
+            return (min(sample.width(), max(0, event.x)), min(sample.height(), max(0, event.y)))
+
+        def update(event):
+            nonlocal marked, region
+            if anchor is None:
+                return
+            x, y = bound(event)
+            left, right = sorted((anchor[0], x))
+            top, bottom = sorted((anchor[1], y))
+            if marked is None:
+                marked = box.create_rectangle(left, top, right, bottom, outline="#ffd710", width=2)
+            else:
+                box.coords(marked, left, top, right, bottom)
+            region = (left*scale, top*scale, min(right*scale,width), min(bottom*scale,height))
+            dx, dy = region[2]-region[0], region[3]-region[1]
+            use.configure(state="normal" if dx > 0 and dy > 0 else "disabled")
+            status.set(f"保留 {dx} × {dy} 像素。应用后仍需核对并确认发送。"
+                       if dx > 0 and dy > 0 else "拖动框选要保留的区域。")
+
+        def begin(event):
+            nonlocal anchor
+            anchor = bound(event)
+            update(event)
+
+        def close(value=None):
+            win.destroy()
+            if self.picture_dialog is parent:
+                parent.grab_set()
+                if value is not None:
+                    apply(value)
+
+        def apply_crop():
+            if self.picture_dialog is not parent or not self._picture_can_share() or not region:
+                return
+            try:
+                value = crop_preview(self.root, photo, region)
+            except Refused as exc:
+                status.set(str(exc))
+            else:
+                close(value)
+
+        box.bind("<ButtonPress-1>",begin)
+        box.bind("<B1-Motion>",update)
+        box.bind("<ButtonRelease-1>",update)
+        self.button(win,"取消裁剪",close).pack(side="left",pady=6)
+        use = self.button(win,"应用选区",apply_crop,GOLD,BG)
+        use.configure(state="disabled")
+        use.pack(side="right",pady=6)
+        win.protocol("WM_DELETE_WINDOW",close)
+        win.bind("<Escape>",lambda _: close())
+        win.grab_set()
+        box.focus_set()
+        return win
 
     def show_thumbnail(self, win, photo):
         width, height = photo.width(), photo.height()
@@ -1159,9 +1459,10 @@ class Window:
         label.pack()
         if scale > 1:
             def inspect(event):
-                detail = tk.Toplevel(win, bg=BG)
+                owner = win.winfo_toplevel()
+                detail = tk.Toplevel(owner, bg=BG)
                 detail.title("原尺寸 · 拖动画面查看")
-                detail.transient(win)
+                detail.transient(owner)
                 detail.grab_set()
                 view = tk.Canvas(detail, width=min(width, 900), height=min(height, 540),
                                  scrollregion=(0,0,width,height), highlightthickness=0, cursor="fleur")
@@ -1171,14 +1472,14 @@ class Window:
                 view.bind("<B1-Motion>",lambda e: view.scan_dragto(e.x,e.y,gain=1))
                 def back(event=None):
                     detail.destroy()
-                    win.grab_set()
+                    owner.grab_set()
                 detail.protocol("WM_DELETE_WINDOW",back)
                 detail.bind("<Escape>",back)
             label.configure(cursor="hand2")
             label.bind("<Button-1>",inspect)
 
     def choose(self):
-        if self.busy or self.private or self.recorder:
+        if not self.asr_enabled or self.busy or self.private or self.recorder:
             return
         if self.entry.get():
             self.status.set("请先处理输入框中的草稿")
@@ -1204,7 +1505,9 @@ class Window:
                 self.avatar_affect = value
                 if self.avatar:
                     self.avatar.reflect(value)
-        elif kind == "listening" and self.recorder is value and not value.release.is_set():
+        elif (kind == "listening" and not self.private and self.recorder is value
+              and not value.release.is_set()):
+            self.capture_confirmed = True
             self.status.set("● 录音中  ·  最长 60 秒")
             if self.warm_capture and not self.private:
                 self.session.prepare_capture()
@@ -1214,6 +1517,7 @@ class Window:
                 recorder.data.clear()
                 return
             self.recorder = None
+            self.capture_confirmed = False
             if recorder is self.keyboard_recorder:
                 self.stop_keyboard_watch()
                 self.keyboard_recorder = None
@@ -1229,6 +1533,14 @@ class Window:
         elif kind == "speech_complete" and not self.stopped:
             self.resume.finish()
             self.update_resume()
+        elif kind == "speech_delivery":
+            turn, turn_id = value
+            if (turn is self.stop_event and not turn.is_set() and self.busy and not self.stopped
+                    and self.action == "send" and self.resume.complete and self.voiced.get()
+                    and not self.private and not self.bridge and not self.voice_lab and not self.qwen_voice
+                    and len(self.resume.blocks) == self.index):
+                self.voice_delivery.begin(turn_id, self.ticket, (i for i, _ in self.resume.blocks))
+                self.refresh_delivery()
         elif kind == "ready":
             pending = self.text_interrupt
             if pending is not None and value is not pending[0]:
@@ -1245,8 +1557,9 @@ class Window:
             self.busy = False
             if self.resume.failed and not self.resume.complete:
                 self.resume.reset()
-                if self.status.get()=="朗读未完成 · 答复结束后可重试":
-                    self.status.set("此轮答复未完整结束，无法重试朗读")
+            if self.status.get() == VOICE_WAIT:
+                retry = self.fixed_retry_context() and self.resume.can_retry() and not self.stopped
+                self.status.set(VOICE_RETRY if retry else VOICE_UNAVAILABLE)
             self.update_resume()
             if self.open_center:
                 self.open_center = False
@@ -1266,8 +1579,9 @@ class Window:
             self.privacy.configure(state="normal")
             if self.readiness_btn:
                 self.readiness_btn.configure(state="disabled" if self.private else "normal")
-            for widget in (self.library, self.manage, self.file_btn, self.search, self.work_btn):
+            for widget in (self.library, self.manage, self.search, self.work_btn):
                 widget.configure(state="disabled" if self.private else "normal")
+            self.file_btn.configure(state="disabled" if self.private or not self.asr_enabled else "normal")
             self.update_talk()
             self.avatar_controls()
             if self.stopped and voice is None:
@@ -1279,6 +1593,7 @@ class Window:
             if pending is not None and self.text_interrupt_idle is None:
                 self.text_interrupt_idle = self.root.after_idle(self.finish_text_interrupt,pending)
         elif kind == "history":
+            self.clear_delivery()
             if self.bridge and not self.private and not self.busy:
                 self._invalidate_work()
                 self._refresh_work_surface()
@@ -1335,6 +1650,8 @@ class Window:
         elif kind == "recall_sources" and not self.private and not self.stopped:
             self.write(value, "note")
         elif kind == "private":
+            self.diary_mark = None
+            self.clear_delivery()
             self.cancel_avatar_retry()
             self.avatar_affect = None
             self.clear_text_interrupt()
@@ -1344,6 +1661,8 @@ class Window:
                 self.keyboard_recorder.finish(cancel=True)
             self.pending_local_draft = None
             self.private = value
+            self.show_local_model_status()
+            self.capture_confirmed = False
             self.resume.reset()
             self.avatar_controls()
             if self.captions:
@@ -1353,6 +1672,7 @@ class Window:
                 if value and self.mini.visible:
                     self.mini.restore()
             if value:
+                self.close_diary_window()
                 self.close_video()
                 self.close_document()
                 self.close_readiness()
@@ -1370,8 +1690,9 @@ class Window:
             self.entry.delete(0, "end")
             self.mode.set("私密模拟   /   仅内存" if value else self.label + "   /   本机明文记录")
             self.privacy.configure(text="返回普通" if value else "进入私密")
-            for widget in (self.voice, self.library, self.file_btn):
+            for widget in (self.voice, self.library):
                 widget.configure(state="disabled" if value else "normal")
+            self.file_btn.configure(state="disabled" if value or not self.asr_enabled else "normal")
         elif kind == "draft" and not self.stopped:
             if not value.strip():
                 self.status.set("没听清，请重试")
@@ -1412,6 +1733,13 @@ class Window:
                 self._render_work(view,agenda,live)
                 if self.work and view is not None:
                     self.work.verify_current(draft_token,allowed)
+        elif kind in ("work_dismissed","work_undo_note") and self.work and not self.private and not self.stopped:
+            stop,*reply = value
+            if stop is self.stop_event and not stop.is_set():
+                if kind == "work_dismissed" and self.action == "work_dismiss":
+                    self.work.show_dismiss_undo(*reply)
+                elif kind == "work_undo_note" and self.action == "work_undo_dismiss":
+                    self.status.set(reply[0])
         elif kind == "work_inbox" and not self.private and not self.stopped:
             view,agenda,deadline = value
             self._render_work(view,agenda,self._show_work_badge(deadline))
@@ -1424,10 +1752,24 @@ class Window:
                 if not allowed:
                     self._invalidate_work()
                     self._refresh_work_surface()
-        elif kind in ("work_source", "work_dates") and self.work and not self.private and not self.stopped:
+        elif kind == "work_source":
+            stop,verified_until,text = value
+            permit = self.work_source_permit
+            if permit is None or stop is not permit[0]:
+                return
+            self.work_source_permit = None
+            _,sidebar,(token,shown_until) = permit
+            if (stop is not self.stop_event or stop.is_set() or self.action != "work_source"
+                    or not self.busy or self.private or self.stopped or sidebar is not self.work
+                    or self.work_card is None or self.work_card[0] != token or verified_until is None
+                    or monotonic() >= min(shown_until,verified_until)):
+                return
             self._close_work_source()
-            title = "工作侧栏 · 日期与改期原因" if kind == "work_dates" else "工作侧栏 · 原文"
-            self.work_source = self.dialog(title)
+            self.work_source = self.dialog("工作侧栏 · 原文")
+            self.show_report(self.work_source,text)
+        elif kind == "work_dates" and self.work and not self.private and not self.stopped:
+            self._close_work_source()
+            self.work_source = self.dialog("工作侧栏 · 日期与改期原因")
             self.show_report(self.work_source,value)
         elif kind == "index_progress" and not self.private:
             if self.center and self.center.win.winfo_exists():
@@ -1452,28 +1794,37 @@ class Window:
             self.show_report(win, format_threads(value))
         elif kind == "followup" and not self.private and not self.stopped:
             self.show_followup(*value)
-        elif kind == "diary_source" and not self.private and not self.stopped:
-            win = self.dialog("日记 · 核对原文")
-            self.show_report(win,value)
-        elif kind == "diary":
-            self.show_diary(value)
-        elif kind == "reflection_draft" and not self.stopped and not self.private:
-            self.show_reflection(value)
+        elif kind in DIARY_ACTIONS:
+            owner,report = value
+            if (owner is not self.stop_event or owner.is_set() or not self.busy
+                    or self.stopped or self.private or self.action != DIARY_ACTIONS[kind]):
+                return
+            if kind == "diary_source":
+                self.show_report(self.open_diary_window("日记 · 核对原文"),report)
+            elif kind == "diary":
+                self.show_diary(report)
+            elif kind == "diary_mark":
+                self.show_diary_mark(owner,*report)
+            else:
+                self.show_reflection(report)
         elif kind == "self_view":
             self.show_self_view(*value)
         elif kind == "experiences":
             self.show_experiences(*value)
         elif kind == "matches":
             self.show_matches(*value)
-        elif kind == "picture_data" and not self.private:
-            seq, data, notes = value
+        elif kind == "picture_data":
+            owner, seq, data, notes = value
+            if (owner is not self.stop_event or owner.is_set() or self.action != "view_picture"
+                    or not self.busy or self.stopped or self.private or self.picture_dialog is not None):
+                return
             try:
                 dimensions(data)
                 photo = tk.PhotoImage(master=self.root, data=data, format="png")
             except (Refused, tk.TclError):
                 self.status.set("无法显示图片副本")
                 return
-            win = self.dialog(f"图片副本 · #{seq}")
+            win = self._open_picture(f"图片副本 · #{seq}")
             self.show_thumbnail(win, photo)
             if notes:
                 box = tk.Text(win, height=5, wrap="word")
@@ -1482,12 +1833,12 @@ class Window:
                     box.insert("end", f"观察 #{note_seq} · {text}\n")
                 box.configure(state="disabled")
             def remember():
-                if self.private or self.busy:
+                if self.picture_dialog is not win or self.private or self.busy:
                     return
                 text = simpledialog.askstring(
                     "手写图片观察", "写下你亲自核对的内容（最多 280 字）。只存本机，不自动用作事实。",
                     parent=win)
-                if text is not None and not self.private and not self.busy:
+                if text is not None and self.picture_dialog is win and not self.private and not self.busy:
                     win.destroy()
                     self.start("picture_observe", (seq, text))
             self.button(win, "保存手写观察", remember).pack(pady=4)
@@ -1500,20 +1851,38 @@ class Window:
             self.status.set(f"已删除本机记录 {value} 轮")
         elif kind == "detail":
             self.show_detail(*value)
-        elif kind == "error":
+        elif kind in ("error", "local_bilingual_rejected"):
+            layout_rejected = kind == "local_bilingual_rejected"
+            if layout_rejected:
+                if (value is not self.stop_event or value is None or value.is_set()
+                        or not self.busy or self.stopped or self.private or self.bridge
+                        or self.action != "send" or not isinstance(self.session.provider, Ollama)):
+                    return
+                self._clear_wait_notice()
             if self.captions:
                 self.captions.clear()
             cancelled = self.speaker.cancel()
             if not self.bridge:
                 self.ticket = cancelled
-            if self.resume.failed and self.status.get()=="朗读未完成 · 答复结束后可重试":
-                self.status.set("此轮答复未完整结束，无法重试朗读")
+            if self.resume.failed and self.status.get() == VOICE_WAIT:
+                self.status.set(VOICE_UNAVAILABLE)
             self.resume.reset()
             self.update_resume()
             draft,self.pending_local_draft = self.pending_local_draft,None
-            if draft and not self.private and not self.stopped and not self.bridge and not self.entry.get():
-                self.entry.insert(0,draft)
-                self.status.set("未收到回复 · 草稿已放回，核对后可重发")
+            restored = (draft is not None and not self.private and not self.stopped
+                        and not self.bridge and not self.entry.get()
+                        and (not layout_rejected or draft[1] == self.compose_revision))
+            if restored:
+                self.entry.insert(0,draft[0])
+            if layout_rejected:
+                value = LOCAL_BILINGUAL_REJECTED
+                if restored:
+                    value += " 原问题已放回，可修改后手动发送。"
+                elif self.entry.get():
+                    value += " 当前草稿已保留，可手动发送。"
+                self.status.set(value)
+            elif restored:
+                self.status.set("未收到回复 · 草稿已放回；可先检查「本机就绪」再手动重发")
             self.write(value, "note")
             if self.center and self.center.win.winfo_exists():
                 self.center.notice.set(value)
@@ -1532,9 +1901,12 @@ class Window:
             if self.captions:
                 self.captions.clear()
             if not self.plan_failed_voice(value):
+                duplicate = value is self.noted_voice_ticket
+                self.note_voice_fault(value)
                 self.resume.reset()
                 self.update_resume()
-                self.status.set("朗读不可用，请检查语音环境")
+                if not duplicate:
+                    self.status.set("朗读不可用，请检查语音环境")
         elif kind == "saved":
             self.status.set("已更新记忆 · " + value)
         elif kind == "muted":
@@ -1695,8 +2067,81 @@ class Window:
                               f"「{link.left}」↔「{link.right}」 · {link.body}\n\n")
         box.configure(state="disabled")
 
+    def close_diary_window(self):
+        self.diary_mark_action = None
+        win,self.diary_window = self.diary_window,None
+        if win is not None and win.winfo_exists():
+            win.destroy()
+
+    def open_diary_window(self, title):
+        self.close_diary_window()
+        win = self.diary_window = self.dialog(title)
+
+        def closed(event):
+            if event.widget is win and self.diary_window is win:
+                self.diary_window = self.diary_mark_action = None
+
+        win.bind("<Destroy>",closed,add="+")
+        return win
+
+    def request_diary_mark(self, win, intent, selected):
+        if self.diary_window is not win or not win.winfo_exists() or self.private or self.busy or self.bridge:
+            return
+        if ((intent == "confirm" and self.diary_mark is not None and self.diary_mark != selected)
+                or (intent == "inspect" and self.diary_mark != selected)):
+            return
+        self.start("diary_mark",(intent,selected))
+        if self.busy and self.action == "diary_mark":
+            self.diary_mark_action = win,self.stop_event,intent,selected
+
+    def show_diary_mark(self, owner, intent, proof, deadline):
+        action,self.diary_mark_action = self.diary_mark_action,None
+        if (action is None or action[0] is not self.diary_window or not action[0].winfo_exists()
+                or (owner,intent) != action[1:3] or self.bridge):
+            return
+        selected = action[3]
+        if monotonic() >= deadline:
+            proof = None
+        if proof is None:
+            if self.diary_mark == selected:
+                self.diary_mark = None
+            self.close_diary_window()
+            self.status.set("原提案已不适用本窗标记；未创建任务。")
+            return
+        key,source = proof
+        if intent == "preview":
+            if (key.day,key.turn_id) != selected:
+                return
+        elif key != selected or (intent == "inspect" and self.diary_mark != key):
+            return
+        if intent == "confirm":
+            if self.diary_mark is not None and self.diary_mark != key:
+                return
+            self.diary_mark = key
+        win = self.open_diary_window("日记 · 本窗标记预览" if intent == "preview" else "日记 · 本窗标记")
+        win.geometry("620x340")
+        nav = tk.Frame(win,bg=BG)
+        nav.pack(pady=6)
+        def back():
+            if self.diary_window is win and not self.busy:
+                win.destroy()
+                self.start("diary",key.day)
+        self.button(nav,"返回日记",back).pack(side="left",padx=4)
+        if self.diary_mark == key:
+            def undo():
+                if self.diary_window is win and not self.busy and self.diary_mark == key:
+                    self.diary_mark = None
+                    back()
+            self.button(nav,"撤销本窗标记",undo).pack(side="left",padx=4)
+        elif intent == "preview" and self.diary_mark is None:
+            self.button(nav,"确认本窗标记",
+                        lambda:self.request_diary_mark(win,"confirm",key)).pack(side="left",padx=4)
+        label = "当前本窗已标记" if self.diary_mark == key else "待确认 · 本窗标记"
+        self.show_report(win,f"{label}\n#{source.seq} · {source.label}\n{source.excerpt}\n\n"
+                         "仅供本窗手动回看，关闭主窗口清除；未创建任务、未安排提醒。")
+
     def show_diary(self, result):
-        win = self.dialog("本机日记预览")
+        win = self.open_diary_window("本机日记预览")
         win.geometry("660x490")
         nav = tk.Frame(win, bg=BG)
         nav.pack(pady=6)
@@ -1711,6 +2156,13 @@ class Window:
                 win.destroy()
                 self.start("draft_reflection", result.day.isoformat())
             self.button(nav, "生成本机反思草稿", draft).pack(side="left", padx=8)
+        if result.mark_available and not self.bridge and self.diary_mark is not None:
+            mark = self.diary_mark
+            if mark.day != result.day.isoformat():
+                self.diary_mark = None
+            else:
+                self.button(nav,"核对本窗标记",
+                            lambda:self.request_diary_mark(win,"inspect",mark)).pack(side="left",padx=4)
         if result.sources:
             options = tk.Frame(win,bg=BG)
             options.pack(fill="x",pady=(0,4))
@@ -1726,6 +2178,23 @@ class Window:
                 win.destroy()
                 self.start("diary_source",(result.day.isoformat(),source.turn_id))
             self.button(options,"核对所选原文",open_source).pack(side="left")
+            from .reflection import eligible_mark_sources
+            eligible = {source.turn_id for source in eligible_mark_sources(result)}
+            if result.mark_available and not self.bridge and self.diary_mark is None and eligible:
+                def preview_mark():
+                    index = chosen.current()
+                    if 0 <= index < len(result.sources):
+                        source = result.sources[index]
+                        if source.turn_id in eligible:
+                            self.request_diary_mark(win,"preview",(result.day.isoformat(),source.turn_id))
+                button = self.button(options,"预览本窗标记",preview_mark)
+                button.pack(side="left",padx=4)
+                def selection(_=None):
+                    index = chosen.current()
+                    enabled = 0 <= index < len(result.sources) and result.sources[index].turn_id in eligible
+                    button.configure(state="normal" if enabled else "disabled")
+                chosen.bind("<<ComboboxSelected>>",selection,add="+")
+                selection()
         self.show_report(win, format_diary(result))
 
     def show_followup(self, result, wording):
@@ -1774,7 +2243,7 @@ class Window:
         box.configure(state="disabled")
 
     def show_reflection(self, draft):
-        win = self.dialog("反思草稿 · " + draft.day.isoformat())
+        win = self.open_diary_window("反思草稿 · " + draft.day.isoformat())
         win.geometry("660x485")
         tk.Label(win, text="仅供核对 · 只核对编号是否存在，不保证模型理解正确 · 未保存、未安排",
                  fg=MUTED, bg=BG).pack(pady=6)
@@ -1967,9 +2436,11 @@ class Window:
         except Empty:
             self.sync_output_caption()
             self.refresh_replay_status()
+            self.refresh_delivery()
             self.poll_timer = self.root.after(25, self.poll)
 
     def close(self):
+        self.diary_mark = None
         self.cancel_avatar_retry()
         if self.layout:
             self.layout.close()
@@ -1984,6 +2455,7 @@ class Window:
         if self.poll_timer:
             self.root.after_cancel(self.poll_timer)
             self.poll_timer = None
+        self.clear_delivery()
         self.stop()
         self.resume.reset()  # close is not an offer to resume
         if self.mini:
@@ -2038,7 +2510,7 @@ def recover_missing(root, path):
     return True
 
 
-def main():
+def main(*, argv=None, preview_model_store=None, preview_asr_root=SOURCE_ASR):
     parser = argparse.ArgumentParser()
     parser.add_argument("--local", action="store_true", help="使用本机 Ollama")
     parser.add_argument("--phone", action="store_true", help="启用 USB 手机对话与同步")
@@ -2051,8 +2523,9 @@ def main():
     parser.add_argument("--voice", choices=VOICES, default="F1", help="选择固定声，仍需勾选朗读")
     parser.add_argument("--qwen-voice", choices=QWEN_VOICES, help="可选 CPU 角色声，仅限 Live2D；默认仍是固定声 F1")
     parser.add_argument("--voice-lab", action="store_true", help="显式启用本机 Gemma＋F1 低延迟实验，不改变普通入口")
+    parser.add_argument("--qwen-prefetch", action="store_true", help="显式分句实验，使用独立会话库")
     parser.add_argument("--persona", choices=CARDS, default=CARDS[0], help="本次启动使用的角色卡")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.companion and os.name != "nt":
         parser.error("桌面陪伴需要 Windows")
     if args.model and not args.local:
@@ -2064,19 +2537,31 @@ def main():
     if args.voice_lab and (os.name != "nt" or not args.live2d or args.model != GEMMA or args.voice != "F1"
                            or args.phone or args.qwen_voice):
         parser.error("--voice-lab 仅用于 Windows 本机 Live2D + Gemma + F1，不支持 USB 或其他音色")
+    if args.qwen_prefetch and (os.name != "nt" or not args.live2d or args.model != GEMMA
+                               or args.qwen_voice != "pilot" or args.phone):
+        parser.error("--qwen-prefetch 仅用于 Windows 本机 Live2D + Gemma + 0.6B pilot，不支持 USB")
     base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share")
-    service = LocalOllama() if args.live2d or ((args.phone or args.companion) and args.local) else None
+    service = LocalOllama() if (preview_model_store is not None or args.live2d
+                                or ((args.phone or args.companion) and args.local)) else None
     session = window = None
     try:
-        connected = service.start() if service else True
+        model = args.model or MODELS[0]
+        if preview_model_store is not None:
+            from .windows_release import ReleaseError
+            if not args.local or model != GEMMA or not service.start_for(model,model_store=preview_model_store):
+                raise ReleaseError("显式模型仓未提供已登记的目标 Gemma；未打开推理窗，不会自动下载。")
+            connected = True
+        else:
+            connected = service.start_for(model) if service else True
         root = tk.Tk()
-        path = base / "Amadeus" / "p1.sqlite3"
+        folder = "Amadeus-VoicePrefetch-Lab" if args.qwen_prefetch else "Amadeus"
+        path = base / folder / "p1.sqlite3"
         if args.manage and not recover_missing(root,path):
             root.destroy()
             return
-        session = Session(path, Ollama(args.model or MODELS[0]) if args.local else Mock(),
+        session = Session(path, Ollama(model, port=service.port if service else 11434) if args.local else Mock(),
                           motion=args.preview or args.live2d or args.companion, persona=args.persona,
-                          idle_index=True)
+                          idle_index=True, asr_root=preview_asr_root)
         options = {"live2d": True} if args.live2d else {}
         if args.companion:
             options["companion"] = True
@@ -2084,6 +2569,8 @@ def main():
             options["qwen_voice"] = args.qwen_voice
         if args.voice_lab:
             options["voice_lab"] = True
+        if args.qwen_prefetch:
+            options["qwen_prefetch"] = True
         window = Window(root, session, args.voice, **options)
         if args.manage:
             if window.busy:
@@ -2097,18 +2584,20 @@ def main():
                 window.write("手机端口不可用，未开启跨端同步。", "note")
         if args.preview and not window.preview:
             window.write("未加载表现组件。请运行 python tools/build_motion.py 后重启。","note")
-        if not connected:
-            window.write("本机 Ollama 未就绪。请检查安装和已存在的 Gemma 模型；不会自动下载。", "note")
+        if service:
+            window.local_startup_checked("listed" if connected else (service.problem or "not_ready"))
         root.mainloop()
     finally:
-        if window:
-            if window.bridge:
-                window.bridge.close()
-            window.speaker.close()
-        if session:
-            session.worker.join(timeout=1)
-        if service:
-            service.close()
+        try:
+            if window:
+                if window.bridge:
+                    window.bridge.close()
+                window.speaker.close()
+            if session:
+                session.worker.join(timeout=1)
+        finally:
+            if service:
+                service.close()
 
 
 if __name__ == "__main__":

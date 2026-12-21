@@ -1,15 +1,19 @@
 """One-shot, user-selected local image questions for the local desktop."""
 from base64 import b64encode
+import os
 from pathlib import Path
 import struct
 from uuid import uuid4
 
 from .core import MAX_BYTES, Refused
+from .document_input import read_fixed_selection
 from .local import GEMMA, Ollama
 from .persona import compose, pair
 
 MAX_FILE = 8 * 1024 * 1024
 MAX_IMAGE = 2 * 1024 * 1024
+FORMATS = {".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg"}
+IMAGE_FORMAT_ERROR = "仅接受本机 PNG 或 JPEG 文件。"
 SIGNATURE = b"\x89PNG\r\n\x1a\n"
 PREFIX = "【图片】"
 
@@ -54,17 +58,24 @@ def jpeg_png(data):
 
 def load_preview(root, path):
     import tkinter as tk
-    path = Path(path)
-    if not path.is_absolute() or str(path).startswith("//") or path.suffix.lower() not in {".png", ".jpg", ".jpeg"}:
-        raise Refused("仅接受本机 PNG 或 JPEG 文件。")
     try:
-        if str(path).startswith("\\\\") or str(path.resolve()).startswith("\\\\") or not path.is_file():
-            raise Refused("仅接受本机 PNG 或 JPEG 文件。")
-        with path.open("rb") as src:
-            data = src.read(MAX_FILE + 1)
+        if os.name == "nt":
+            try:
+                data, kind = read_fixed_selection(path, formats=FORMATS, limit=MAX_FILE,
+                                                 format_error=IMAGE_FORMAT_ERROR)
+            except ValueError as exc:
+                raise Refused(str(exc)) from exc
+        else:
+            # Preserve the existing non-Windows development preview.
+            path = Path(path)
+            kind = FORMATS.get(path.suffix.lower())
+            if not path.is_absolute() or str(path).startswith("//") or kind is None or not path.is_file():
+                raise Refused(IMAGE_FORMAT_ERROR)
+            with path.open("rb") as source:
+                data = source.read(MAX_FILE + 1)
         if len(data) > MAX_FILE:
             raise Refused("图片过大，请先裁剪。")
-        if path.suffix.lower() in {".jpg", ".jpeg"}:
+        if kind == "jpeg":
             clean = jpeg_png(data)
             return clean, tk.PhotoImage(master=root, data=clean, format="png")
         width, height = dimensions(data, MAX_FILE)
@@ -78,6 +89,19 @@ def load_preview(root, path):
         return clean, canvas
     except (OSError, tk.TclError) as exc:
         raise Refused("无法读取这张图片。") from exc
+
+
+def crop_preview(root, photo, bounds):
+    """Freeze only the chosen rectangle of an already-normalized preview."""
+    import tkinter as tk
+    left, top, right, bottom = bounds
+    if not (0 <= left < right <= photo.width() and 0 <= top < bottom <= photo.height()):
+        raise Refused("请框选图片中的非空区域。")
+    cropped = tk.PhotoImage(master=root, width=right-left, height=bottom-top)
+    root.tk.call(str(cropped), "copy", str(photo), "-from", left, top, right, bottom)
+    data = root.tk.call(str(cropped), "data", "-format", "png")
+    dimensions(data)
+    return data, cropped
 
 
 OBSERVATION = "图片观察"

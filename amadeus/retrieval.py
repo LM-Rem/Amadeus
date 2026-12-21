@@ -2,6 +2,7 @@
 import http.client
 import json
 import math
+from operator import mul
 import unicodedata
 from dataclasses import dataclass
 from .extraction import match_rank, event_parts
@@ -58,7 +59,8 @@ class Dense:
         if any(len(v) != len(q) for v in self.cache.values()):
             self.cache.clear()
             raise Unavailable("模型维度变化")
-        return {key:sum(a*b for a,b in zip(q,v)) for key,v in self.cache.items()}
+        # Same rounded products, order and Python sum; avoid the generator frame.
+        return {key:sum(map(mul,q,v)) for key,v in self.cache.items()}
 
 
 @dataclass(frozen=True)
@@ -73,13 +75,18 @@ def rank(facts, query, now, pins, similarities, profile=False):
     text = unicodedata.normalize("NFKC",query).casefold()
     best = max(similarities.values(), default=0)
     named = set()
+    parts = {}
+    # Label discovery and the named-event filter use the same key per request.
     for f in facts:
-        kind, label = event_parts(f.key)
+        key = f.key
+        if key not in parts:
+            parts[key] = event_parts(key)
+        kind, label = parts[key]
         if label and label in text:
             named.add(kind)
     hits = []
     for f in facts:
-        kind, label = event_parts(f.key)
+        kind, label = parts[f.key]
         if kind in named and (not label or label not in text):
             continue
         direct = match_rank(f.key, text)

@@ -71,7 +71,8 @@ class ReadinessPanel:
             return
         self.snapshot()
         owner = self.owner
-        probe = partial(inspect_dependencies,owner.readiness_voice,owner.qwen_voice,owner.readiness_live2d)
+        options = {"asr_root":owner.session.asr_root} if getattr(owner.session,"asr_preview",False) else {}
+        probe = partial(inspect_dependencies,owner.readiness_voice,owner.qwen_voice,owner.readiness_live2d,**options)
         if not owner.readiness_jobs.start(owner.label,probe):
             self.model.set("另一项本机检查正在结束，稍后可重新检查。")
             return
@@ -89,6 +90,7 @@ class ReadinessPanel:
         else:
             model, report = value
             self.model.set("\n".join(model_lines(model)))
+            self.owner.local_model_checked(model)
             self.snapshot(report)
             self.button.configure(state="normal")
 

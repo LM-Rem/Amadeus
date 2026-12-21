@@ -116,7 +116,7 @@ def compose(card, lang, question, has_context, hints=()):
     return "\n".join([*lines, LANG[lang]])
 
 
-def grounded_reply(question, lang, has_context, version=CARDS[0]):
+def grounded_reply(question, lang, has_context, version=CARDS[0], *, selected_opinion=False):
     """Reply only to narrow capability and first-person evidence questions."""
     q = unicodedata.normalize("NFKC", question).strip()
     if version in PEER_CARDS and re.fullmatch(r"(?:我该|我应该|我可以)?怎么称呼你[?。!]*", q):
@@ -135,11 +135,11 @@ def grounded_reply(question, lang, has_context, version=CARDS[0]):
     elif re.search(r"世界[线線]", q) and re.search(r"亲历|和我见过|我们见过|会った|体験した", q):
         ja = "別の世界線の話を、私自身の記憶だとは言えないわ。"
         zh = "其他世界线的故事，我不能当成自己的亲身记忆。"
-    elif version == "kurisu-v5" and not has_context and (
+    elif (version == "kurisu-v5" or selected_opinion) and not has_context and (
             re.search(r"(?:记得|还记得).{0,28}(?:一起|共同).{0,15}(?:做过|聊过|见过|做了|去了)", q)
             or re.search(r"(?:前に|先週).{0,15}一緒に.{0,16}(?:覚えて|何をした|会った)", q)):
         ja, zh = "一緒にしたと確かめられる記録はないわ。", "我没有能核实我们一起做过这件事的记录。"
-    elif not has_context and re.search(r"记得我(?:说|提|讲|喜欢|叫|吗)|上次我|我上次|刚才我|我刚才说了什么|私のことを覚えて|前に話した", q):
+    elif not has_context and not selected_opinion and re.search(r"记得我(?:说|提|讲|喜欢|叫|吗)|上次我|我上次|刚才我|我刚才说了什么|私のことを覚えて|前に話した", q):
         ja = "今の私には、確かめられる記録がないの。もう少しヒントをくれる？"
         zh = "我现在没有能核实的记录。能再给我一点线索吗？"
     else:

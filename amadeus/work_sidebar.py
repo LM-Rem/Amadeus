@@ -1,6 +1,8 @@
 """Ordinary-mode work rail. Suggestions and drafts are local and never sent."""
 import tkinter as tk
 from datetime import datetime
+from math import ceil
+from time import monotonic
 from .extraction import ZONE
 from .desktop import BG, PANEL, FG, GOLD, MUTED
 
@@ -25,17 +27,56 @@ class WorkSidebar:
                  font=("Microsoft YaHei UI",13,"bold")).pack(fill="x",pady=(4,8))
         self.draft_area = tk.Frame(self.body,bg=PANEL)
         self.draft_area.pack(fill="x")
+        self.undo_area = tk.Frame(self.body,bg=PANEL)
+        self.undo_area.pack(fill="x")
+        self.undo_expiry = self.undo_generation = None
         self.cards = tk.Frame(self.body,bg=PANEL)
         self.cards.pack(fill="x")
-        self.brief = self.draft_token = self.pending_copy = None
+        self.brief = self.brief_editor = self.draft_token = self.pending_copy = None
         self.notice = tk.StringVar(value="")
         self.draft_notice = tk.Label(self.draft_area,textvariable=self.notice,bg=PANEL,fg=MUTED,
                                      wraplength=198,anchor="w",justify="left")
         self.display(None)
 
     def close(self):
+        self.clear_dismiss_undo()
         self._close_brief()
         self.frame.destroy()
+
+    def clear_dismiss_undo(self):
+        self.undo_generation = None
+        if self.undo_expiry is not None:
+            self.frame.after_cancel(self.undo_expiry)
+            self.undo_expiry = None
+        for child in self.undo_area.winfo_children():
+            child.destroy()
+
+    def show_dismiss_undo(self, token, sequences, deadline):
+        self.clear_dismiss_undo()
+        left = deadline - monotonic()
+        if left <= 0:
+            return
+        generation = self.undo_generation = object()
+
+        def expire():
+            # This local callback only clears the displayed action. It does
+            # not request a new view, consume data, or undo the actual ignore.
+            if self.undo_generation is generation:
+                self.undo_expiry = None
+                self.clear_dismiss_undo()
+
+        def undo():
+            if self.undo_generation is generation:
+                if monotonic() >= deadline:
+                    self.clear_dismiss_undo()
+                else:
+                    self.owner.start("work_undo_dismiss",token)
+
+        sources = "、".join("#"+str(seq) for seq in sequences)
+        tk.Label(self.undo_area,text="已忽略 · 原文 "+sources,bg=PANEL,fg=MUTED,
+                 wraplength=198,anchor="w",justify="left").pack(fill="x")
+        self.owner.button(self.undo_area,"撤销本次忽略",undo).pack(fill="x",pady=3)
+        self.undo_expiry = self.frame.after(ceil(left*1000),expire)
 
     def display(self, view, agenda=()):
         owner = self.owner
@@ -95,9 +136,17 @@ class WorkSidebar:
         frame = self.brief = tk.Frame(self.draft_area,bg=PANEL)
         frame.pack(fill="x")
         tk.Label(frame,text="本机草稿 · 不发送、不保存",bg=PANEL,fg=GOLD,wraplength=198).pack(fill="x")
-        editor = tk.Text(frame,width=19,height=10,wrap="char",bg=BG,fg=FG,undo=True)
+        editor = self.brief_editor = tk.Text(frame,width=19,height=10,wrap="char",bg=BG,fg=FG,undo=True)
         editor.insert("1.0",text)
+        editor.edit_modified(False)
         editor.pack(fill="x",pady=4)
+
+        def edited(_event):
+            if self.brief_editor is editor and editor.edit_modified():
+                editor.edit_modified(False)
+                self.cancel_pending_copy("草稿已修改，未复制。请重新点复制。")
+
+        editor.bind("<<Modified>>",edited)
 
         def copy():
             if self.owner.private or self.owner.busy or self.pending_copy is not None:
@@ -105,6 +154,9 @@ class WorkSidebar:
             current = editor.get("1.0","end-1c")
             if not current.strip():
                 return
+            # This explicit click authorizes the current snapshot, not an
+            # earlier editor event or any later edit.
+            editor.edit_modified(False)
             self._notice("正在复核所选安排…")
             request = self.owner.request_work_copy(self.draft_token)
             self.pending_copy = request,self.draft_token,current
@@ -118,6 +170,12 @@ class WorkSidebar:
         self.notice.set(text)
         if self.draft_notice.winfo_manager() != "pack":
             self.draft_notice.pack(fill="x",pady=(2,5))
+
+    def cancel_pending_copy(self, message):
+        if self.pending_copy is not None:
+            self.pending_copy = None
+            self.copy_btn.configure(state="normal")
+            self._notice(message)
 
     def mark_stale_pending(self):
         if self.brief is not None:
@@ -146,6 +204,11 @@ class WorkSidebar:
             self.verify_current(self.draft_token,False)
             return
         self.copy_btn.configure(state="normal")
+        editor = self.brief_editor
+        if editor.edit_modified() or editor.get("1.0","end-1c") != draft[2]:
+            # Reject even if Tk has not delivered the queued edit event.
+            self._notice("草稿已修改，未复制。请重新点复制。")
+            return
         if self.owner.busy:
             self._notice("当前忙，请在就绪后重新点复制。")
             return
@@ -160,7 +223,7 @@ class WorkSidebar:
     def _close_brief(self):
         if self.brief is not None:
             self.brief.destroy()
-        self.brief = self.draft_token = self.pending_copy = None
+        self.brief = self.brief_editor = self.draft_token = self.pending_copy = None
         self.notice.set("")
         self.draft_notice.pack_forget()
 

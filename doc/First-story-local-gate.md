@@ -6,6 +6,8 @@
 
 默认使用 .106 内包和同版管理器，Windows 升级脚本保留 .93 作为迁移对照。真机验收卡仅接受[四件冻结产物](真机与试点验收.md)。[.106 首验](archive/handoff/2026-12-20-09-story106.md)核对了 75 个日常源文件，模拟器回放 271.4 秒，同库恢复 0.1 秒。实体机待验。
 
+显式复验 .107 时运行 `Amadeus-First-Story-Check.cmd --daily-candidate --isolated-emulator --require-daily`，冲突路线另加 `--conflict`。同一组冻结产物已跑过两条路线：普通 283.7 秒 + 同库恢复 0.1 秒，冲突 423.0 秒 + 同库恢复 2.9 秒。均检查 75 份源码。冲突路线分别验证异日改期不自动上传、同日删草稿后冷启为空且电脑不多写一次；两次均未使用实体机，不改变现场卡。见[本轮记录](archive/handoff/2026-12-20-26-release-coordination.md)。
+
 Windows 上运行 `Amadeus-First-Story-Check.cmd --isolated-emulator --require-daily`。需要现有 SDK、Android 37.0 x86_64 系统镜像和项目 .venv 中的 F1 依赖。仅此选项会新建临时 LinkClean，独占 5231、5616、5617 端口，禁用摄像头、设备声音和外网。不能与已有设备参数混用。它通过 Pocket 界面离线提问两次，中途重开，再跑下述联机故事。结束时关闭自有进程并清理临时目录。不会使用个人模拟器档案。
 
 回放前后比对两个 Windows 包、管理器和两份 APK 的摘要。加 `--require-daily` 还要求安装时和结束时，候选中的桌面启动器、应用源码、角色卡、视窗和动作控制器源码与工作区逐字节一致。文档、模型、外部运行库、已编译 DLL 和用户资料不在此比对内。只核对日常源码与安装可省略 `--isolated-emulator`。
@@ -26,6 +28,14 @@ Windows 上运行 `Amadeus-First-Story-Check.cmd --isolated-emulator --require-d
 不需要模拟器时，可单独运行 `.venv\Scripts\python.exe -B -X utf8 -m research.clients.voice_handoff_gate`，通过真实本机 Bridge 与 F1 生成合成 PCM，用模拟手机请求和静音接收器复验接续。完整验收会实时区分 ADB 就绪、Bridge 回包和语音进度；进程断开后仅认可已经记录的分项，不能据此断定语音发生故障。
 
 如果只复验草稿撤回，在同样专用模拟器条件下运行 `.venv\Scripts\python.exe -B -X utf8 -m research.clients.pocket_draft_revoke_gate --port 5231 --serial emulator-5616`；不运行语音或 Windows 安装。先保留同一归档标识观察撤回/清理，再显式换归档观察无法证明旧来源时保留草稿。不要在保存待测草稿之后才创建新的备份点，把跨归档安全保留误当作同归档清理失败。
+
+### 当前源码与独立恢复候选
+
+如需复验当前工作区的 Windows 会话与独立 `org.amadeus.pocket.privatenext`（#48 冻结 APK），运行 `.venv\Scripts\python.exe -B -X utf8 -m research.clients.pocket_unified_gate --first-story`。只启动专用 x86_64 模拟器和合成 Windows 回环，不启动日常安装版、内置电脑语音或锁屏通知。用固定合成日期检查原定周五、手机离线改到下周一、明确提交与漏回执、旧日不出建议、新日建议能打开手机改期来源、明确撤回后的手机新读取，以及同一旧快照与完整增量重建后不回流。参见[独立交接记录](archive/handoff/2026-12-21-60-pocket-source-story.md)；不能用于 .106 现场卡，不能代替实体设备、语音接续或独立主机的关机移动网。
+
+同一冻结 Pocket 的单主语音另用 `.venv\Scripts\python.exe -B -X utf8 -m research.clients.pocket_unified_gate --voice-owner`。由 Pocket 启动内部 Link 页，使用实际回环和 Android 软件播放，Windows 只用静音接收器。合成 PCM 只验证双方向接管、排空断点、迟到票拒绝及后台、断线和私密停止；不校验音色、实机锁屏、声学延迟或公网。详见 [Q33 本机验收交接](archive/handoff/2026-12-21-61-pocket-voice-owner.md)。
+
+要验证安装交付而不是当前工作区，显式运行 `.venv\Scripts\python.exe -B -X utf8 -m research.clients.windows_unified_trial --replay --pocket-story`。使用原有 .113 外包和管理器在一次性根目录安装，不构建或升级日常包。验收固定 Pocket x86_64 的一次安装，分别完成合成日程与语音两段；它们复用安装版本和 App，但各自使用独立电脑临时库/会话。证据及未测项见[.113 实装跨端交接](archive/handoff/2026-12-21-72-installed-pocket-story.md)。
 
 ## 结果怎么读
 
@@ -62,4 +72,4 @@ Windows 上运行 `Amadeus-First-Story-Check.cmd --isolated-emulator --require-d
 对冻结的 .106 同时检验安装包和冲突故事，运行 `Amadeus-First-Story-Check.cmd --isolated-emulator --require-daily --conflict`。不传 `--conflict` 仍走原流程；单传该参数不会接触设备。冲突模式必须用专用隔离模拟器、四件冻结产物，以及安装时和回放前后与候选相符的全部日常源码。原 APK 校验、断线漏回执、停止朗读、撤回及同库恢复仍须通过。JSON 的 `conflict_requested` 表示**请求**，实际通过还须看 Android 步骤为 `passed` 且证据含 `conflict_proof`（同日保留、异日审阅、重新起草的新操作未自动提交）和 `same_date_delete_proof`（同日删除、冷启无草稿、电脑无额外修订），以及整轮 `local_requested_checks_passed=true`；不代表实体机或生产验收。
 
 
-[.106 冲突实测](handoff/2026-12-20-12-integration.md)通过。75 项源码相符，隔离模拟器 352.5 秒，同库恢复 0.2 秒。日志同时记录同日保留、按新版起草与同日删除，当时第二项在日志中，后续检查才要求 JSON 同时提供两个字段。未做真机验证。工作区改动后需重新冻结候选才能复现全量一致性检查。
+[.106 冲突实测](archive/handoff/2026-12-20-12-integration.md)通过。75 项源码相符，隔离模拟器 352.5 秒，同库恢复 0.2 秒。日志同时记录同日保留、按新版起草与同日删除，当时第二项在日志中，后续检查才要求 JSON 同时提供两个字段。未做真机验证。工作区改动后需重新冻结候选才能复现全量一致性检查。

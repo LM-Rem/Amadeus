@@ -4,6 +4,108 @@
 
 |记录|分支|执行方|范围|
 |---|---|---|---|
+|[2026-12-21 · 修正正式验收矩阵的工件选择](2026-12-21-10-field-current-matrix.md)|feat/plan-history|Dot 子代理|.118 与 Field83 版本范围|
+|[2026-12-21 · Windows 试用显式接入本机识别素材](2026-12-21-12-preview-asr-opt-in.md)|feat/plan-history|Dot 子代理|预览 ASR opt-in 和文字退路|
+|[2026-12-21 · Windows .117 实装按住说话与 CPU 转写](2026-12-21-13-installed-ptt-asr.md)|feat/plan-history|Dot 子代理|冻结安装版原样缺项、合成话音真实 CPU 转写|
+|[2026-12-21 · 视频测试夹具在 Tk 所属线程收尾](2026-12-21-14-video-fixture-tk-cleanup.md)|feat/plan-history|Dot 子代理|合成视频与播放相邻回归|
+|[2026-12-21 · Field83 实装联机码换新与手动恢复](2026-12-21-15-field83-link-repair.md)|feat/plan-history|Dot 子代理|固定 APK 模拟器旧码退出与新码恢复|
+|[2026-12-21 · USB 对话与朗读的显式重新配对](2026-12-21-16-usb-link-repair.md)|feat/plan-history|Dot 子代理|独立 Link 凭据换新与旧会话停止|
+|[2026-12-21 · Windows .117 实装设置与本机对话](2026-12-21-17-installed-setup-live.md)|feat/plan-history|Dot 子代理|固定安装设置与真实本机资格|
+|[2026-12-21 · 本机增量向量的固定模型证明](2026-12-21-18-pinned-embedding-proof.md)|feat/plan-history|Dot 子代理|P3 合成固定模型门槛|
+|[2026-12-21 · 局部复用检索中的日程键解析](2026-12-21-19-rank-event-parts.md)|feat/plan-history|Dot 子代理|P3 排序等价与解析去重|
+|[2026-12-21 · 本机万级记忆检索的范围与尾时延](2026-12-21-20-local-scope-scale.md)|feat/plan-history|Dot 子代理|P3 本机合成规模与来源|
+|[2026-12-21 · Field83 实装 Link 暂停札记与播放权](2026-12-21-21-field83-notebook-pause.md)|feat/plan-history|Dot 子代理|Field83 模拟器合成联机|
+|[2026-12-21 · Windows .117 易用设置试用](2026-12-21-22-windows-setup-preview.md)|feat/plan-history|Dot 子代理|独立试用与安装设置|
+|[2026-12-21 · 暂停标签不自动进入手机联机快照](2026-12-21-23-phone-notebook-pause.md)|feat/plan-history|Dot 子代理|Link 札记暂停标签|
+|[2026-12-21 · Windows 预览模型仓图形选择](2026-12-21-24-model-store-picker.md)|feat/plan-history|Dot 子代理|模型目录显式确认|
+|[2026-12-21 · 日记里的本窗待回看标记](2026-12-21-25-diary-window-mark.md)|feat/plan-history|Dot 子代理|普通本机日记显式确认|
+|[2026-12-21 · Windows .116 实装 JPEG 裁剪边界](2026-12-21-26-installed-jpeg-crop.md)|feat/plan-history|Dot 子代理|冻结 JPEG 选区与回环载荷|
+|[2026-12-21 · Field83 可信 USB 合成离线改期](2026-12-21-27-pocket-field-reschedule.md)|feat/plan-history|Dot 子代理|冻结 Pocket 合成改期门禁|
+|[2026-12-21 · Windows .116 合成对话逻辑耐久](2026-12-21-28-installed-desktop-logic-soak.md)|feat/plan-history|Dot 子代理|固定安装版纯逻辑耐久|
+|[2026-12-21 · Windows .116 实装 Live2D 三档构图](2026-12-21-29-installed-live2d-framing.md)|feat/plan-history|Dot 子代理|固定安装版真 WebGL 像素|
+|[2026-12-21 · Pocket 83 实体语音校准窗口的安全预备](2026-12-21-99-pocket-listening-operator.md)|feat/plan-history|Dot 子代理|Pocket 语音实听预备|
+|[2026-12-21 · Windows .116 可用性试用](2026-12-21-31-windows-usability-preview.md)|feat/plan-history|Dot 子代理|Windows 独立试用|
+|[2026-12-21 · Windows .116 隔离实装持续会话](2026-12-21-30-installed-desktop-soak.md)|feat/plan-history|Dot 子代理|固定安装版软件耐久|
+|[2026-12-21 · Windows 本机启动状态不被历史覆盖](2026-12-21-32-startup-model-status.md)|feat/plan-history|Dot 子代理|本机启动枚举与只读核对|
+|[2026-12-21 · 暂停召回同步应用到日记与反思](2026-12-21-34-diary-muted.md)|feat/plan-history|Dot 子代理|P8 日记暂停来源隔离|
+|[2026-12-21 · 本窗普通语音的可核对播放证据](2026-12-21-33-local-voice-evidence.md)|feat/plan-history|Dot 子代理|Q24/Q4 本机语音证据|
+|[2026-12-21 · Windows .115 隐私保护试用](2026-12-21-95-windows-privacy-preview.md)|feat/plan-history|Dot 子代理|Windows 独立试用|
+|[2026-12-21 · Windows 回环响应关闭顺序复核](2026-12-21-98-loopback-close.md)|feat/plan-history|Dot 子代理|Windows 合成回环稳定性|
+|[2026-12-21 · 日记窗口拒绝已取消或过时的结果](2026-12-21-97-diary-receipt.md)|feat/plan-history|Dot 子代理|P8 日记原文显示边界|
+|[2026-12-21 · P7 图片确认前本机裁剪](2026-12-21-96-picture-crop.md)|feat/plan-history|Dot 子代理|普通本机图片选区分享|
+|[2026-12-21 · Field83 无声双向接续事件验收](2026-12-21-94-field83-voice-timeline.md)|feat/plan-history|Dot 子代理|精确包软件音轨接续|
+|[2026-12-21 · Windows .114 真实 Gemma 观点复议复核](2026-12-21-91-installed-opinion-gemma.md)|feat/plan-history|Dot 子代理|冻结 Windows 真实 Gemma 观点|
+|[2026-12-21 · Windows .114 实装图片问答](2026-12-21-89-installed-vision.md)|feat/plan-history|Dot 子代理|冻结 Windows 真实本机视觉|
+|[2026-12-21 · 工作侧栏取消迟到的草稿复制](2026-12-21-88-work-copy-cancel.md)|feat/plan-history|Dot 子代理|P8 工作草稿取消|
+|[2026-12-21 · Windows .114 观点来源与真实模型专项](2026-12-21-86-installed-opinion-live.md)|feat/plan-history|Dot 子代理|冻结版本专项验证|
+|[2026-12-21 · Pocket 83 实体 USB 合成验收](2026-12-21-84-pocket-field-card.md)|feat/plan-history|Dot 子代理|Neo7 SE 真机配对|
+|[2026-12-21 · Pocket 独立验收包重建与配对提示](2026-12-21-83-pocket-field-candidate.md)|feat/plan-history|Dot 子代理|独立 Android 候选|
+|[2026-12-21 · Pocket 连不上时给出正确的恢复路径](2026-12-21-82-pocket-pairing-guidance.md)|feat/plan-history|Dot 子代理|Pocket 手动恢复提示|
+|[2026-12-21 · Windows .114 隔离实装与真实对话](2026-12-21-81-installed-desktop-live.md)|feat/plan-history|Dot 子代理|固定 Windows 安装版真实问答|
+|[2026-12-21 · Windows 统一试用 .114 安装收口](2026-12-21-80-windows-unified-followup.md)|feat/plan-history|Dot 子代理|Windows 统一试用与回退|
+|[2026-12-21 · Windows 预览安装一次记住模型仓](2026-12-21-78-install-model-default.md)|feat/plan-history|Dot 子代理|安装隔离模型仓设置|
+|[2026-12-21 · Windows 安装预览显式本机模型仓](2026-12-21-77-installed-model-store.md)|feat/plan-history|Dot 子代理|试用安装显式模型仓|
+|[2026-12-21 · Windows .113 首次运行的模型预检](2026-12-21-76-windows-first-run.md)|feat/plan-history|Dot 子代理|冻结试用包首启预检|
+|[2026-12-21 · 工作侧栏撤销忽略按时收起](2026-12-21-75-work-undo-expiry.md)|feat/plan-history|Dot 子代理|P8 过期撤销界面清理|
+|[2026-12-21 · P7 本机图片撤销不回弹](2026-12-21-74-picture-cancel.md)|feat/plan-history|Dot 子代理|合成 Tk 图片取消|
+|[2026-12-21 · 让复议使用选中的观点原文](2026-12-21-73-opinion-source.md)|feat/plan-history|Dot 子代理|P2/P3 观点来源合入|
+|[2026-12-21 · .113 实装与固定 Pocket 跨端首验](2026-12-21-72-installed-pocket-story.md)|feat/plan-history|Dot 子代理|同版本跨端合成首验|
+|[2026-12-21 · Pocket 冻结候选与普通版安装隔离](2026-12-21-71-pocket-package-compatibility.md)|feat/plan-history|Dot 子代理|模拟器安装隔离|
+|[2026-12-21 · Windows 真实长会话与无正文诊断](2026-12-21-70-desktop-lifecycle.md)|feat/plan-history|Dot 子代理|桌面重新提问质量|
+|[2026-12-21 · Windows 统一日用试用候选](2026-12-21-69-windows-unified-trial.md)|feat/plan-history|Dot 子代理|统一 Windows 试用与回退|
+|[2026-12-21 · 工作侧栏撤销忽略回接源码](2026-12-21-68-work-dismiss-source.md)|feat/plan-history|Dot 子代理|侧栏见证与撤销忽略|
+|[2026-12-21 · 固定声故障定位回接源码](2026-12-21-67-f1-recovery-source.md)|feat/plan-history|Dot 子代理|固定声故障与手动继续|
+|[2026-12-21 · Windows 试点回环错误响应交付](2026-12-21-66-loopback-response.md)|feat/plan-history|Dot 子代理|Windows 回环传输证据|
+|[2026-12-21 · Windows 日用源码交付与回退](2026-12-21-65-source-delivery.md)|feat/plan-history|Dot 子代理|独立交付与回退|
+|[2026-12-21 · Windows 桌面对话连续使用门禁](2026-12-21-64-desktop-endurance.md)|feat/plan-history|Dot 子代理|连续对话与中断|
+|[2026-12-21 · P7 本机文档预览安全重试回接源码](2026-12-21-63-document-retry-source.md)|feat/plan-history|Dot 子代理|P7 本机短文问答|
+|[2026-12-21 · 日常记忆检索精确点积](2026-12-21-62-memory-score.md)|feat/plan-history|Dot 子代理|记忆热检索源码整合|
+|[2026-12-21 · 固定 Pocket 候选双端单语音验收](2026-12-21-61-pocket-voice-owner.md)|feat/plan-history|Dot 子代理|Q33 双端语音接续|
+|[2026-12-21 · 现行 Windows 源码与固定 Pocket 首用链](2026-12-21-60-pocket-source-story.md)|feat/plan-history|Dot 子代理|合成跨端首用与恢复|
+|[2026-12-21 · Windows 本机超时后手动重试](2026-12-21-59-local-retry.md)|feat/plan-history|Dot 子代理|本机失败恢复|
+|[2026-12-21 · 候选身份与现场证据核对](2026-12-21-58-field-matrix.md)|feat/plan-history|Dot 子代理|现场核对|
+|[2026-12-21 · Pocket 单一候选私密重建与漏回执联合门禁](2026-12-21-57-pocket-unified-gate.md)|feat/plan-history|Dot 子代理|Pocket 联合验收|
+|[2026-12-21 · Windows 日常主流程整合](2026-12-21-56-desktop-flow.md)|feat/plan-history|Dot 子代理|桌面源码主流程|
+|[2026-12-21 · Qwen 0.6B CPU 分图混合精度](2026-12-21-55-tts-mixed.md)|feat/plan-history|Dot 子代理|本机语音对照|
+|[2026-12-21 · 0.6B INT8 与未压权重/BF16 对照](2026-12-21-54-tts-precision.md)|feat/plan-history|Dot 子代理|语音质量归因|
+|[2026-12-21 · 分句试听重复音核查](2026-12-21-53-tts-repeat.md)|feat/plan-history|Dot 子代理|可选语音诊断|
+|[2026-12-21 · Windows 本机模型目录与启动](2026-12-21-52-ollama-root.md)|feat/plan-history|Dot 子代理|本机回环与目录|
+|[2026-12-21 · 0.6B CPU 分句抢先朗读](2026-12-21-51-tts-prefetch.md)|feat/plan-history|Dot 子代理|隔离语音候选|
+|[2026-12-21 · 微调语音 CPU/CUDA 对照](2026-12-21-50-tts-gpu.md)|feat/plan-history|Dot 子代理|本机性能与显存|
+|[2026-12-21 · Live2D 角色交互反馈](2026-12-21-49-live2d-feedback.md)|feat/plan-history|Dot 子代理|数值反馈与真实 Tk|
+|[2026-12-21 · Pocket 私密重建候选](2026-12-21-48-pocket-private-candidate.md)|feat/plan-history|Dot 子代理|连接版重建隔离候选|
+|[2026-12-21 · 人格复议与预算边界联合检查](2026-12-21-47-persona-usage-integration.md)|feat/plan-history|Dot 子代理|本机、私密与远程账本联合门禁|
+|[2026-12-21 · 混合记忆热检索精确点积](2026-12-21-46-memory-hotpath.md)|feat/plan-history|Dot 子代理|下一版热路径与证据回归|
+|[2026-12-21 · Pocket 私密页面重建](2026-12-21-45-pocket-private-recreate.md)|feat/plan-history|Dot 子代理|隔离隐私候选|
+|[2026-12-21 · 终端预算模式边界](2026-12-21-44-usage-boundary.md)|feat/plan-history|Dot 子代理|P1 预算透明|
+|[2026-12-21 · Windows .111 独立候选](2026-12-21-43-desktop110.md)|feat/plan-history|Dot 子代理|冻结桌面整合与回退|
+|[2026-12-21 · Pocket 生命周期](2026-12-21-42-pocket-lifecycle.md)|feat/plan-history|Dot 子代理|私密重建保护|
+|[2026-12-21 · P9 云试点验收准备](2026-12-21-41-cloud-field-readiness.md)|feat/plan-history|Dot 子代理|静态准备|
+|[2026-12-21 · P2 人格连续性](2026-12-21-40-persona-continuity.md)|feat/plan-history|Dot 子代理|独立研究|
+|[2026-12-21 · P3 记忆规模与证据](2026-12-21-39-memory-scale.md)|feat/plan-history|Dot 子代理|独立研究|
+|[2026-12-21 · P11 交付版本与验收边界](2026-12-21-38-release-evidence.md)|feat/plan-history|Dot 子代理|防混拿候选|
+|[2026-12-21 · Windows 三路隔离整合](2026-12-21-37-desktop-integration.md)|feat/plan-history|Dot 子代理|语音、侧栏、问文档|
+|[2026-12-21 · Pocket 完整连接版恢复候选](2026-12-21-36-pocket-recovery-candidate.md)|feat/plan-history|Dot 子代理|下一版普通 Pocket 独立构建|
+|[2026-12-21 · 本机问文档连接失败恢复](2026-12-21-35-document-retry.md)|feat/plan-history|Dot 子代理|P7 下一版隔离提升|
+|[2026-12-20 · Windows .109 独立候选](2026-12-20-34-desktop109.md)|feat/plan-history|Dot 子代理|下一版桌面整合|
+|[2026-12-20 · Pocket 回执真实传输](2026-12-20-33-pocket-recovery-usb.md)|feat/plan-history|Dot 子代理|下一版合成联机专项|
+|[2026-12-20 · Windows 真实体验清单](2026-12-20-32-desktop-field-pass.md)|feat/plan-history|Dot 子代理|一次三到五分钟用户验收|
+|[2026-12-20 · P8 主动建议收尾](2026-12-20-31-p8-closure.md)|feat/plan-history|Dot 子代理|下一轮主动行为|
+|[2026-12-20 · Pocket 恢复独立验收包](2026-12-20-30-pocket-recovery-lab.md)|feat/plan-history|Dot 子代理|下一版独立构建|
+|[2026-12-20 · Windows 首段故障预览](2026-12-20-29-desktop108.md)|feat/plan-history|Dot 子代理|.108 独立候选|
+|[2026-12-20 · 日常候选与三路统筹](2026-12-20-26-release-coordination.md)|feat/plan-history|云朵与三位子代理|本地交付、桌面对话、手机恢复|
+|[2026-12-20 · Pocket 断线与恢复](2026-12-20-28-pocket-recovery.md)|feat/plan-history|Dot 子代理|独立 Pocket 恢复改进|
+|[2026-12-20 · 桌面语音首段反馈](2026-12-20-27-desktop-talk.md)|feat/plan-history|Dot 子代理|独立桌面交流改进|
+|[2026-12-20 · 语音长轮实测](2026-12-20-25-voice-load.md)|feat/plan-history|Dot 子代理|.107 验收|
+|[2026-12-20 · 安装版记忆核验](2026-12-20-24-proof107.md)|feat/plan-history|Dot 子代理|.107 验收|
+|[2026-12-20 · .107 整合与验收](2026-12-20-21-release107.md)|feat/plan-history|Codex|日常包复验|
+|[2026-12-20 · 候选首验入口](2026-12-20-23-gate107.md)|feat/plan-history|Dot 子代理|.107 验收|
+|[2026-12-20 · 构建日常包](2026-12-20-22-build107.md)|feat/plan-history|Dot 子代理|.107 验收|
+|[2026-12-20 · 跨端冲突与体验验证](2026-12-20-12-integration.md)|feat/plan-history|Codex|.106 后续|
+|[2026-12-20 · 冻结证据查验](2026-12-20-20-replay-check.md)|feat/plan-history|Dot 子代理|误召回与证据|
+|[2026-12-20 · 非回忆任务隔离](2026-12-20-19-task-intent.md)|feat/plan-history|Dot 子代理|误召回与证据|
+|[2026-12-20 · 记忆误召回检查](2026-12-20-18-negative.md)|feat/plan-history|Dot 子代理|记忆理解|
+|[2026-12-20 · 日程理解修复](2026-12-20-17-schedule.md)|feat/plan-history|Dot 子代理|记忆理解|
 |[2026-12-20 · 人格盲评](2026-12-20-16-blind.md)|feat/plan-history|Dot 子代理|.106 后续|
 |[2026-12-20 · 语音打断交接](2026-12-20-15-handoff.md)|feat/plan-history|Dot 子代理|.106 后续|
 |[2026-12-20 · 新题记忆核对](2026-12-20-14-unseen.md)|feat/plan-history|Dot 子代理|.106 后续|
