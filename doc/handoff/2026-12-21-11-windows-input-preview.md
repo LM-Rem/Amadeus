@@ -4,7 +4,7 @@
 
 ## 任务与基线
 
-- Dot 原生子代理，feat/plan-history@1832260，保留已有未提交工作。基于冻结 [.117](../archive/handoff/2026-12-21-22-windows-setup-preview.md)，合入 [#12 识别素材](../archive/handoff/2026-12-21-12-preview-asr-opt-in.md)、[#16 USB 配对](../archive/handoff/2026-12-21-16-usb-link-repair.md)、[#19 检索整理](../archive/handoff/2026-12-21-19-rank-event-parts.md)。[#14](../archive/handoff/2026-12-21-14-video-fixture-tk-cleanup.md) 是测试夹具，不打包。PortraitLab 和冻结日常入口未改。
+- Dot 原生子代理，feat/plan-history@1832260，保留已有未提交工作。基于冻结 [.117](../archive/handoff/2026-12-21-22-windows-setup-preview.md)，合入 [#12 识别素材](../archive/handoff/2026-12-21-12-preview-asr-opt-in.md)、[#16 USB 配对](../archive/handoff/2026-12-21-16-usb-link-repair.md)、[#19 检索整理](../archive/handoff/2026-12-21-19-rank-event-parts.md)。[#14](../archive/handoff/2026-12-21-14-video-fixture-tk-cleanup.md) 是测试夹具，不打包。冻结日常入口未改。
 
 ## 改动与决定
 

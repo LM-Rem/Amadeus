@@ -4,8 +4,8 @@
 
 ## 任务与基线
 
-- Dot 原生子代理；feat/plan-history@1832260，保留并行工作和 PortraitLab。承接 [#13 固定 .117 语音专项](2026-12-21-13-installed-ptt-asr.md)、[#22 试用安装](2026-12-21-22-windows-setup-preview.md) 和 Q24/Q53。#14 的整仓先结束，才开始本轮源码修改。
-- 冻结 .117 有语音控制与 ASR 代码，但真实装机不携带也不接入 SenseVoice。此次仅为后续 Windows 独立试用增加显式本机配置；不改 .117、旧管理器、原生源码入口默认、用户资料或 PortraitLab。
+- Dot 原生子代理；feat/plan-history@1832260，保留并行工作。承接 [#13 固定 .117 语音专项](2026-12-21-13-installed-ptt-asr.md)、[#22 试用安装](2026-12-21-22-windows-setup-preview.md) 和 Q24/Q53。#14 的整仓先结束，才开始本轮源码修改。
+- 冻结 .117 有语音控制与 ASR 代码，但真实装机不携带也不接入 SenseVoice。此次仅为后续 Windows 独立试用增加显式本机配置；不改 .117、旧管理器、原生源码入口默认或用户资料。
 
 ## 改动与决定
 

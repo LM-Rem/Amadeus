@@ -233,7 +233,7 @@ class Chat:
         self.completed_turn_id = key
         return "done"
 
-    def send(self, question, emit, *, cancelled=None, prepare_voice=None):
+    def send(self, question, emit, *, cancelled=None, prepare_voice=None, receive_expression=None):
         self.recollection = None
         focus, self.project_focus = self.project_focus, None
         prior_plan, self.last_plan = self.last_plan, None
@@ -371,7 +371,18 @@ class Chat:
             # message. This proves a previous statement, not a shared experience.
             direct = grounded_reply(prompt_question, self.lang, len(messages) > 2,
                                     self.card["version"], selected_opinion=bool(inquiry and quoted))
-        request = provider.prepare(messages) if not direct else None
+        expression_prepare = expression_stream = None
+        if (receive_expression is not None and not ephemeral and not direct and not inquiry
+                and not text_task and provider.name == "ollama" and self.lang == "dual"):
+            expression_prepare = getattr(type(provider), "prepare_with_expression", None)
+            expression_stream = getattr(type(provider), "stream_with_expression", None)
+        if direct:
+            request = None
+        elif expression_prepare is not None and expression_stream is not None:
+            request = expression_prepare(provider, messages)
+        else:
+            expression_stream = None
+            request = provider.prepare(messages)
         key = uuid4().hex
         if not ephemeral:
             self.store.begin(key, provider.name, question, self.card["version"], self.lang,
@@ -414,6 +425,8 @@ class Chat:
             local_stream = getattr(type(provider),"stream_with_preview",None) if not ephemeral and provider.name == "ollama" else None
             if direct:
                 accept(direct)
+            elif expression_stream is not None:
+                cost = expression_stream(provider, request, accept, receive_expression, cancelled)
             elif local_stream is not None and (cancelled is not None or prepare_voice is not None):
                 cost = local_stream(provider,request,accept,prepare_voice if self.lang == "dual" else None,cancelled)
             else:

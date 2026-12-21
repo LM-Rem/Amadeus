@@ -8,6 +8,7 @@ import socket
 from time import monotonic
 
 from .core import Refused
+from .avatar import EXPRESSIONS, MOTIONS
 from .persona import LANG, pair
 from .voice_fast import MAX_PREFIX, OPEN, closed_first_japanese
 
@@ -18,6 +19,16 @@ PAIR_SCHEMA = {"type":"object", "properties":{"ja":{"type":"string"}, "zh":{"typ
 SHORT_PAIR = {**PAIR_SCHEMA, "properties": {
     key: {"type": "string", "pattern": r"^[^。！？!?\n｜]{1,72}[。！]$"} for key in ("ja", "zh")
 }}
+
+
+def _with_expression(schema):
+    return {**schema, "properties": {**schema["properties"],
+            "expression": {"type": "string", "enum": list(EXPRESSIONS)},
+            "motion": {"type": "string", "enum": ["none", *MOTIONS]}}}
+
+
+EXPRESSION_PAIR = _with_expression(PAIR_SCHEMA)
+SHORT_EXPRESSION_PAIR = _with_expression(SHORT_PAIR)
 
 
 class LocalAttachmentUnreachable(Refused):
@@ -71,15 +82,44 @@ def _fold_parallel_sentences(ja, zh):
     return ja,zh
 
 
-def decode_pair(raw, *, picture=False, ordinary_text=False):
-    def no_duplicates(items):
-        result = dict(items)
-        if len(result) != len(items):
-            raise Refused("双语字段重复。")
-        return result
-    data = json.loads(raw, object_pairs_hook=no_duplicates)
-    if not isinstance(data, dict) or set(data) != {"ja", "zh"}:
+class _ObjectFields(list):
+    """Keep top-level duplicates visible without parsing an invalid hint as text."""
+
+
+def _strict_json_object(items):
+    result = dict(items)
+    if len(result) != len(items):
+        raise Refused("双语字段重复。")
+    return result
+
+
+def _reply_fields(raw, expression):
+    if not expression:
+        data = json.loads(raw, object_pairs_hook=_strict_json_object)
+        if not isinstance(data, dict) or set(data) != {"ja", "zh"}:
+            raise Refused("双语字段不完整。")
+        return data, "neutral"
+    fields = json.loads(raw, object_pairs_hook=_ObjectFields)
+    if not isinstance(fields, _ObjectFields):
         raise Refused("双语字段不完整。")
+    data = {}
+    for key, value in fields:
+        if key in data:
+            if key in ("expression", "motion"):
+                data[key] = None
+                continue
+            raise Refused("双语字段重复。")
+        data[key] = value
+    hint = data.pop("expression", None)
+    motion = data.pop("motion", None)
+    if set(data) != {"ja", "zh"}:
+        raise Refused("双语字段不完整。")
+    hint = hint if type(hint) is str and hint in EXPRESSIONS else "neutral"
+    return data, (hint, motion) if type(motion) is str and motion in MOTIONS else hint
+
+
+def _decode_reply(raw, *, picture=False, ordinary_text=False, expression=False):
+    data, hint = _reply_fields(raw, expression)
     ja, zh = data["ja"], data["zh"]
     ordinary_text = ordinary_text and not picture
     if ordinary_text and any(isinstance(text,str) and "\n" in text for text in (ja,zh)):
@@ -91,10 +131,14 @@ def decode_pair(raw, *, picture=False, ordinary_text=False):
     labels = r"[一-龯0-9]{1,8}(?:[、,，] *[一-龯0-9]{1,8}){1,5}[。.]?"
     if picture and ((ja == zh and re.fullmatch(r"[0-9]{1,32}", ja))
                     or all(re.fullmatch(labels, item) and re.search("[一-龯]", item) for item in (ja, zh))):
-        return ja + "｜" + zh
+        return ja + "｜" + zh, hint
     if not _bilingual_scripts(ja,zh):
         raise failure()
-    return ja + "｜" + zh
+    return ja + "｜" + zh, hint
+
+
+def decode_pair(raw, *, picture=False, ordinary_text=False):
+    return _decode_reply(raw, picture=picture, ordinary_text=ordinary_text)[0]
 
 
 class _StopReadable(io.RawIOBase):
@@ -150,15 +194,16 @@ class _StopSocket:
 class Ollama:
     name = "ollama"
 
-    def __init__(self, model=MODELS[0], *, port=11434):
+    def __init__(self, model=MODELS[0], *, port=11434, model_trace=None):
         if model not in MODELS:
             raise Refused("只允许已核对的本机模型。")
         if type(port) is not int or not 1 <= port <= 65535:
             raise Refused("仅允许本机 Ollama 端口。")
         self.port = port
         self.model = model
+        self.model_trace = model_trace
 
-    def prepare(self, messages):
+    def prepare(self, messages, *, expression=False):
         system = messages[0]["content"]
         dual = system.endswith(LANG["dual"])
         schema = PAIR_SCHEMA
@@ -182,6 +227,13 @@ class Ollama:
                     system += "\n一文だけ。最後は句点か感嘆符。質問も付け足しも不要。"
             if self.model == GEMMA:
                 system += "\n日语直接用于朗读，写普通日文，不加括号注音。"
+        if expression and dual and self.model == GEMMA:
+            schema = SHORT_EXPRESSION_PAIR if schema is SHORT_PAIR else EXPRESSION_PAIR
+            system += ("\n表情 expression と動作 motion は台詞から独立し、指定の候補から一つずつ任意で選べる。"
+                       "何もしない場合は expression=neutral、motion=none。neutral_pose は素材の中立表情。"
+                       "smile1/2 は微笑、shy/shy2 は照れ、random1–5 は意味を固定しない身振り。"
+                       "表情だけ、動作だけ、自然なら両方でもよい。毎回選ぶ必要はない。"
+                       "ja と zh にはラベル、動作指示、舞台説明を書かない。")
         # Keep recalled user statements separate from privileged instructions.
         turns = [{"role":"system","content":system}, *messages[1:]]
         if len(turns)>2 and turns[-2]["role"]=="user":
@@ -202,9 +254,21 @@ class Ollama:
         return self._stream_reply(body, None, None, cancelled, document=True)
 
     def stream_with_preview(self, body, emit, preview, cancelled):
-        return self._stream_reply(body, emit, preview, cancelled)
+        return self._stream_reply(body, emit, preview, cancelled,
+                                  expression_hint=getattr(emit, "_avatar_hint", None))
 
-    def _stream_reply(self, body, emit, preview, cancelled, *, document=False):
+    def prepare_with_expression(self, messages):
+        return self.prepare(messages, expression=True)
+
+    def stream_with_expression(self, body, emit, hint, cancelled):
+        def display(piece):
+            emit(piece)
+
+        # Keep the same one-request/cancellation adapter and its original call signature.
+        display._avatar_hint = hint
+        return self.stream_with_preview(body, display, None, cancelled)
+
+    def _stream_reply(self, body, emit, preview, cancelled, *, document=False, expression_hint=None):
         if cancelled is not None and cancelled.is_set():
             raise KeyboardInterrupt()
         request = json.loads(body)
@@ -212,15 +276,26 @@ class Ollama:
         picture = self.model == GEMMA and bool(request["messages"][-1].get("images"))
         if document and (not dual or picture or request.get("model") != GEMMA or request.get("tools")):
             raise Refused("本机文档请求格式无效。")
-        ordinary_text = (not document and not picture and preview is None
-                         and request.get("format") == PAIR_SCHEMA and not request.get("tools")
-                         and all(isinstance(message,dict) and message.keys() <= {"role","content"}
-                                 for message in request["messages"]))
+        schema = request.get("format")
+        safe_text = (not document and not picture and preview is None and not request.get("tools")
+                     and schema in (PAIR_SCHEMA, EXPRESSION_PAIR, SHORT_EXPRESSION_PAIR)
+                     and all(isinstance(message,dict) and message.keys() <= {"role","content"}
+                             for message in request["messages"]))
+        expression = (expression_hint is not None and safe_text and self.model == GEMMA
+                      and request.get("model") == GEMMA and schema in (EXPRESSION_PAIR, SHORT_EXPRESSION_PAIR))
+        ordinary_text = safe_text and schema == (EXPRESSION_PAIR if expression else PAIR_SCHEMA)
         preview = preview if dual and self.model == GEMMA and not picture and not document else None
         prefix = ""
         pieces = []
         conn = http.client.HTTPConnection("127.0.0.1",self.port,timeout=120)
         reader = response = None
+        trace = getattr(self, "model_trace", None)
+        if trace is not None and not (self.model == GEMMA and (safe_text or (
+                schema == SHORT_PAIR and not document and not picture and preview is None
+                and not request.get("tools") and all(isinstance(m, dict) and m.keys() <= {"role", "content"}
+                                                     for m in request["messages"])))):
+            trace = None
+        tracing = complete = False
         try:
             if document:
                 # Only a refusal before request() is known not to have sent the preview.
@@ -232,6 +307,7 @@ class Ollama:
                     raise LocalAttachmentUnreachable("本机 Gemma 未接受连接，本次没有发送附件。") from exc
                 if cancelled is not None and cancelled.is_set():
                     raise KeyboardInterrupt()
+            tracing = trace is not None and trace.begin(cancelled, body)
             conn.request("POST","/api/chat",body,{"Content-Type":"application/json"})
             if cancelled is not None and isinstance(conn.sock,socket.socket):
                 reader = _StopSocket(conn.sock,cancelled)
@@ -276,9 +352,15 @@ class Ollama:
                 if packet.get("done") is True:
                     if packet.get("done_reason") not in (None,"stop"):
                         raise Refused("本机回复不完整。")
+                    complete = True
                     if document:
                         return "".join(pieces)
-                    if dual:
+                    if expression:
+                        text, hint = _decode_reply("".join(pieces), ordinary_text=ordinary_text, expression=True)
+                        emit(text)
+                        if cancelled is None or not cancelled.is_set():
+                            expression_hint(hint)
+                    elif dual:
                         emit(decode_pair("".join(pieces),picture=picture,ordinary_text=ordinary_text))
                     return
             raise Refused("本机生成提前断开。")
@@ -295,6 +377,8 @@ class Ollama:
                 raise KeyboardInterrupt() from None
             raise Refused("无法读取本机 Ollama 响应，未切换至云端。") from exc
         finally:
+            if tracing:
+                trace.receive(cancelled, pieces, complete)
             try:
                 if response is not None:
                     response.close()

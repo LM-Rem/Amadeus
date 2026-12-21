@@ -18,7 +18,7 @@
 - [新增 6 项](../../../tests/test_diary_window_mark.py)通过，包括 Windows 真 Tk 选择正确源、预览不标记、显式确认、只查同源、返回、撤销，关预览/回执过期不标记、进入再退出私密不恢复。普通历史逐行不变。独立测试跨日、静默、人格、暂停/恢复、撤回、静音来源与删除，不使用真实资料、设备或语言模型。
 - 定向 `python -B -X utf8 -m unittest tests.test_diary_window_mark tests.test_diary_receipts tests.test_diary_source tests.test_reflection -q`：20/20。此前合成静音测试夹具未先建命名记录，触发原「没有对应记录」防护；补合成命名事实后本用例通过，未为绕过前置条件改业务。
 - 统一整仓结果：[716 项](../../../build/final-common-23-25.log)，715 通过、1 平台专用跳过、0 失败，223.585 秒。322 份文档、66 项决策、本地链接、Git 未暂存与暂存差异检查通过。
-- 单写索引登记 [#23](2026-12-21-23-phone-notebook-pause.md)、[#24](2026-12-21-24-model-store-picker.md)、#25；归档五个较早的本线已完成条目，保留当日最新实体 USB 听感 #99 与所有 PortraitLab 外部记录不动。此轮源与包无新的实机、通知、跨端或长时运行证据。
+- 单写索引登记 [#23](2026-12-21-23-phone-notebook-pause.md)、[#24](2026-12-21-24-model-store-picker.md)、#25；归档五个较早的本线已完成条目，保留当日最新实体 USB 听感 #99 不动。此轮源与包无新的实机、通知、跨端或长时运行证据。
 
 ## 断点与下一步
 

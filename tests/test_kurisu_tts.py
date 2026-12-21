@@ -15,12 +15,14 @@ from amadeus.kurisu_voice_worker import REQUIRED, validate_model
 class KurisuTests(unittest.TestCase):
     def test_opt_in_keeps_existing_launcher_exact(self):
         base = Path(__file__).resolve().parents[1]
-        old = (base / "Amadeus-Live2D.cmd").read_text("ascii")
+        gemma = (base / "Amadeus-Gemma.cmd").read_text("ascii")
+        ordinary = (base / "Amadeus-Live2D.cmd").read_text("ascii")
         new = (base / "Amadeus-Live2D-Kurisu.cmd").read_text("ascii")
         pilot = (base / "Amadeus-Live2D-KurisuPilot.cmd").read_text("ascii")
-        self.assertEqual(pilot, old.replace("--live2d --voice F1", "--live2d --voice F1 --qwen-voice pilot"))
-        self.assertNotIn("--qwen-voice", old)
-        self.assertEqual(new, old.replace("--live2d --voice F1", "--live2d --voice F1 --qwen-voice kurisu"))
+        model = "--model gemma4:12b-it-q4_K_M"
+        self.assertEqual(pilot, gemma.replace(model, f"{model} --live2d --voice F1 --qwen-voice pilot"))
+        self.assertNotIn("--qwen-voice", ordinary)
+        self.assertEqual(new, gemma.replace(model, f"{model} --live2d --voice F1 --qwen-voice kurisu"))
 
     def test_cancel_terminates_only_owned_proc_and_never_delivers(self):
         v = LocalKurisu("kurisu")

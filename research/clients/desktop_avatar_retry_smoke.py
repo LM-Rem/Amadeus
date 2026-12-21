@@ -31,7 +31,8 @@ def run():
     held.set()
     options={"files":False, "browser":False, "process":True}
 
-    def inspect_files():
+    def inspect_files(*, model):
+        assert model == "auto"
         reads.append(current_thread().name)
         if not held.wait(12):
             raise AssertionError("fixture assets timed out")

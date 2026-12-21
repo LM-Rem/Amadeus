@@ -32,7 +32,7 @@ from .extraction import event_parts
 from .capture import HoldRecorder
 from .motion import Controller, Output, LISTEN, THINK, IDLE
 from .preview import Preview
-from .avatar import Avatar, prepare_avatar
+from .avatar import Avatar, EXPRESSIONS, MOTIONS, motion_time, prepare_avatar
 from .ollama_service import LocalOllama
 from .local_readiness import ReadinessJobs, _get as readiness_get, inspect as inspect_ollama
 from .readiness_panel import ReadinessPanel
@@ -68,6 +68,22 @@ class VoiceInterrupt:
     keyboard: bool = False
 
 
+@dataclass
+class SpokenExpression:
+    stop: object
+    ticket: object
+    player: tuple
+    label: str
+    wait_until: float
+    final_index: int
+    motion: str = "none"
+    started: float | None = None
+    last_output: float = 0
+    receipts: int = 0
+    final_seen: float | None = None
+    releasing_until: float | None = None
+
+
 @lru_cache(maxsize=1)
 def pointer_api():
     from ctypes import WinDLL, c_int, c_short
@@ -91,8 +107,13 @@ def space_held():
 
 class Window:
     VOICE_INTERRUPT_SECONDS = 5.0
-    def __init__(self, root, session, style="F1", *, live2d=False, qwen_voice=None, companion=False, voice_lab=False, installed_preview=None, qwen_prefetch=False):
+    def __init__(self, root, session, style="F1", *, live2d=False, qwen_voice=None, companion=False, voice_lab=False, installed_preview=None, qwen_prefetch=False, avatar_model=None):
         self.root, self.session = root, session
+        self.model_trace = getattr(session, "model_trace", None)
+        self.trace_panel = self.trace_btn = self.expression_debug = self.avatar_preview = None
+        if self.model_trace is not None:
+            from .model_debug import ExpressionDebug
+            self.expression_debug = ExpressionDebug()
         self.session.notify_speech_complete = True
         self.asr_enabled = getattr(session,"asr_enabled",True)
         self.bridge = None
@@ -138,6 +159,8 @@ class Window:
         self.avatar_btn = self.avatar_retry = self.avatar_retry_timer = self.avatar_worker = None
         self.avatar_affect = None
         self.avatar_files = installed_preview[0] if installed_preview and live2d else None
+        self.avatar_model = None if installed_preview else avatar_model
+        self.avatar_expression_request = self.avatar_expression = None
         self.action = None
         output = None
         if session.motion:
@@ -151,8 +174,11 @@ class Window:
                 self.avatar_problem = "表现控制器未加载，请运行 python tools/build_motion.py。"
             else:
                 try:
-                    self.avatar = (Avatar(root, output, self.activity, lambda: self.private, verified_files=installed_preview[0])
-                                   if installed_preview else Avatar(root, output, self.activity, lambda: self.private))
+                    avatar_options = ({"verified_files": self.avatar_files} if installed_preview else
+                                      {"model": self.avatar_model} if self.avatar_model else {})
+                    if self.expression_debug is not None:
+                        avatar_options["expression_debug"] = True
+                    self.avatar = Avatar(root, output, self.activity, lambda: self.private, **avatar_options)
                 except (OSError, ValueError, RuntimeError):
                     self.avatar_problem = "角色资源或浏览器未就绪，仍可对话和朗读。修好后点「重试角色」。"
         options = {"sink":output} if output else {}
@@ -191,6 +217,14 @@ class Window:
         tk.Label(top, textvariable=self.mode, bg=BG, fg=MUTED).pack(side="left", padx=14)
         self.privacy = self.button(top, "进入私密", lambda: self.start("private"))
         self.privacy.pack(side="right")
+        if self.model_trace is not None:
+            from .model_debug import TracePanel
+            root.title("Amadeus · Live2D 调试（独立会话）")
+            self.trace_panel = TracePanel(root, self.model_trace, self.stop,
+                                          expression=self.expression_debug, preview=self.preview_avatar_expression,
+                                          reset=self.reset_expression_debug, abort_preview=self.cancel_avatar_preview)
+            self.trace_btn = self.button(top, "模型调试", self.trace_panel.open)
+            self.trace_btn.pack(side="right", padx=6)
         self.library = self.button(top, "记忆", lambda: self.start("memory"))
         self.library.pack(side="right", padx=6)
         self.search = self.button(top, "查原文", self.find)
@@ -314,6 +348,8 @@ class Window:
         self.poll_timer = None
         self.poll()
         if self.avatar:
+            if self.avatar_model == "auto" and self.avatar.notice:
+                self.write(self.avatar.notice, "note")
             root.after_idle(self.show_avatar)
         elif self.avatar_problem:
             self.write(self.avatar_problem, "note")
@@ -414,10 +450,11 @@ class Window:
             self.write("上一次角色检查还在结束，请稍后再试。","note")
             return
         future, files = Future(), self.avatar_files
+        avatar_model = self.avatar_model
         def inspect():
             if future.set_running_or_notify_cancel():
                 try:
-                    ready = prepare_avatar(files)
+                    ready = prepare_avatar(files, model=avatar_model) if avatar_model else prepare_avatar(files)
                 except Exception as err:
                     future.set_exception(err)
                 else:
@@ -463,7 +500,9 @@ class Window:
                 # A failed host from an earlier launch must not compete with the new one.
                 self.avatar.close()
                 self.avatar = None
-            self.avatar = Avatar(self.root,self.avatar_output,self.activity,lambda:self.private,prepared=prepared)
+            debug_options = {"expression_debug": True} if getattr(self, "expression_debug", None) is not None else {}
+            self.avatar = Avatar(self.root,self.avatar_output,self.activity,lambda:self.private,
+                                 prepared=prepared, **debug_options)
             if self.avatar_affect is not None:
                 self.avatar.reflect(self.avatar_affect)
             self.avatar.show()
@@ -472,6 +511,8 @@ class Window:
         else:
             self.avatar_problem = None
             self.avatar_launch_failed = False
+            if self.avatar_model == "auto" and self.avatar.notice:
+                self.write(self.avatar.notice, "note")
             self.avatar_controls()
 
     def activity(self):
@@ -728,6 +769,7 @@ class Window:
     def start(self, action, value=None):
         if self.busy or self.recorder:
             return
+        self.clear_avatar_expression()
         source_card = None
         if action == "work_source":
             if (self.private or self.work is None or self.work_card is None
@@ -752,6 +794,12 @@ class Window:
             self.work.clear_dismiss_undo()
         if action in WORK_WRITES:
             self._invalidate_work()
+        panel = getattr(self, "trace_panel", None)
+        if action in ("private", "erase", "forget") and panel is not None:
+            panel.clear()
+            panel.close()
+            if action == "private":
+                self.trace_btn.configure(state="disabled")
         if action in ("private","erase","forget","mute"):
             self.diary_mark = None
             self.close_diary_window()
@@ -778,10 +826,23 @@ class Window:
         self.status.set("正在生成…" if action == "send" else "处理中…")
         if action == "picture":
             self.status.set("Gemma 正在本机看图…")
+        player = self.avatar_expression_player() if action == "send" else None
+        debug = getattr(self, "expression_debug", None)
+        if action == "send" and debug is not None and not self.private:
+            debug.reset()
+            if player is not None:
+                debug.note("自动：本轮已请求可选表情，等模型返回。", "model")
+            elif not self.voiced.get():
+                debug.note("自动：未启用，日语朗读已关闭。", "disabled")
+            else:
+                debug.note("自动：未启用，当前没有可用的新角色窗。", "disabled")
         if self.voice_lab and action == "send" and self.voiced.get() and not self.private and not self.bridge:
             def prepare(ja, ticket=self.ticket):
                 self.speaker.prepare_phrase(ticket,first_sound_blocks(ja)[0])
             self.stop_event = self.session.request(action, value, prepare_voice=prepare)
+        elif player is not None:
+            self.stop_event = self.session.request(action, value, avatar_expression=True)
+            self.avatar_expression_request = self.stop_event, self.ticket, player
         else:
             self.stop_event = self.session.request(action, value)
         if source_card is not None:
@@ -885,6 +946,7 @@ class Window:
 
     def mute(self):
         if not self.voiced.get():
+            self.clear_avatar_expression()
             self.clear_delivery()
             self.clear_voice_interrupt("朗读设置已改 · 未打开麦克风")
             if self.replay_watch is not None and self.status.get() == self.replay_watch[2]:
@@ -980,6 +1042,145 @@ class Window:
         self.refresh_delivery()
         self.update_resume()
 
+    def avatar_expression_player(self):
+        if (getattr(self, "avatar_model", None) != "auto" or self.avatar is None or self.private
+                or self.stopped or self.bridge or self.voice_lab or self.qwen_voice or not self.voiced.get()
+                or not isinstance(self.session.provider, Ollama) or self.session.provider.model != GEMMA):
+            return None
+        process = self.avatar.expression_player()
+        return (self.avatar, process) if process is not None else None
+
+    def clear_avatar_expression(self):
+        self.avatar_preview = None
+        self.avatar_expression_request = self.avatar_expression = None
+        if getattr(getattr(self, "avatar", None), "expressions", False) is True:
+            self.avatar.host.set_expression("neutral")
+
+    def reset_expression_debug(self):
+        self.clear_avatar_expression()
+        self.expression_debug.reset()
+
+    def cancel_avatar_preview(self, message="手动：已归中。"):
+        preview = getattr(self, "avatar_preview", None)
+        if preview is not None:
+            self.avatar_preview = None
+            preview[0].host.set_expression("neutral")
+            self.expression_debug.note(message, "manual_end")
+
+    def preview_avatar_expression(self, label, motion="none"):
+        debug = getattr(self, "expression_debug", None)
+        if (debug is None or self.private or type(label) is not str or label not in EXPRESSIONS
+                or type(motion) is not str or motion not in ("none", *MOTIONS)):
+            return
+        if label == "neutral" and motion == "none":
+            self.clear_avatar_expression()
+            debug.note("已手动归中。", "manual_end")
+            return
+        if self.busy or self.recorder or not self.speaker.output_idle():
+            debug.note("手动：请等当前对话和朗读停止，再试播。")
+            return
+        avatar = self.avatar
+        process = avatar.expression_player() if avatar is not None else None
+        if process is None:
+            debug.note("手动：找不到可用的新角色窗。先打开角色，并确认标题不是旧版。")
+            return
+        self.clear_avatar_expression()
+        revision = avatar.host.set_expression(label, motion=motion) if motion != "none" else avatar.host.set_expression(label)
+        duration = max(4.0, motion_time(motion) + .25)
+        self.avatar_preview = (avatar, process, monotonic() + duration)
+        chosen = f"{label} + {motion}" if motion != "none" else label
+        debug.note(f"手动：宿主已送出 {chosen} #{revision}，约 {duration:g} 秒后归中。", "manual")
+
+    def sync_avatar_preview(self):
+        preview = getattr(self, "avatar_preview", None)
+        if preview is None:
+            return
+        avatar, process, until = preview
+        if (self.private or self.recorder or avatar is not self.avatar or avatar.expression_player() is not process
+                or not self.speaker.output_idle()):
+            self.cancel_avatar_preview("手动：窗口或播放状态改变，已归中。")
+        elif monotonic() >= until:
+            self.cancel_avatar_preview()
+
+    def accept_avatar_expression(self, stop, label):
+        request = self.avatar_expression_request
+        if request is not None and stop is request[0]:
+            self.avatar_expression_request = None
+            ticket, player = request[1:]
+            debug = getattr(self, "expression_debug", None)
+            valid = (stop is self.stop_event and not stop.is_set() and self.action == "send"
+                     and ticket is self.ticket and not ticket.is_set() and player == self.avatar_expression_player())
+            motion = "none"
+            if type(label) is tuple and len(label) == 2:
+                label, motion = label
+            motion = motion if type(motion) is str and motion in MOTIONS else "none"
+            label = label if type(label) is str and label in EXPRESSIONS else "neutral"
+            if valid and (label != "neutral" or motion != "none"):
+                self.avatar_expression = SpokenExpression(stop, ticket, player, label, monotonic() + 30,
+                                                          self.index, motion)
+                if debug is not None:
+                    chosen = f"{label} + {motion}" if motion != "none" else label
+                    debug.note(f"自动：已采纳 {chosen}，等待本轮日语朗读开始。", "queued")
+            elif debug is not None and stop is self.stop_event and not self.private:
+                debug.note("自动：返回中性，或表情缺失／不合法。" if valid else
+                           "自动：播放票或角色窗已换，本轮表情未送出。", "skipped")
+
+    def sync_avatar_expression(self):
+        current = getattr(self, "avatar_expression", None)
+        if current is None:
+            return
+        stop, ticket, player, label = current.stop, current.ticket, current.player, current.label
+        now = monotonic()
+        valid = (stop is self.stop_event and not stop.is_set() and self.action == "send"
+                 and ticket is self.ticket and not ticket.is_set() and player == self.avatar_expression_player())
+        debug = getattr(self, "expression_debug", None)
+        if not valid:
+            self.clear_avatar_expression()
+            if debug is not None and not self.private:
+                debug.note("自动：角色窗或播放票已变，已撤下。", "ended")
+            return
+        if current.releasing_until is not None:
+            if now >= current.releasing_until:
+                self.avatar_expression = None
+                if debug is not None:
+                    debug.note("自动：已归中。", "ended")
+            return
+
+        playing = self.speaker.playing_index(ticket) is not None
+        receipts = self.speaker.drained_for(ticket) or frozenset()
+        if playing or len(receipts) > current.receipts:
+            current.last_output = now
+        current.receipts = len(receipts)
+        if current.started is None:
+            if now >= current.wait_until:
+                self.clear_avatar_expression()
+                if debug is not None:
+                    debug.note("自动：未观察到本轮开始播放，表情没有送出。", "skipped")
+                return
+            if not playing and not receipts:
+                return
+            current.started = current.last_output = now
+            motion = current.motion
+            revision = (self.avatar.host.set_expression(label, motion=motion) if motion != "none"
+                        else self.avatar.host.set_expression(label))
+            if debug is not None:
+                chosen = f"{label} + {motion}" if motion != "none" else label
+                debug.note(f"自动：已开始朗读，宿主已送出 {chosen} #{revision}。", "sent")
+
+        if current.final_seen is None and current.final_index in receipts:
+            current.final_seen = now
+        action_tail = motion_time(current.motion) + .12 if current.motion != "none" else 0
+        final_tail = (current.final_seen is not None and
+                      now >= max(current.started + max(1.5, action_tail), current.final_seen + .50))
+        long_gap = current.final_seen is None and not playing and now - current.last_output >= 1.5
+        limit = now - current.started >= max(action_tail, 3.5 if label == "surprise" else 8.0)
+        if final_tail or long_gap or limit:
+            self.avatar.host.set_expression("neutral", release=True)
+            current.releasing_until = now + .45
+            if debug is not None:
+                why = "本轮朗读结束" if final_tail else "朗读停顿过长" if long_gap else "已到持续上限"
+                debug.note(f"自动：{why}，表情渐退。", "releasing")
+
     def sync_output_caption(self):
         if not self.captions or not self.resume.captions or self.private or self.bridge:
             return
@@ -1025,6 +1226,10 @@ class Window:
             self.status.set("本轮朗读已完成")
 
     def stop(self, event=None, *, hold_transition=False):
+        panel = getattr(self, "trace_panel", None)
+        if panel is not None:
+            panel.clear()
+        self.clear_avatar_expression()
         self.close_diary_window()
         if self.work:
             self.work.cancel_pending_copy("已停止复制，草稿已保留。")
@@ -1161,6 +1366,7 @@ class Window:
     def begin_capture(self, *, keyboard=False):
         if not self.asr_enabled or (keyboard and not self.keyboard_held()):
             return
+        self.clear_avatar_expression()
         self.cancel_avatar_retry()
         self.avatar_controls()
         self.ticket = self.bridge.link.cancel_pc() if self.bridge else self.speaker.cancel()
@@ -1530,6 +1736,8 @@ class Window:
             else:
                 self.start("pcm", recorder.data)
                 self.status.set("麦克风关闭 · 本地转写中")
+        elif kind == "avatar_expression":
+            self.accept_avatar_expression(*value)
         elif kind == "speech_complete" and not self.stopped:
             self.resume.finish()
             self.update_resume()
@@ -1542,6 +1750,10 @@ class Window:
                 self.voice_delivery.begin(turn_id, self.ticket, (i for i, _ in self.resume.blocks))
                 self.refresh_delivery()
         elif kind == "ready":
+            debug = getattr(self, "expression_debug", None)
+            if (debug is not None and debug.phase == "model" and not self.private
+                    and self.action == "send" and value is self.stop_event):
+                debug.note("自动：本轮没有交付可用表情。请对照原始回复与双语检查结果。", "skipped")
             pending = self.text_interrupt
             if pending is not None and value is not pending[0]:
                 return
@@ -1650,6 +1862,12 @@ class Window:
         elif kind == "recall_sources" and not self.private and not self.stopped:
             self.write(value, "note")
         elif kind == "private":
+            panel = getattr(self, "trace_panel", None)
+            if panel is not None:
+                panel.clear()
+                panel.close()
+                self.trace_btn.configure(state="disabled" if value else "normal")
+            self.clear_avatar_expression()
             self.diary_mark = None
             self.clear_delivery()
             self.cancel_avatar_retry()
@@ -2434,6 +2652,8 @@ class Window:
                 if kind == "fatal":
                     return
         except Empty:
+            self.sync_avatar_preview()
+            self.sync_avatar_expression()
             self.sync_output_caption()
             self.refresh_replay_status()
             self.refresh_delivery()
@@ -2457,6 +2677,9 @@ class Window:
             self.poll_timer = None
         self.clear_delivery()
         self.stop()
+        panel = getattr(self, "trace_panel", None)
+        if panel is not None:
+            panel.close()
         self.resume.reset()  # close is not an offer to resume
         if self.mini:
             self.mini.close()
@@ -2520,6 +2743,8 @@ def main(*, argv=None, preview_model_store=None, preview_asr_root=SOURCE_ASR):
     presentation.add_argument("--companion", action="store_true", help="Windows 透明桌面陪伴")
     presentation.add_argument("--preview", action="store_true", help="启用原创表现测试载体，需要先编译控制器")
     presentation.add_argument("--live2d", action="store_true", help="打开本机 Live2D 角色窗并启用固定声朗读")
+    parser.add_argument("--avatar-model", choices=("auto", "legacy"), help="源码日用入口：优先新角色或显式使用旧版")
+    parser.add_argument("--model-debug", action="store_true", help="独立本机 Live2D 调试会话，查看单轮模型请求和原始正文")
     parser.add_argument("--voice", choices=VOICES, default="F1", help="选择固定声，仍需勾选朗读")
     parser.add_argument("--qwen-voice", choices=QWEN_VOICES, help="可选 CPU 角色声，仅限 Live2D；默认仍是固定声 F1")
     parser.add_argument("--voice-lab", action="store_true", help="显式启用本机 Gemma＋F1 低延迟实验，不改变普通入口")
@@ -2532,6 +2757,9 @@ def main(*, argv=None, preview_model_store=None, preview_asr_root=SOURCE_ASR):
         parser.error("--model 仅与 --local 配合使用")
     if args.live2d and not args.local:
         parser.error("--live2d 仅与 --local 配合使用")
+    if args.avatar_model and (not args.live2d or args.qwen_voice or args.voice_lab
+                              or args.qwen_prefetch or preview_model_store is not None):
+        parser.error("--avatar-model 只用于源码日用 Live2D 入口")
     if args.qwen_voice and not args.live2d:
         parser.error("--qwen-voice 仅与 --live2d 配合使用")
     if args.voice_lab and (os.name != "nt" or not args.live2d or args.model != GEMMA or args.voice != "F1"
@@ -2540,6 +2768,11 @@ def main(*, argv=None, preview_model_store=None, preview_asr_root=SOURCE_ASR):
     if args.qwen_prefetch and (os.name != "nt" or not args.live2d or args.model != GEMMA
                                or args.qwen_voice != "pilot" or args.phone):
         parser.error("--qwen-prefetch 仅用于 Windows 本机 Live2D + Gemma + 0.6B pilot，不支持 USB")
+    if args.model_debug and (os.name != "nt" or not args.local or not args.live2d or args.model != GEMMA
+                             or args.voice != "F1" or args.avatar_model != "auto" or args.phone
+                             or args.voice_lab or args.qwen_voice or args.qwen_prefetch
+                             or preview_model_store is not None):
+        parser.error("--model-debug 仅支持 Windows 源码新角色、本机 Gemma 与 F1，不支持联机或冻结版")
     base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / ".local" / "share")
     service = LocalOllama() if (preview_model_store is not None or args.live2d
                                 or ((args.phone or args.companion) and args.local)) else None
@@ -2554,15 +2787,22 @@ def main(*, argv=None, preview_model_store=None, preview_asr_root=SOURCE_ASR):
         else:
             connected = service.start_for(model) if service else True
         root = tk.Tk()
-        folder = "Amadeus-VoicePrefetch-Lab" if args.qwen_prefetch else "Amadeus"
+        folder = ("Amadeus-Live2D-Debug" if args.model_debug else
+                  "Amadeus-VoicePrefetch-Lab" if args.qwen_prefetch else "Amadeus")
         path = base / folder / "p1.sqlite3"
         if args.manage and not recover_missing(root,path):
             root.destroy()
             return
-        session = Session(path, Ollama(model, port=service.port if service else 11434) if args.local else Mock(),
+        local_options = {"port": service.port if service else 11434}
+        if args.model_debug:
+            from .model_debug import ModelTrace
+            local_options["model_trace"] = ModelTrace()
+        session = Session(path, Ollama(model, **local_options) if args.local else Mock(),
                           motion=args.preview or args.live2d or args.companion, persona=args.persona,
                           idle_index=True, asr_root=preview_asr_root)
         options = {"live2d": True} if args.live2d else {}
+        if args.avatar_model:
+            options["avatar_model"] = args.avatar_model
         if args.companion:
             options["companion"] = True
         if args.qwen_voice:

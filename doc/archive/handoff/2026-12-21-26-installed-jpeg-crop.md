@@ -4,7 +4,7 @@
 
 ## 任务与基线
 
-- Dot 子代理，feat/plan-history@1832260，暂存为空，保留并行源码与 PortraitLab。承接 [#31 固定 .116](2026-12-21-31-windows-usability-preview.md)、[#96 本机裁剪](2026-12-21-96-picture-crop.md)、[#89 固定包整张 PNG 真模样例](2026-12-21-89-installed-vision.md) 及 Q37/Q38/Q53。与 #27 实体可选验收相隔离。
+- Dot 子代理，feat/plan-history@1832260，暂存为空，保留并行源码。承接 [#31 固定 .116](2026-12-21-31-windows-usability-preview.md)、[#96 本机裁剪](2026-12-21-96-picture-crop.md)、[#89 固定包整张 PNG 真模样例](2026-12-21-89-installed-vision.md) 及 Q37/Q38/Q53。与 #27 实体可选验收相隔离。
 - 不改业务源码、默认设置、成品包、账号或用户文件。只用合成 JPEG、临时 SQLite、隐藏 Tk 与本次自建的 127.0.0.1 临时回环端口。
 
 ## 改动与决定

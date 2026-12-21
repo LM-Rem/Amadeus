@@ -6,7 +6,7 @@ from time import monotonic
 
 from .core import Chat, Refused, cli_store
 from .providers import Mock
-from .local import BilingualReplyRejected, Ollama
+from .local import BilingualReplyRejected, GEMMA, Ollama
 from .speech import Transcriber
 from .extraction import event_parts
 from .capture import DecoderWarmup, recognize
@@ -32,6 +32,7 @@ ASR_DISABLED = "此试用未启用本机转写，可以直接键入。"
 class Session:
     def __init__(self, path, provider, *, motion=False, persona=CARDS[0], idle_index=False, asr_root=SOURCE_ASR):
         self.path, self.provider = path, provider
+        self.model_trace = getattr(provider, "model_trace", None)
         self.persona = persona
         self.motion = motion
         self.idle_index = idle_index
@@ -54,11 +55,13 @@ class Session:
         if self.asr_enabled:
             self.capture_warmup.start()
 
-    def request(self, action, value=None, *, prepare_voice=None):
+    def request(self, action, value=None, *, prepare_voice=None, avatar_expression=False):
         if self.link and action in ("private", "exit", "erase", "forget"):
             self.link.suspend(revoke_pocket=action in ("private","exit"))
         stop = Event()
-        self.commands.put((action, value, stop, prepare_voice))
+        if action == "send" and self.model_trace is not None and self.link is None:
+            self.model_trace.arm(stop)
+        self.commands.put((action, value, stop, prepare_voice, avatar_expression is True))
         return stop
 
     def _run(self):
@@ -106,7 +109,7 @@ class Session:
                 except (sqlite3.Error,ValueError):
                     failed = True
                     self.events.put(("index_progress",("failed",0)))
-            action, value, stop, prepare_voice = self.commands.get()
+            action, value, stop, prepare_voice, avatar_expression = self.commands.get()
             # Foreground projections/copy checks must not reset conversation
             # focus, operate the speaker, or emit the normal command-ready event.
             if action in ("work_surface", "work_copy_check"):
@@ -168,15 +171,23 @@ class Session:
             desktop_done = False if action == "send" else None
             try:
                 if action == "send":
+                    if self.model_trace is not None and (chat.private is not None or self.link is not None):
+                        self.model_trace.clear()
                     def display(piece):
                         if stop.is_set():
                             raise KeyboardInterrupt()
                         self.events.put(("line", piece))
                     if not stop.is_set():
                         options = {"prepare_voice":prepare_voice} if prepare_voice is not None and chat.private is None else {}
+                        hints = []
+                        if (avatar_expression and not options and self.link is None and chat.private is None
+                                and isinstance(chat.provider, Ollama) and chat.provider.model == GEMMA):
+                            options["receive_expression"] = hints.append
                         state = chat.send(value, display, cancelled=stop, **options)
                         desktop_done = (state == "done" and chat.private is None
                                         and chat.recollection is None and not stop.is_set())
+                        if desktop_done and hints:
+                            self.events.put(("avatar_expression", (stop, hints[0])))
                         if self.notify_speech_complete and desktop_done:
                             self.events.put(("speech_complete", None))
                             if chat.completed_turn_id and chat.provider.name in ("mock", "ollama"):
@@ -483,6 +494,8 @@ class Session:
             except Exception:
                 self.events.put(("error", "操作失败，请检查本地文件、模型或依赖。"))
             finally:
+                if action == "send" and self.model_trace is not None:
+                    self.model_trace.finish(stop)
                 if self.link and action in ("send", "picture", "private", "erase", "forget", "correct", "mute", "maintenance"):
                     self.link.publish(chat, desktop_done=desktop_done)
                     if action in ("private", "erase", "forget") and chat.private is None:

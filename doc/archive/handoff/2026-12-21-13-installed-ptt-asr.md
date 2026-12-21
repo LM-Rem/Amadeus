@@ -4,7 +4,7 @@
 
 ## 任务与基线
 
-- Dot 原生子代理；feat/plan-history@1832260，暂存为空，保留先前并行改动及 PortraitLab。承接 [#22 固定 .117](2026-12-21-22-windows-setup-preview.md)、[#17 实装设置](2026-12-21-17-installed-setup-live.md)、[#16 联机语音](2026-12-21-16-usb-link-repair.md)、[#70 无物理设备对话](2026-12-21-70-desktop-lifecycle.md) 和 [按住说话要求](../../P1使用手册.md)。源工程已有真实离线转写夹具，不等于已安装版有 ASR。
+- Dot 原生子代理；feat/plan-history@1832260，暂存为空，保留先前并行改动。承接 [#22 固定 .117](2026-12-21-22-windows-setup-preview.md)、[#17 实装设置](2026-12-21-17-installed-setup-live.md)、[#16 联机语音](2026-12-21-16-usb-link-repair.md)、[#70 无物理设备对话](2026-12-21-70-desktop-lifecycle.md) 和 [按住说话要求](../../P1使用手册.md)。源工程已有真实离线转写夹具，不等于已安装版有 ASR。
 - 固定内包只有 `capture.py`、`speech.py` 等代码，没有 SenseVoice 素材。发行说明也明确便携素材这一入口仅接 Live2D/F1，不接独立 ASR。[本机素材说明](../../Windows-preview-release.md)与已安装窗口仍显示「按住说话」之间存在可用性缺口。
 
 ## 改动与决定

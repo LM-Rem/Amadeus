@@ -4,7 +4,7 @@
 
 ## 任务与基线
 
-- 原生子代理，feat/plan-history，HEAD 1832260。承接 [#59 失败后手动重试](2026-12-21-59-local-retry.md)、[#70 真实源码链](2026-12-21-70-desktop-lifecycle.md)、[#81 固定安装验证](2026-12-21-81-installed-desktop-live.md) 和 [冻结 .115](2026-12-21-95-windows-privacy-preview.md)。已有工作原样保留，不动默认入口或 PortraitLab。
+- 原生子代理，feat/plan-history，HEAD 1832260。承接 [#59 失败后手动重试](2026-12-21-59-local-retry.md)、[#70 真实源码链](2026-12-21-70-desktop-lifecycle.md)、[#81 固定安装验证](2026-12-21-81-installed-desktop-live.md) 和 [冻结 .115](2026-12-21-95-windows-privacy-preview.md)。已有工作原样保留，不动默认入口。
 - 目标是把窗口初始化成功与本机模型就绪分开。此前普通 Live2D 启动问题仅写到聊天栏，异步历史到达后会清掉这条说明、窗口仍显示一般性“就绪”。不把已安装、已登记、已驻留和能答复混为一谈。
 
 ## 改动与决定

@@ -72,8 +72,16 @@ class AvatarTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         old = (root/"Amadeus-Gemma.cmd").read_text("ascii")
         new = (root/"Amadeus-Live2D.cmd").read_text("ascii")
-        self.assertEqual(new, old.replace("--model gemma4:12b-it-q4_K_M",
-                          "--model gemma4:12b-it-q4_K_M --live2d --voice F1"))
+        branch_header = 'if /i "%~1"=="/legacy" goto legacy\n'
+        auto, legacy = new.split("\ngoto done\n:legacy\n")
+        legacy, done = legacy.split("\n:done\n")
+        baseline, old_done = old.split("\nif errorlevel 1 pause\n")
+        prefix, command_template = baseline.split('cd /d "%~dp0" || exit /b 1\n')
+        for chunk, selector in ((auto.split(branch_header)[1], "auto"), (legacy, "legacy")):
+            self.assertEqual(chunk, command_template.replace("--model gemma4:12b-it-q4_K_M",
+                             f"--model gemma4:12b-it-q4_K_M --live2d --voice F1 --avatar-model {selector}"))
+        self.assertEqual(done, "if errorlevel 1 pause\n" + old_done)
+        self.assertTrue(new.startswith(prefix + 'cd /d "%~dp0" || exit /b 1\n' + branch_header))
         args = command("browser.exe", "fixture/profile", self.host.url)
         self.assertIn("--user-data-dir=fixture/profile", args)
         self.assertIn("--disable-extensions", args)
