@@ -6,6 +6,96 @@
 
 |记录|分支|执行方|范围|
 |---|---|---|---|
+|[2026-12-22 · 新语音与整轮朗读接入](2026-12-22-101-successor-current-reading.md)|feat/plan-history|Dot 子代理|进行中：单段/整轮真实替身与AMS2|
+|[2026-12-22 · 新版同窗角色独立复验](2026-12-22-102-daily99-browser-acceptance.md)|feat/plan-history|Dot 子代理|进行中：真实隔离 Edge 与本机角色|
+|[2026-12-22 · 交接序号扩展](2026-12-22-103-handoff-sequence.md)|feat/plan-history|Dot|已完成：序号自然超过99，不改其他门禁|
+|[2026-12-22 · 新账本恢复边界审查](2026-12-22-100-successor-restore-review.md)|feat/plan-history|Dot 子代理|进行中：独立锚与五库核查|
+|[2026-12-22 · 下一代日用唯一候选](2026-12-22-99-successor-daily-candidate.md)|feat/plan-history|Dot 子代理|进行中：同页面与冻结打包|
+|[2026-12-22 · 新文字计量接入](2026-12-22-98-successor-text-admission.md)|feat/plan-history|Dot 子代理|已完成：新文字同页及用量，Win/WSL23/23|
+|[2026-12-22 · 替代模型共享预算账本](2026-12-22-97-successor-budget.md)|feat/plan-history|Dot 子代理|已完成：新库/旧库原子结转，双平台13/13|
+|[2026-12-22 · 新 TTS 回环适配](2026-12-22-96-successor-voice-loopback.md)|feat/plan-history|Dot 子代理|已完成：真实回环TLS、共享账本，双平台27/27|
+|[2026-12-22 · 本轮连贯朗读实现](2026-12-22-95-turn-reading.md)|feat/plan-history|Dot 子代理|已完成：真 Edge 连贯朗读/取消，WSL13/13|
+|[2026-12-22 · 替代模型计费迁移](2026-12-22-94-successor-token-pricing.md)|feat/plan-history|Dot 子代理|已完成：新原价与 token 计量，双平台6/6|
+|[2026-12-22 · 新 TTS 独立适配](2026-12-22-93-qwen-audio31-fixture.md)|feat/plan-history|Dot 子代理|已完成：新版SSE与token计量，双平台19/19|
+|[2026-12-22 · 新文字模型独立适配](2026-12-22-92-qwen38-text-compat.md)|feat/plan-history|Dot 子代理|已完成：新版文字TLS与计量，双平台11/11|
+|[2026-12-22 · 本轮连贯朗读方案](2026-12-22-91-turn-playback-plan.md)|feat/plan-history|Dot 子代理|已完成：独立队列7/7，不改日用页面|
+|[2026-12-22 · 云端日语音色选型](2026-12-22-90-voice-choice.md)|feat/plan-history|Dot 子代理|已完成：官方音色/许可与替代模型研究|
+|[2026-12-22 · 语音同次真实计量门禁](2026-12-22-89-metered-speech.md)|feat/plan-history|Dot 子代理|已完成：同次 SSE 末帧计量，Windows25/WSL23|
+|[2026-12-22 · 日用费用账本检查点](2026-12-22-88-daily-cost-floor.md)|feat/plan-history|Dot 子代理|已完成：五库停机备份/拒绝旧状态，WSL5/5|
+|[2026-12-22 · 实际日用软预算与核账](2026-12-22-87-daily-soft-budget.md)|feat/plan-history|Dot 子代理|已完成：1/5/10 元软预算离线方案，双平台10/10|
+|[2026-12-22 · 日用页面本地 Live2D](2026-12-22-86-daily-local-avatar.md)|feat/plan-history|Dot 子代理|已完成：本机33件指纹、真 Edge 口型与断线复用|
+|[2026-12-22 · 日用提供商配置](2026-12-22-85-daily-provider-profile.md)|feat/plan-history|Dot 子代理|已完成：同部署候选、WSL7/7，未上云|
+|[2026-12-22 · 日用语音接入](2026-12-22-84-daily-speech-gate.md)|feat/plan-history|Dot 子代理|已完成：真实适配器离线替身 + Edge，WSL 19/19|
+|[2026-12-22 · 百炼语音修复槽单次真实复验](2026-12-22-83-dashscope-tts-shape-live.md)|feat/plan-history|Dot|已完成：真实 TTS 1.305s，126742 PCM 帧|
+|[2026-12-22 · API 保守费用预留](2026-12-22-82-offline-cost-reservation.md)|feat/plan-history|Dot 子代理|已完成：固定值保守预留、Windows/WSL 各 7/7|
+|[2026-12-22 · systemd 私有凭据 ACL 兼容](2026-12-22-81-systemd-private-credential-acl.md)|feat/plan-history|Dot 子代理|已完成：真实 WSL systemd、5/5；现场新槽通过|
+|[2026-12-22 · ECS79 日用候选真实主机回环验收](2026-12-22-80-ecs79-live-rehearsal.md)|feat/plan-history|Dot|已完成：真机模拟朗读、持久计次、备份及重启；停止|
+|[2026-12-22 · 云端日用服务发布候选](2026-12-22-79-daily-service-candidate.md)|feat/plan-history|Dot 子代理|已完成：同部署候选、WSL 3/3、未上云|
+|[2026-12-22 · 仅离线 TTS 诊断探针](2026-12-22-78-dashscope-tts-shape-probe.md)|feat/plan-history|Dot 子代理|已完成：新旧包同帧验证，WSL 16/16；未上传|
+|[2026-12-22 · 逐段当前答复语音授权](2026-12-22-76-current-speech-consent.md)|feat/plan-history|Dot 子代理|已完成：逐段确认、真 Edge 与 WSL 7/7；不启用真实语音|
+|[2026-12-22 · 统一网页窄屏导航](2026-12-22-77-studio-mobile-navigation.md)|feat/plan-history|Dot 子代理|已完成：真实窄屏 Edge 快捷定位及 4 项回归|
+|[2026-12-22 · 百炼 SSE 官方样本与形态修复](2026-12-22-75-dashscope-sse-shapes.md)|feat/plan-history|Dot 子代理|已完成：官方三帧复现并修复；WSL 29/29|
+|[2026-12-22 · 百炼语音单次真实复验](2026-12-22-74-dashscope-tts-live-recheck.md)|feat/plan-history|Dot|已完成：单次复验 HTTP200，LOCAL_SSE_SHAPE；不再请求|
+|[2026-12-22 · 真实文字服务安全配置门禁](2026-12-22-73-provider-service-gate.md)|feat/plan-history|Dot 子代理|已完成：独立回环配置、同意门禁和持久计次|
+|[2026-12-22 · 仅语音单次复验候选](2026-12-22-72-dashscope-tts-only-probe.md)|feat/plan-history|Dot 子代理|已完成：单次便携语音复验包，WSL10/10|
+|[2026-12-22 · 百炼语音首验解析诊断](2026-12-22-71-dashscope-tts-diagnosis.md)|feat/plan-history|Dot 子代理|已完成：复现三类官方合法SSE，Windows 25通过/WSL27通过|
+|[2026-12-22 · 百炼专用 Key 与费用准备](2026-12-22-70-bailian-console-preparation.md)|feat/plan-history|Dot|已完成：文字成功；语音供应商200但客户端失败，转诊断|
+|[2026-12-22 · 百炼文字/语音单次首验](2026-12-22-69-dashscope-first-probe.md)|feat/plan-history|Dot 子代理|已完成：单次合成探针及凭据门禁，WSL 8/8|
+|[2026-12-22 · 统一网页语音输入](2026-12-22-68-unified-experience-mic.md)|feat/plan-history|Dot 子代理|已完成：真实同场14项与4项回归|
+|[2026-12-22 · 统一网页角色模块](2026-12-22-67-local-experience-avatar.md)|feat/plan-history|Dot 子代理|已完成：真实 Edge Core 角色与撤权|
+|[2026-12-22 · 统一网页体验](2026-12-22-66-browser-studio.md)|feat/plan-history|Dot 子代理|已完成：统一网页同场闭环与双平台专项|
+|[2026-12-22 · 云语音截止边界复验](2026-12-22-65-cloud-tts-timeout.md)|feat/plan-history|Dot 子代理|已完成：测试时序修复，双平台17/17|
+|[2026-12-22 · 云文字截止边界复验](2026-12-22-64-cloud-text-deadline-test.md)|feat/plan-history|Dot 子代理|已完成：测试时序修复，双平台18/18|
+|[2026-12-22 · ECS60 统一云节点真机演练](2026-12-22-63-ecs60-live-rehearsal.md)|feat/plan-history|Dot|已完成：独立 ECS TLS、复启、持久计次与最新备份|
+|[2026-12-22 · Web 麦克风草稿](2026-12-22-62-web-mic-draft.md)|feat/plan-history|Dot 子代理|已完成：虚拟设备真实录音、SenseVoice 本机转写|
+|[2026-12-22 · 登录后本机 Live2D 试验](2026-12-22-61-loopback-avatar-viewer.md)|feat/plan-history|Dot 子代理|已完成：真实 Edge 角色、口型、表情与撤权|
+|[2026-12-22 · 统一 ECS 常驻服务候选](2026-12-22-60-unified-ecs-service.md)|feat/plan-history|Dot 子代理|已完成：WSL 3/3，固定运维包及代码回滚|
+|[2026-12-22 · Live2D 私人素材投放预检](2026-12-22-59-avatar-delivery-preflight.md)|feat/plan-history|Dot 子代理|已完成：30件本机素材摘要、Windows 6通过1跳过/WSL 7通过|
+|[2026-12-22 · 百炼文字模型配置](2026-12-22-58-dashscope-text-profile.md)|feat/plan-history|Dot 子代理|已完成：百炼 Flash/Plus 双语候选、角色模型暂不启用|
+|[2026-12-22 · 浏览器来源核对](2026-12-22-57-web-memory-browser.md)|feat/plan-history|Dot 子代理|已完成：本机可见来源核对、断网及撤回清屏|
+|[2026-12-22 · 统一候选打包](2026-12-22-56-unified-package.md)|feat/plan-history|Dot 子代理|已完成：统一运行包及便携验收包，Win/WSL 各12项|
+|[2026-12-22 · Web 可信记忆上下文](2026-12-22-55-web-memory-context.md)|feat/plan-history|Dot 子代理|已完成：本机检索、来源与撤回，Windows/WSL 各 6 项|
+|[2026-12-22 · 云模型持久请求限额](2026-12-22-54-cloud-request-budget.md)|feat/plan-history|Dot 子代理|已完成：同机跨进程限制、Windows/WSL 各 9 项|
+|[2026-12-22 · 浏览器可见对话查找](2026-12-22-53-browser-conversation-find.md)|feat/plan-history|Dot 子代理|已完成：真实 Edge 原文查找、窄屏与旧入口回归|
+|[2026-12-22 · 日语 TTS 供应商预检](2026-12-22-52-dashscope-tts-preflight.md)|feat/plan-history|Dot 子代理|已完成：百炼日语 TTS 协议、16 项专项测试|
+|[2026-12-22 · 公网 HTTPS 边缘安全门禁](2026-12-22-51-https-edge-gate.md)|feat/plan-history|Dot 子代理|已完成：真实 Nginx 双 TLS 回环及授权门禁|
+|[2026-12-22 · 统一 Web 浏览器业务](2026-12-22-50-unified-web.md)|feat/plan-history|Dot 子代理|已完成：同库、语音接续和持久预算；Win 28 / WSL 4|
+|[2026-12-22 · 公网 HTTPS 上线前开发统筹](2026-12-22-49-public-web-coordination.md)|feat/plan-history|Dot|已完成：统一候选、HTTPS、预算、记忆、语音与角色|
+|[2026-12-22 · 独立 ECS 常驻服务实测](2026-12-22-48-ecs-service-live-rehearsal.md)|feat/plan-history|Dot|已完成：真实非 root 服务启动、重启、停机备份|
+|[2026-12-22 · 私域浏览器业务链](2026-12-22-47-private-browser-chain.md)|feat/plan-history|Dot 子代理|同库浏览器操作、双节点 mTLS 与撤回|
+|[2026-12-22 · 独立云私域接入方案](2026-12-22-46-private-access-plan.md)|feat/plan-history|Dot 子代理|只读方案与授权边界|
+|[2026-12-22 · 独立 ECS 常驻服务演练](2026-12-22-45-ecs-service-rehearsal.md)|feat/plan-history|Dot 子代理|受限服务、备份与回滚|
+|[2026-12-22 · 云端 TTS API 适配器](2026-12-22-44-cloud-tts-api.md)|feat/plan-history|Dot 子代理|显式配置、限次与合成验证|
+|[2026-12-22 · 云端文字 API 适配器](2026-12-22-43-cloud-text-api.md)|feat/plan-history|Dot 子代理|显式配置、限次与合成验证|
+|[2026-12-22 · 独立 ECS 运维与 API 接入准备](2026-12-22-42-ecs-api-coordination.md)|feat/plan-history|Dot|真实 systemd 回环与四路 API/运维准备|
+|[2026-12-22 · 独立 ECS 合成回环首验](2026-12-22-41-ecs-loopback.md)|feat/plan-history|Dot|已完成：独立云主机合成回环与复启持久化|
+|[2026-12-22 · 私域连接联测](2026-12-22-40-private-pair-validation.md)|feat/plan-history|Dot 子代理|合成双节点、撤回与授权分离|
+|[2026-12-22 · 私域主机只读预检](2026-12-22-39-private-host-preflight.md)|feat/plan-history|Dot 子代理|候选包、证书和回环边界|
+|[2026-12-22 · 节点双向 TLS](2026-12-22-37-private-tls.md)|feat/plan-history|Dot 子代理|成对证书及回环认证|
+|[2026-12-22 · 隔离私域节点同步配对](2026-12-22-38-private-replica-pair.md)|feat/plan-history|Dot 子代理|已完成：合成库双进程同步与回环隔离|
+|[2026-12-22 · 私域连接本机预验](2026-12-22-36-private-pair-coordination.md)|feat/plan-history|Dot|已完成：双向 TLS、同步与同机回环验收|
+|[2026-12-22 · 手机同 Wi-Fi HTTPS 实机](2026-12-22-35-phone-wifi-https.md)|feat/plan-history|Dot|已完成：手机登录、改期与复启保留|
+|[2026-12-22 · 独立主机候选打包](2026-12-22-31-web-host-package.md)|feat/plan-history|Dot 子代理|可复现白名单 ZIP 与 WSL 预验|
+|[2026-12-22 · 独立主机 Web 候选运行入口](2026-12-22-32-web-host-runtime.md)|feat/plan-history|Dot 子代理|已完成：独立回环 TLS、浏览器白名单、合成流程|
+|[2026-12-22 · 独立主机候选空目录验收](2026-12-22-34-web-host-integration.md)|feat/plan-history|Dot 子代理|已完成：同一候选包 Windows 与同机 WSL 空目录验证|
+|[2026-12-22 · Web 双文件恢复门禁](2026-12-22-33-web-restore-gate.md)|feat/plan-history|Dot 子代理|已完成：独立检查点拒绝主库侧车同回滚|
+|[2026-12-22 · 第五阶段独立主机预验](2026-12-22-30-web-host-coordination.md)|feat/plan-history|Dot|已完成：候选包与同机预验；实体待验|
+|[2026-12-22 · 真实 Gemma 与 F1 网页试播](2026-12-22-29-real-web-voice.md)|feat/plan-history|Dot|已完成：本机真实 Gemma/F1、字幕口型与 Esc|
+|[2026-12-22 · 浏览器接续状态机](2026-12-22-25-web-handoff-state.md)|feat/plan-history|Dot 子代理|停播许可、确认水位与领取|
+|[2026-12-22 · W7 接续与实机准备](2026-12-22-28-web-handoff-integration.md)|feat/plan-history|Dot 子代理|已完成：双会话接续门禁、第五阶段验收准备|
+|[2026-12-22 · Web 语音接续 API](2026-12-22-26-web-handoff-http.md)|feat/plan-history|Dot 子代理|已完成：停播确认与连续水位|
+|[2026-12-22 · 浏览器显式接续与双会话验证](2026-12-22-27-web-handoff-ui.md)|feat/plan-history|Dot 子代理|已完成：两个独立 Edge 会话、停播回执、连贯接续|
+|[2026-12-22 · 浏览器同节点接续预验](2026-12-22-24-web-handoff-coordination.md)|feat/plan-history|Dot|已完成：同节点接续本机预验|
+|[2026-12-22 · 浏览器逐段语音合成](2026-12-22-20-web-voice-synth.md)|feat/plan-history|Dot 子代理|已完成：双语句组、F1 与有界音频|
+|[2026-12-22 · Web 双端语音验收](2026-12-22-23-web-voice-integration.md)|feat/plan-history|Dot 子代理|已完成：电脑选模与云语音、分段、取消、独立 PC|
+|[2026-12-22 · 浏览器语音字幕与可选角色](2026-12-22-22-web-voice-ui.md)|feat/plan-history|Dot 子代理|已完成：真实浏览器排空、字幕、硬停止与同源口型|
+|[2026-12-22 · Web 语音播放服务](2026-12-22-21-web-voice-service.md)|feat/plan-history|Dot 子代理|已完成：当前可见答复、独占播放票和分段确认|
+|[2026-12-22 · 第四阶段浏览器语音与角色](2026-12-22-19-web-voice-coordination.md)|feat/plan-history|Dot|已完成：分段合成、播放票与隔离 Live2D|
+|[2026-12-22 · 电脑模型与出站工作线程](2026-12-22-15-pc-compute.md)|feat/plan-history|Dot 子代理|注册、心跳、调度和本机 Ollama 适配|
+|[2026-12-22 · 电脑独立 HTTPS 服务](2026-12-22-17-pc-lan.md)|feat/plan-history|Dot 子代理|已完成：独立 HTTPS、断云模型与副本重连验证|
+|[2026-12-22 · 浏览器电脑算力控制与验收](2026-12-22-18-pc-compute-ui.md)|feat/plan-history|Dot 子代理|已完成：浏览器显式选择、取消、断线与独立电脑文字验收|
+|[2026-12-22 · Web 算力路由与事务](2026-12-22-16-web-compute-routing.md)|feat/plan-history|Dot 子代理|已完成：显式模型、完成回执与连接节点写入|
+|[2026-12-22 · 第三阶段电脑算力与独立服务](2026-12-22-14-pc-compute-coordination.md)|feat/plan-history|Dot|已完成：第三阶段 W2/W4 文字本机预验|
 |[2026-12-22 · W5–W6 双节点事件存储与合并](2026-12-22-10-replica-store.md)|feat/plan-history|Dot 子代理|已完成：持久事件、冲突、删除与重建|
 |[2026-12-22 · 双节点回环传输与服务](2026-12-22-11-replica-service.md)|feat/plan-history|Dot 子代理|节点认证、出站传输和持久回执|
 |[2026-12-22 · W5–W6 双节点浏览器](2026-12-22-12-replica-ui.md)|feat/plan-history|Dot 子代理|已完成：双节点界面、冲突和撤权浏览器验收|
@@ -28,7 +118,7 @@
 
 ## 开工
 
-核对分支、HEAD、暂存、未暂存和未跟踪文件，保留原改动。按[模板](TEMPLATE.md)新建 YYYY-MM-DD-NN-topic.md，使用本机日期、两位序号和小写英文短横线主题。登记为“进行中”，链接前序记录。无写入权限时将交接内容交给主代理登记。
+核对分支、HEAD、暂存、未暂存和未跟踪文件，保留原改动。按[模板](TEMPLATE.md)新建 YYYY-MM-DD-NN-topic.md，使用本机日期、至少两位序号（超过99自然扩展）和小写英文短横线主题。登记为“进行中”，链接前序记录。无写入权限时将交接内容交给主代理登记。
 
 ## 进行与收尾
 

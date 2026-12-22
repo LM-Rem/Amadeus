@@ -1,0 +1,5 @@
+# INACTIVE. Same static UID, network hardening, 3 base credentials, state and fixed loopback listener as #79.
+# Reviewed operator may install only for the original amadeus-daily79.service, after the #88 checkpoint.
+[Service]
+ExecStart=
+ExecStart=/usr/bin/python3 -I -S -B /opt/amadeus-daily79/service88.py serve

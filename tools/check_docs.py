@@ -49,7 +49,7 @@ for name, count in Counter(p.name for p in records).items():
     if count > 1:
         errors.append(f"当前与归档交接重名：{name}")
 for record in records:
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.md", record.name):
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}-(?:\d{2}|[1-9]\d{2,})-[a-z0-9]+(?:-[a-z0-9]+)*\.md", record.name):
         errors.append(f"交接文件名不合规范：{record.name}")
     body = record.read_text(encoding="utf-8-sig")
     states = re.findall(r"^状态：(.+)$", body, re.M)

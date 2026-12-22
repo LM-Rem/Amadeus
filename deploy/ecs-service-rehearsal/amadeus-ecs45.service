@@ -1,0 +1,38 @@
+[Unit]
+Description=Amadeus ECS45 synthetic rehearsal (HTTPS loopback only)
+After=local-fs.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=exec
+DynamicUser=yes
+StateDirectory=amadeus-ecs45
+StateDirectoryMode=0700
+WorkingDirectory=/opt/amadeus-ecs45/frozen
+UMask=0077
+LoadCredential=password:/etc/amadeus-ecs45/password
+LoadCredential=cert.pem:/etc/amadeus-ecs45/cert.pem
+LoadCredential=key.pem:/etc/amadeus-ecs45/key.pem
+ExecStart=/usr/bin/python3 -I -B -X utf8 /opt/amadeus-ecs45/service.py
+Restart=no
+TimeoutStopSec=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+MemoryMax=256M
+CPUQuota=100%
+TasksMax=48
+LimitCORE=0
+# No Install section: manual start; never enabled at boot by this rehearsal.

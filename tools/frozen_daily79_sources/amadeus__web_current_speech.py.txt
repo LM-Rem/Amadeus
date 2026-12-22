@@ -1,0 +1,264 @@
+"""Explicit per-current-answer, per-Japanese-segment consent. No provider TTS or cloud flags in this entry."""
+import argparse
+import contextlib
+from dataclasses import dataclass, field
+import hmac
+import os
+from pathlib import Path
+import secrets
+import sqlite3
+from threading import Event, Lock
+import time
+from uuid import NAMESPACE_URL, uuid5
+
+from . import web, web_provider_service as base, web_unified as unified, web_voice
+from .web_cloud_budget import RequestBudget
+from .web_store import _uuid, _text
+
+ROOT = web._ROOT.parent / "current76"
+PAGES = {"/current76": ("current.html", "text/html"), "/current76.js": ("current.js", "text/javascript")}
+API = "/api/current76/"
+ACTIONS = ("new", "show", "speak", "stop")
+TTL = 180
+CONSENT = "send-reviewed-japanese-segment-once"
+
+
+@dataclass(repr=False)
+class Turn:
+    owner: str
+    op: str
+    deadline: float
+    key: str = field(default_factory=lambda: secrets.token_urlsafe(24))
+    spent: set = field(default_factory=set)
+    parts: tuple = ()
+    cancel: Event = field(default_factory=Event)
+
+
+class Current:
+    def __init__(self, server, budget, speech, mode):
+        self.server, self.budget, self.speech, self.mode = server, budget, speech, mode
+        self.by_owner, self.slot = {}, Lock()
+
+    def drop(self, owner):
+        t = self.by_owner.pop(owner, None)
+        if t:
+            t.cancel.set()
+            running = self.server.compute.turns.get(t.op)
+            if running and running.owner == owner and running.status in ("running", "queued"):
+                self.server.compute.cancel(running)
+
+    def sweep(self):
+        alive = {s.id for s in self.server.sessions.values()}
+        for owner, t in list(self.by_owner.items()):
+            if owner not in alive or time.monotonic() >= t.deadline:
+                self.drop(owner)
+
+    def new(self, owner, data):
+        if set(data) != {"op_id","text","confirm_current_text"} or data["confirm_current_text"] is not True:
+            raise web._Problem(400,"invalid_payload")
+        op, words = _uuid(data["op_id"], "invalid_op_id"), _text(data["text"], 2000, "text")
+        model = "qwen-flash" if self.server.provider_enabled else "fixture-b"
+        # Reject persisted IDs and all already running/seen jobs. A previous reply must not become
+        # 'current' after refresh/restart; a second request must not duplicate paid generation.
+        try:
+            old = self.server.store.compute_committed(op, self.server.store.compute_key(model, words))
+        except (ValueError, FileExistsError):
+            raise web._Problem(409,"previous_turn") from None
+        if old or op in self.server.compute.turns:
+            raise web._Problem(409,"previous_turn")
+        self.drop(owner)
+        self.server.compute.command("compute/start", {"op_id":op, "text":words, "model":model},owner)
+        t = self.by_owner[owner] = Turn(owner, op, time.monotonic()+TTL)
+        return {"turn":t.key}
+
+    def get(self, owner, key):
+        self.sweep()
+        t = self.by_owner.get(owner)
+        if not t or type(key) is not str or key != t.key:
+            raise web._Problem(404,"not_current")
+        return t
+
+    def source(self, t):
+        mid = str(uuid5(NAMESPACE_URL,"amadeus:w6:"+t.op+":assistant"))
+        messages = self.server.replica.state()["messages"]
+        if not messages or messages[-1]["id"] != mid or messages[-1]["role"] != "assistant":
+            self.drop(t.owner)
+            raise web._Problem(409,"not_current")
+        parts = web_voice.prepare(messages[-1]["text"])
+        if t.parts and parts != t.parts:
+            self.drop(t.owner)
+            raise web._Problem(409,"not_current")
+        return parts
+
+    def show(self, t):
+        status = self.server.compute.command("compute/status", {"op_id":t.op},t.owner)["status"]
+        if status != "done":
+            if status not in ("queued","running"): self.drop(t.owner)
+            return {"status":status}
+        t.parts = self.source(t)
+        return {"status":"done","mode":self.mode,"parts":[{"ja":p.ja,"zh":p.zh,"used":i in t.spent}
+                                                        for i,p in enumerate(t.parts)]}
+
+    def take(self,t,index):
+        if type(index) is not int or not 0<=index<len(t.parts) or index in t.spent:
+            raise web._Problem(409,"segment_not_available")
+        self.source(t)
+        if not self.slot.acquire(False):
+            raise web._Problem(429,"voice_busy")
+        try:
+            t.spent.add(index)  # fail closed even on unknown local budget/storage errors
+            self.budget.reserve("tts")
+            return t.parts[index].ja
+        except BaseException:
+            self.slot.release()
+            raise
+
+
+class _Handler(base._Handler):
+    def _headers_ok(self):
+        if self.path not in PAGES and self.path not in {API+x for x in ACTIONS}:
+            return super()._headers_ok()
+        web._Handler._headers_ok(self)
+        if (self.client_address[0]!="127.0.0.1" or self.server.server_address[0]!="127.0.0.1" or
+                any(k.lower()=="forwarded" or k.lower().startswith("x-forwarded-") for k in self.headers)):
+            raise web._Problem(403,"direct_loopback_required")
+        if self.command=="GET" and self.path in PAGES: return
+        if self.command=="POST" and self.path.startswith(API):
+            if self.headers.get_all("Origin",[]) != [self.server.origin]:
+                raise web._Problem(403,"invalid_origin")
+            return
+        raise web._Problem(404,"not_found")
+
+    def _get(self):
+        if self.path=="/":
+            html=(web._ROOT/"index.html").read_bytes()
+            mark=b'<form id="chat-form"'
+            if html.count(mark)!=1: raise web._Problem(500,"static_unavailable")
+            link='<p class="memory-jump"><a id="current76-open" href="/current76">当前回答 · 逐段确认朗读</a><small>先看日语原文，不自动生成声音</small></p>'
+            if self.server.provider_enabled:
+                link += '<p class="memory-jump"><a href="/provider73">只发送本次文字给北京百炼</a></p>'
+            return self._reply(200,html.replace(mark,link.encode()+mark),"text/html; charset=utf-8")
+        if self.path not in PAGES: return super()._get()
+        with self.server.gate:
+            self.server.prune(time.monotonic())
+            self._session()
+        name,kind=PAGES[self.path]
+        raw=(ROOT/name).read_bytes()
+        if self.path=="/current76":
+            raw=raw.replace(b"__TEXT_ROUTE__",("北京百炼：仅提交本次输入，可能计费" if self.server.provider_enabled else "离线模拟：不会发送给供应商").encode())
+        self._reply(200,raw,kind+"; charset=utf-8")
+
+    def _owner(self):
+        self.server.prune(time.monotonic())
+        _,s=self._session()
+        fields=self.headers.get_all("X-CSRF-Token",[])
+        if len(fields)!=1 or not web._TOKEN.fullmatch(fields[0]) or not hmac.compare_digest(fields[0],s.csrf):
+            raise web._Problem(403,"invalid_csrf")
+        return s.id
+
+    def _post(self):
+        c=self.server.current76
+        if not self.path.startswith(API):
+            # Starting another turn via the ordinary page retires this session's grant.
+            if self.path in ("/api/compute/start","/api/chat"):
+                with self.server.gate:
+                    c.drop(self._owner())
+            try: return super()._post()
+            finally:
+                with self.server.gate: c.sweep()
+        with self.server.gate: owner=self._owner()
+        data=self._body(limit=16384)
+        act=self.path[len(API):]
+        with self.server.gate:
+            if self._owner()!=owner: raise web._Problem(401,"unauthorized")
+            try:
+                if act=="new": reply=c.new(owner,data)
+                elif act=="stop" and set(data)=={"op_id"}:
+                    pending=c.by_owner.get(owner)
+                    if pending and pending.op==_uuid(data["op_id"],"invalid_op_id"): c.drop(owner)
+                    reply={"stopped":True}
+                else:
+                    t=c.get(owner,data.get("turn"))
+                    if act=="speak":
+                        if set(data)!={"turn","index","consent"} or data.get("consent")!=CONSENT:
+                            raise web._Problem(403,"segment_consent_required")
+                        words=c.take(t,data["index"])
+                    elif set(data)!={"turn"}: raise web._Problem(400,"invalid_payload")
+                    elif act=="show": reply=c.show(t)
+                    else:
+                        c.drop(owner); reply={"stopped":True}
+            except (ValueError, sqlite3.Error):
+                raise web._Problem(409,"current_unavailable") from None
+        if act!="speak": return self._json(200,reply)
+        try:
+            if t.cancel.is_set(): raise web._Problem(409,"not_current")
+            wav=web_voice._checked_wav(c.speech.synthesize(words,t.cancel))
+            with self.server.gate:
+                if self._owner()!=owner or c.get(owner,t.key) is not t: raise web._Problem(409,"not_current")
+                c.source(t)
+            self._reply(200,wav,"audio/wav")
+        except (ValueError,RuntimeError,OSError):
+            raise web._Problem(409,"voice_unavailable") from None
+        finally: c.slot.release()
+
+
+@contextlib.contextmanager
+def mount(server,budget,*,speech_backend=None):
+    """Trusted-code seam only. A future provider requires separate release + fee approval;
+    its mode is always displayed as external. No browser/CLI can supply one."""
+    if (server.server_address[0]!="127.0.0.1" or not server.origin.startswith("https://127.0.0.1:")
+            or not isinstance(budget,RequestBudget) or server.memory_sources or server.sync_controls
+            or server.RequestHandlerClass is not base._Handler):
+        raise ValueError("isolated_profile_required")
+    original,actions=server.RequestHandlerClass,server.service_actions
+    backend=web_voice.MockVoiceBackend() if speech_backend is None else speech_backend
+    if not callable(getattr(backend,"synthesize",None)): raise ValueError("invalid_speech_backend")
+    c=server.current76=Current(server,budget,backend,"mock" if speech_backend is None else "external")
+    def tick():
+        actions()
+        with server.gate: c.sweep()
+    server.service_actions,server.RequestHandlerClass=tick,_Handler
+    try: yield server
+    finally:
+        with server.gate:
+            for owner in list(c.by_owner): c.drop(owner)
+        server.service_actions,server.RequestHandlerClass=actions,original
+
+
+class _FixtureStore(unified._UnifiedStore):
+    _application_id=0x414D5636  # AMV6, separate from AMF1/AMU1 etc.
+
+
+class _FixturePair(unified.UnifiedPair):
+    _store_type=_FixtureStore
+
+
+@contextlib.contextmanager
+def fixture(db,password,cert,key,ledger,*,port=0,speech_backend=None):
+    b=RequestBudget(ledger)
+    p=_FixturePair(db,"cloud")
+    try:
+        with unified.make_browser(p,password,cert,key,port,local_memory=False) as server:
+            server.RequestHandlerClass=base._Handler
+            server.cookie_name="__Host-amadeus_current76_"+str(server.server_port)
+            server.provider_enabled=False
+            with mount(server,b,speech_backend=speech_backend):
+                yield server
+    finally:p.stop()
+
+
+def main(argv=None):
+    p=argparse.ArgumentParser(description="仅本机 HTTPS、模拟文字与模拟语音；不检测或使用任何云凭据。")
+    for arg in ("db","cert","key","ledger"): p.add_argument("--"+arg,required=True)
+    p.add_argument("--port",type=int,default=0)
+    a=p.parse_args(argv)
+    try:
+        with fixture(a.db,os.environ.get("AMADEUS_CURRENT76_PASSWORD"),a.cert,a.key,a.ledger,port=a.port) as server:
+            print(server.origin+"/",flush=True)
+            try:server.serve_forever()
+            except KeyboardInterrupt:pass
+    except (OSError,ValueError,RuntimeError,sqlite3.Error):
+        p.exit(2,"候选未启动：需要独立口令、可信回环证书和预建的模拟次数账本。\n")
+
+
+if __name__=="__main__":main()

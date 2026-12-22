@@ -164,6 +164,7 @@ def _logical_next(ms, counter):
 
 
 class ReplicaStore:
+    _application_id = _APP_ID
     """One isolated replica per file, short SQLite transactions, no implicit peer I/O.
 
     Cursor validation and conflict checks are atomic. clock_ms injection is for
@@ -182,7 +183,7 @@ class ReplicaStore:
         with closing(self._open(create=True)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             app = db.execute("PRAGMA application_id").fetchone()[0]
-            if app == _APP_ID:
+            if app == self._application_id:
                 self._check(db)
             elif app or db.execute("PRAGMA user_version").fetchone()[0] or db.execute(
                     "SELECT 1 FROM sqlite_schema LIMIT 1").fetchone():
@@ -191,7 +192,7 @@ class ReplicaStore:
                 for sql in _TABLES:
                     db.execute(sql)
                 db.execute("INSERT INTO replica VALUES(1,?,?,0,0,0,0,0)", (str(uuid4()), node))
-                db.execute(f"PRAGMA application_id={_APP_ID}")
+                db.execute(f"PRAGMA application_id={self._application_id}")
                 db.execute(f"PRAGMA user_version={_SCHEMA}")
 
     def _open(self, *, create=False):
@@ -204,7 +205,7 @@ class ReplicaStore:
         return db
 
     def _check(self, db):
-        if db.execute("PRAGMA application_id").fetchone()[0] != _APP_ID:
+        if db.execute("PRAGMA application_id").fetchone()[0] != self._application_id:
             raise ValueError("not_replica_database")
         if db.execute("PRAGMA user_version").fetchone()[0] != _SCHEMA:
             raise ValueError("unsupported_replica_schema")
@@ -361,9 +362,37 @@ class ReplicaStore:
             self._admit(db, self._sample_clock()[1])
             return db.execute("SELECT COUNT(*) FROM events WHERE held=1").fetchone()[0]
 
+    @staticmethod
+    def compute_key(model, text):
+        # A local receipt binds the caller's selected model, not the sampled output.
+        # The exported event stays compatible with W5/W6 peers (ordinary text chat).
+        return _digest_json(["computed-chat-v1", {"model": model, "text": text}])
+
+    @staticmethod
+    def _compute_receipt(db, op_id):
+        if not db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='compute_receipts'").fetchone():
+            return None
+        row = db.execute("SELECT request_hash FROM compute_receipts WHERE op_id=?", (op_id,)).fetchone()
+        return row[0] if row else None
+
+    def compute_committed(self, op_id, request_hash):
+        with closing(self._open()) as db:
+            self._check(db)
+            row = db.execute("SELECT request_hash FROM operations WHERE op_id=?", (op_id,)).fetchone()
+            if row and self._compute_receipt(db, op_id) != request_hash:
+                raise FileExistsError("op_conflict")
+            return row is not None
+
     def apply(self, action, payload):
-        op_id, data, digest = _request(action, payload)
-        digest = digest.hex()
+        generated = None
+        if action == "_computed_chat":
+            # Internal-only: the browser cannot submit an answer, route or source record.
+            model, request, answer = payload
+            generated = _text(answer, 2000, "answer", multiline=True)
+            action, payload = "chat", request
+        op_id, data, wire_hash = _request(action, payload)
+        wire_hash = wire_hash.hex()
+        routing_key = self.compute_key(model, payload["text"]) if generated is not None else None
         with closing(self._open()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             self._check(db)
@@ -371,14 +400,15 @@ class ReplicaStore:
             self._admit(db, limit)
             receipt = db.execute("SELECT request_hash FROM operations WHERE op_id=?", (op_id,)).fetchone()
             if receipt is not None:
-                if receipt[0] != digest:
+                if receipt[0] != wire_hash or self._compute_receipt(db, op_id) != routing_key:
                     raise FileExistsError("op_conflict")
                 return self._snapshot(db)
             target = data.get("id", op_id)
             if action == "chat":
                 agenda = self._view(db)
                 revision = self._check(db)["revision"]
-                result = _calendar_answer(self._display_agenda(agenda), revision, data["text"])
+                result = ((generated, ()) if generated is not None else
+                          _calendar_answer(self._display_agenda(agenda), revision, data["text"]))
                 if result is None:
                     recent = [{"role": row["role"], "text": row["text"][:500]}
                               for row in self._messages(db, agenda)[-4:]]
@@ -395,7 +425,7 @@ class ReplicaStore:
                 if not versions:
                     raise KeyError("not_found")
                 if action == "agenda" and json.loads(versions[-1]["body"]) == body:
-                    db.execute("INSERT INTO operations VALUES(?,?)", (op_id, digest))
+                    db.execute("INSERT INTO operations VALUES(?,?)", (op_id, wire_hash))
                     return self._snapshot(db)
             meta = self._check(db)
             if now > limit:
@@ -408,9 +438,13 @@ class ReplicaStore:
                 modified, counter = _logical_next(meta["clock_ms"], meta["counter"])
             event = _event({"node": self.node, "seq": meta["head"] + 1, "op_id": op_id,
                             "action": action, "id": target, "modified_ms": modified, "counter": counter,
-                            "request_hash": digest, "body_hash": _digest_json(body),
+                            "request_hash": wire_hash, "body_hash": _digest_json(body),
                             "unstable": now > limit, "body": body}, self.node)
-            db.execute("INSERT INTO operations VALUES(?,?)", (op_id, digest))
+            db.execute("INSERT INTO operations VALUES(?,?)", (op_id, wire_hash))
+            if routing_key is not None:
+                # Additive and local-only; older W5 readers still verify the original wire hash.
+                db.execute("CREATE TABLE IF NOT EXISTS compute_receipts (op_id TEXT PRIMARY KEY, request_hash TEXT NOT NULL)")
+                db.execute("INSERT INTO compute_receipts VALUES(?,?)", (op_id, routing_key))
             self._insert(db, event, limit)
             db.execute("UPDATE replica SET head=? WHERE one=1", (event["seq"],))
             self._bump(db)

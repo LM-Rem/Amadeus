@@ -1,0 +1,38 @@
+[Unit]
+Description=Amadeus single-user private AMF1 service candidate
+After=local-fs.target
+
+[Service]
+Type=exec
+User=amadeus-d79
+Group=amadeus-d79
+StateDirectory=amadeus-daily79
+StateDirectoryMode=0700
+WorkingDirectory=/opt/amadeus-daily79
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+SocketBindDeny=any
+SocketBindAllow=ipv4:tcp:18779
+LimitCORE=0
+TasksMax=48
+MemoryMax=256M
+CPUQuota=100%
+Restart=no
+StandardInput=file:/etc/amadeus-daily79-anchors/latest.json
+LoadCredential=password:/etc/amadeus-daily79/password
+LoadCredential=cert.pem:/etc/amadeus-daily79/cert.pem
+LoadCredential=key.pem:/etc/amadeus-daily79/key.pem
+ExecStart=/usr/bin/python3 -I -S -B /opt/amadeus-daily79/service79.py serve

@@ -1,0 +1,24 @@
+[Unit]
+Description=Manual initialization of an empty independent AMF1 store
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=amadeus-d79
+Group=amadeus-d79
+StateDirectory=amadeus-daily79
+StateDirectoryMode=0700
+WorkingDirectory=/opt/amadeus-daily79
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+SocketBindDeny=any
+CapabilityBoundingSet=
+LimitCORE=0
+StandardInput=file:/etc/amadeus-daily79-anchors/latest.json
+ExecStart=/usr/bin/python3 -I -S -B /opt/amadeus-daily79/service79.py init

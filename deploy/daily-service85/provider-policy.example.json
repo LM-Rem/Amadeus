@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "mode": "mock",
+  "workspace": "REQUIRES_OWNER",
+  "approvedIPv4": "NO_DEFAULT",
+  "capFen": null,
+  "credentialScope": "dedicated-credential-fixed-service-only",
+  "risk": "provider-stop-delayed-not-a-bill-cap",
+  "content": "REQUIRES_EXPLICIT_CHOICE",
+  "validUntil": null,
+  "ownerApproved": false,
+  "openingCostsReconciled": false,
+  "exclusiveEgress": false
+}

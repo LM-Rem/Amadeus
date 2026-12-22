@@ -1,0 +1,7 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>浏览器本地角色</title>
+<style>*{box-sizing:border-box} [hidden]{display:none!important} body{margin:0;padding:10px;background:#18191c;color:#ffe7d4;font:15px system-ui}input{max-width:100%;color:inherit}label{display:block;margin:6px 0}button{min-height:42px;border:1px solid #ad785f;background:#292325;color:inherit;border-radius:7px;padding:3px 9px}canvas{display:block;width:100%;height:254px}p{margin:4px 0}#settings[hidden]+canvas{display:block}</style></head><body>
+<div id="settings"><p>只在这个浏览器读取。选齐后自动在本页核对并显示，不会上传；刷新或退出需重选。</p>
+<label>或单选本机私有 .av86 包（无需再选两个目录） <input type="file" accept=".av86" id="pack"></label>
+<label>模型文件夹 kurisu-new <input id="model" type="file" webkitdirectory multiple></label>
+<label>运行时文件夹 runtime <input id="runtime" type="file" webkitdirectory multiple></label>
+<button type="button" id="load" disabled>核对并显示角色</button></div><canvas id="canvas" aria-label="本机角色" hidden></canvas><p role="status" id="note">尚未读取文件。</p><script>__SCRIPT__</script></body></html>

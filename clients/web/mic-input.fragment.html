@@ -1,0 +1,9 @@
+<section id="mic-pane" class="compute" data-asr="off" aria-labelledby="mic-title">
+  <h3 id="mic-title">语音输入草稿</h3>
+  <p>录音最多 30 秒。先在本页试听；不自动转写、不发送给模型。</p>
+  <div class="button-row"><button id="mic-start" class="outlined" type="button" disabled>开始录音</button><button id="mic-stop" class="outlined" type="button" hidden>结束并试听</button><button id="mic-clear" class="quiet" type="button" hidden>丢弃 Esc</button></div>
+  <p id="mic-status" role="status" aria-live="polite">正在检查本页会话。</p>
+  <audio id="mic-audio" controls controlslist="nodownload" playsinline preload="none" hidden aria-label="试听本页的录音草稿"></audio>
+  <div class="button-row"><button id="mic-asr" class="outlined" type="button" hidden>确认交给本机转写</button></div>
+  <div id="mic-review" hidden><label for="mic-draft">转写草稿（可修改）</label><textarea id="mic-draft" maxlength="2000" rows="2" autocomplete="off" spellcheck="false"></textarea><button id="mic-insert" class="outlined" type="button">放入输入框，不发送</button></div>
+</section>

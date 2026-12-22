@@ -1,0 +1,37 @@
+[Unit]
+Description=Amadeus private provider73 source candidate (loopback only, no billing or egress by default)
+After=local-fs.target
+
+[Service]
+Type=exec
+User=amadeus-provider73
+Group=amadeus-provider73
+StateDirectory=amadeus-provider73
+StateDirectoryMode=0700
+WorkingDirectory=/opt/amadeus-provider73/reviewed
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+SocketBindDeny=any
+SocketBindAllow=ipv4:tcp:18773
+LimitCORE=0
+TasksMax=48
+MemoryMax=256M
+CPUQuota=100%
+Restart=no
+LoadCredential=password:/etc/amadeus-provider73/password
+LoadCredential=cert.pem:/etc/amadeus-provider73/cert.pem
+LoadCredential=key.pem:/etc/amadeus-provider73/key.pem
+ExecStart=/usr/bin/python3 -I -S -B /opt/amadeus-provider73/reviewed/deploy/provider73/run.py serve

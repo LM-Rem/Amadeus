@@ -1,0 +1,14 @@
+{
+  "amadeus/web_provider_service.py": "44b2f05785006d3d2b090c839c8bc785c005cc29623caebec44dacf597c3cd92",
+  "amadeus/web_current_speech.py": "86f1e65fe7fc42813329f271d62884384200b1904397f230458db31418440a60",
+  "clients/provider73/send.html": "ff76c04f75635596c98e8d4adbdc02b509e5a31720d0e703f9992bc0f1c40458",
+  "clients/provider73/send.js": "4670e5cf3ffc337ce29af5085d77af451ce528082cb8d8eb0825a2ab463c066c",
+  "clients/current76/current.html": "c21eb530556c76bd49cd95843e93ca74c4b5150ce3a17a28d52b9a93e711b5b5",
+  "clients/current76/current.js": "ada39663b59ec345ca98b3e07dcc168737aa6a74804f96a2b93da6321a9c77c4",
+  "amadeus/web_cloud_tts.py": "6b983bf8be7e81dc09f32801ba9d110462ae734605a160b2b37c3aad15a35430",
+  "amadeus/web_dashscope_tts.py": "b95d40722f0377faf3b9aca1896ced3b62ced6cbf5236b8114a77ba9b50b6f4d",
+  "deploy/ecs-unified/ops.py": "06f848793fc4b210d73dd3ea3dfea38d53878abf57dfdd8b516bb7137f055483",
+  "tools/build_web_host_candidate.py": "7d46df80fd6d857a28ceee6156564268356b339e7c4f99d2a95f1911e994a962",
+  "tools/build_web_unified.py": "682c3848299e8647371c4bb319fa8d52e045c42c62181debcefb603761498df2",
+  "tools/check_web_restore.py": "74a357b0324e4399dbdaaf39cb88ba4dda89255958ba4688ac37f1ab398306e8"
+}

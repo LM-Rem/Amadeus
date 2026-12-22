@@ -1,0 +1,9 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>当前回答 · 逐段朗读</title><link rel="stylesheet" href="/style.css"><script src="/current76.js" defer></script></head>
+<body><main><h1>当前回答 · 逐段朗读</h1><p>文字路径：__TEXT_ROUTE__。只有在本页新发的回答能进入这个流程。说哪一段、什么时候说，都由你选。</p>
+<form id="question"><label for="words">本次问题</label><textarea id="words" maxlength="2000" required></textarea>
+<label><input id="ask-ok" type="checkbox" required>确认将当前问题交给上面标出的文字模型</label>
+<button id="ask" type="submit" disabled>发送当前问题</button></form>
+<section id="review" hidden><h2>选择本次要朗读的日语原文</h2><p id="route"></p><label for="segment">句段</label><select id="segment"></select>
+<p lang="ja" id="ja"></p><p id="zh"></p><label><input type="checkbox" id="say-ok">仅同意这段显示的日语原文，本次占用一次语音请求</label>
+<button id="say" type="button" disabled>生成这一段语音</button><audio id="audio" controls hidden></audio></section>
+<button id="stop" type="button" disabled>停止并丢弃本轮（Esc）</button><p id="note" role="status">未发送，也未生成语音。</p><a href="/">返回会话</a></main></body></html>

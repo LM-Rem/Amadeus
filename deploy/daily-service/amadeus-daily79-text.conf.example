@@ -1,0 +1,5 @@
+# Inactive declaration only; this is NOT a working egress or spending authorization.
+# Requiring an exact operator-verified billing stop is deliberate. Never paste a key in a unit.
+[Service]
+LoadCredential=provider-policy.json:/etc/amadeus-daily79/provider-policy.json
+LoadCredential=dashscope.key:/etc/amadeus-daily79/dashscope.key

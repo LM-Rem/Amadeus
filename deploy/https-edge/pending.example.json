@@ -1,0 +1,12 @@
+{
+  "domain": "amadeus.test",
+  "filing": "pending",
+  "approved_listener": "",
+  "accounts_ready": false,
+  "measured_restore": false,
+  "unified_build_checked": false,
+  "separate_certificates": false,
+  "renewal_dry_run": false,
+  "rollback_reviewed": false,
+  "network_window_approved": false
+}

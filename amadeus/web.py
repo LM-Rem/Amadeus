@@ -1,6 +1,8 @@
-"""W1 single-user, loopback-only Web development server (no cloud or real model)."""
+"""Single-user loopback Web service with opt-in replication and PC text compute."""
 import argparse
 from collections import deque
+from contextlib import closing
+from http.client import HTTPConnection
 from dataclasses import dataclass
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,6 +18,7 @@ from threading import BoundedSemaphore, RLock
 import time
 
 from . import web_transport as _wire
+from .web_voice_session import VoiceProblem
 
 
 _STATIC = {
@@ -78,6 +81,202 @@ def _open_store(path):
     return WebStore(path)
 
 
+_COMPUTE_ROUTE = "/internal/compute"
+_COMPUTE_POST = {"compute/start", "compute/status", "compute/cancel"}
+_VOICE_POST = {"voice/start", "voice/next", "voice/ack", "voice/stop"}
+# The separate HTTPS/LAN handler deliberately only imports _VOICE_POST.
+_HANDOFF_POST = {"voice/handoff", "voice/claim", "voice/lease", "voice/handoff/cancel"}
+_AVATAR = "/api/voice/avatar/"
+_AVATAR_CSP = ("default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self'; "
+               "img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'self'; "
+               "form-action 'none'; base-uri 'none'")
+_COMPUTE_WIRE_MAX = 64 * 1024
+_TERMINAL = {"done", "failed", "cancelled"}
+
+
+def _compute_send(port, token, backend, source, target, message):
+    """Only this launcher's literal configured loopback peer, no redirects or proxy."""
+    body = _wire.dumps({"backend": backend, "source": source, "target": target, "payload": message})
+    if len(body) > _COMPUTE_WIRE_MAX:
+        raise ValueError("invalid_compute_payload")
+    with closing(HTTPConnection("127.0.0.1", port, timeout=1.25)) as client:
+        client.request("POST", _COMPUTE_ROUTE, body, {"Content-Type": "application/json",
+                       "Authorization": "Bearer " + token, "Connection": "close"})
+        with closing(client.getresponse()) as response:
+            sizes = response.headers.get_all("Content-Length", [])
+            if (response.status != 200 or response.headers.get_content_type() != "application/json"
+                    or response.headers.get_all("Transfer-Encoding") or response.headers.get_all("Content-Encoding")
+                    or len(sizes) != 1 or not re.fullmatch(r"[0-9]{1,6}", sizes[0])
+                    or not 1 <= int(sizes[0]) <= _COMPUTE_WIRE_MAX):
+                raise ValueError("compute_unavailable")
+            raw = response.read(int(sizes[0]))
+            if len(raw) != int(sizes[0]):
+                raise ValueError("compute_unavailable")
+            return json.loads(raw.decode("utf-8"), object_pairs_hook=_object, parse_constant=_nonfinite)
+
+
+@dataclass
+class _Turn:
+    owner: str
+    model: str
+    digest: str
+    job: str | None = None
+    text: str | None = None
+    status: str = "queued"
+    error: str | None = None
+    finished_at: float = 0.0
+
+    def finish(self, status, error=None):
+        self.status, self.error = status, error
+        self.job = self.text = None
+        self.finished_at = time.monotonic()
+
+
+class _Routing:
+    """Under the browser gate. Remote workers never get the database or a session."""
+    def __init__(self, server, backend, models, peer_port, bilingual=False, *, api_preview=False):
+        from . import web_compute as c
+        self.server = server
+        if isinstance(backend, str):
+            if backend not in ("mock", "ollama"):
+                raise ValueError("invalid_compute_backend")
+            self.backend = backend
+        elif isinstance(backend, c.OllamaComputeBackend):
+            self.backend = "ollama"
+        elif isinstance(backend, c.MockComputeBackend):
+            self.backend = "mock"
+        elif api_preview and server.node == "pc" and peer_port is None:
+            # The dedicated API factory verifies the concrete adapter type; the
+            # frozen mock host need not import or package optional API modules.
+            if not all(callable(getattr(backend, name, None)) for name in ("models", "generate")):
+                raise ValueError("invalid_compute_backend")
+            self.backend = "api"
+        else:
+            raise ValueError("invalid_compute_backend")
+        if self.backend not in ("mock", "ollama", "api"):
+            raise ValueError("invalid_compute_backend")
+        if self.backend == "api":
+            if models is not None or not backend.models():
+                raise ValueError("invalid_compute_configuration")
+            models = backend.models()
+        elif models is None:
+            models = c.MOCK_MODELS if self.backend == "mock" else c.DEFAULT_OLLAMA_MODELS
+        self.hub = c.ComputeHub(models)
+        self.turns = {}
+        self.workers = []
+        self.standalone = server.node == "pc" and peer_port is None
+        if server.node == "pc":
+            if isinstance(backend, str):
+                backend = (c.MockComputeBackend(models, voice=True) if bilingual and backend == "mock" else
+                           c.OllamaComputeBackend(models, voice=True) if bilingual else
+                           c.MockComputeBackend(models) if backend == "mock" else c.OllamaComputeBackend(models))
+            self.workers.append(c.ComputeWorker(backend, self.hub.exchange, models))
+            if peer_port is not None:
+                def send(message):
+                    replica = server.replica
+                    with replica.lock:
+                        replica._vector()
+                        paired = replica.ledger.current
+                        if not paired.peer or replica.error in ("wrong_replica", "snapshot_rollback"):
+                            raise ValueError("compute_peer_unavailable")
+                    return _compute_send(peer_port, replica.token, self.backend,
+                                         paired.identity, paired.peer, message)
+                self.workers.append(c.ComputeWorker(backend, send, models))
+
+    def catalog(self):
+        return {"node": self.server.node, "backend": self.backend,
+                "standalone": self.standalone, "models": self.hub.catalog()}
+
+    def finish_pending(self, op_id, turn):
+        if turn.status in _TERMINAL:
+            return
+        try:
+            state = self.hub.status(turn.job)
+            status = state["status"]
+            if status == "done":
+                self.server.replica.state("_computed_chat", (turn.model,
+                    {"op_id": op_id, "text": turn.text}, state["result"]))
+                turn.finish("done")
+            elif status in _TERMINAL:
+                turn.finish(status, state.get("error"))
+            elif status in ("running", "queued"):
+                turn.status = status
+            else:
+                turn.finish("failed", "compute_failed")
+        except (_wire.TransportError, FileExistsError, sqlite3.Error, ValueError, KeyError, OSError):
+            # No fallback and no orphan success displayed when the transaction fails.
+            turn.finish("failed", "compute_not_saved")
+
+    def cancel(self, turn):
+        if turn.status not in _TERMINAL:
+            try:
+                self.hub.cancel(turn.job)
+            except ValueError:
+                pass
+            turn.finish("cancelled")
+
+    def sweep(self):
+        owners = {s.id for s in self.server.sessions.values()}
+        now = time.monotonic()
+        for op, turn in list(self.turns.items()):
+            if turn.owner not in owners:
+                self.cancel(turn)
+                del self.turns[op]
+            elif turn.finished_at and now - turn.finished_at > 900:
+                del self.turns[op]
+            else:
+                self.finish_pending(op, turn)
+
+    def command(self, action, data, owner):
+        from .web_store import _request, _uuid
+        op = _uuid(data.get("op_id"), "invalid_op_id")
+        turn = self.turns.get(op)
+        if action == "compute/start":
+            if set(data) != {"op_id", "text", "model"} or not isinstance(data["model"], str):
+                raise ValueError("invalid_payload")
+            model = data["model"]
+            if not 1 <= len(model) <= 128 or not model.isascii() or not model.isprintable():
+                raise ValueError("invalid_model")
+            request = {"op_id": op, "text": data["text"]}
+            _, clean, _ = _request("chat", request)
+            digest = self.server.store.compute_key(model, data["text"])
+            if turn:
+                if turn.owner != owner or turn.digest != digest:
+                    raise _Problem(409, "conflict")
+            else:
+                # Use the same anti-rollback guard as every existing replica read.
+                with self.server.replica.lock:
+                    self.server.replica._vector()
+                    saved = self.server.store.compute_committed(op, digest)
+                if len(self.turns) >= 256:
+                    raise _Problem(429, "queue_full")
+                turn = _Turn(owner, model, digest)
+                if saved:
+                    turn.finish("done")
+                else:
+                    try:
+                        turn.job = self.hub.submit(model, clean["text"])
+                    except ValueError as err:
+                        code = err.args[0] if err.args else ""
+                        if code == "model_offline":
+                            raise _Problem(409, code) from None
+                        if code == "queue_full":
+                            raise _Problem(429, code) from None
+                        raise
+                    turn.text = data["text"]
+                self.turns[op] = turn
+        else:
+            if set(data) != {"op_id"}:
+                raise ValueError("invalid_payload")
+            if turn is None or turn.owner != owner:
+                raise _Problem(404, "not_found")
+            if action == "compute/cancel":
+                self.cancel(turn)
+        self.finish_pending(op, turn)
+        return {"op_id": op, "node": self.server.node, "model": turn.model,
+                "status": turn.status, **({"error": turn.error} if turn.error else {})}
+
+
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False  # Do not share a port with another listener on Windows.
@@ -91,19 +290,42 @@ class _Server(ThreadingHTTPServer):
         self.password = password
         self.node = "local"
         self.replica = None
+        self.compute = None
+        self.voice = None
         super().__init__(("127.0.0.1", port), _Handler)
         self.authority = f"127.0.0.1:{self.server_port}"
         self.origin = "http://" + self.authority
         self.cookie_name = "amadeus_w1_" + str(self.server_port)
 
     def serve_forever(self, poll_interval=0.5):
-        if self.replica is not None:
+        if self.replica is not None and not (self.compute and self.compute.standalone):
             self.replica.start()
         try:
+            if self.compute:
+                for worker in self.compute.workers:
+                    worker.start()
             super().serve_forever(poll_interval=poll_interval)
         finally:
+            if self.voice:
+                with self.gate:
+                    self.voice.stop()
+            if self.compute:
+                with self.gate:
+                    self.sessions.clear()
+                    self.compute.sweep()
+                for worker in self.compute.workers:
+                    worker.stop()
             if self.replica is not None:
                 self.replica.stop()
+
+    def service_actions(self):
+        if self.compute or self.voice:
+            with self.gate:
+                self.prune(time.monotonic())
+                if self.compute:
+                    self.compute.sweep()
+                if self.voice:
+                    self.voice.sweep(check_text=True)
 
     def server_bind(self):
         if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
@@ -169,22 +391,26 @@ class _Handler(BaseHTTPRequestHandler):
             # No alternate response or retry: the peer closed or the deadline elapsed.
             pass
 
-    def _reply(self, status, body, kind, *, cookie=None):
+    def _reply(self, status, body, kind, *, cookie=None, avatar=False):
         self.close_connection = True
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Security-Policy", _CSP)
+        avatar_loaded = bool(self.server.voice and self.server.voice.media)
+        policy = _AVATAR_CSP if avatar else _CSP + ("; frame-src 'self'; media-src blob:" if avatar_loaded else
+                                                  "; media-src blob:" if self.server.voice else "")
+        self.send_header("Content-Security-Policy", policy)
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-Frame-Options", "SAMEORIGIN" if avatar else "DENY")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         if cookie is not None:
-            # Local HTTP only. A deployed TLS origin needs a separate Secure cookie policy.
+            # Preserve the original loopback path; the separate HTTPS factory uses __Host-.
             age = _SESSION_AGE if cookie else 0
-            self.send_header("Set-Cookie", f"{self.server.cookie_name}={cookie}; Path=/api/; "
+            cookie_scope = "Path=/; Secure" if getattr(self.server, "secure_cookie", False) else "Path=/api/"
+            self.send_header("Set-Cookie", f"{self.server.cookie_name}={cookie}; {cookie_scope}; "
                              f"HttpOnly; SameSite=Strict; Max-Age={age}")
         if status == 429:
             self.send_header("Retry-After", str(_LOGIN_WINDOW))
@@ -267,6 +493,18 @@ class _Handler(BaseHTTPRequestHandler):
         return token, s
 
     def _get(self):
+        if self.path.startswith(_AVATAR):
+            if self.client_address[0] != "127.0.0.1" or not self.server.voice or not self.server.voice.media:
+                raise _Problem(404, "not_found")
+            with self.server.gate:
+                self.server.prune(time.monotonic())
+                self._session()
+                entry = self.server.voice.media.get(self.path[len(_AVATAR):])
+            if entry is None:
+                raise _Problem(404, "not_found")
+            kind, raw = entry
+            self._reply(200, raw, kind, avatar=True)
+            return
         if self.path in _STATIC:
             filename, kind = _STATIC[self.path]
             # The URL is never decoded or passed into the filesystem.
@@ -282,13 +520,19 @@ class _Handler(BaseHTTPRequestHandler):
                 raise _Problem(500, "static_unavailable")
             self._reply(200, data, kind)
             return
-        if self.path not in ("/api/session", "/api/state", "/api/devices"):
+        if (self.path not in ("/api/session", "/api/state", "/api/devices", "/api/voice")
+                and not (self.path == "/api/compute" and self.server.compute)):
             raise _Problem(404, "not_found")
         with self.server.gate:
             self.server.prune(time.monotonic())
             _, session = self._session()
             if self.path == "/api/session":
                 answer = session.public(self.server.node)
+            elif self.path == "/api/voice":
+                answer = (self.server.voice.public() if self.server.voice else
+                          {"node": self.server.node, "backend": "off", "avatar": False})
+            elif self.path == "/api/compute":
+                answer = self.server.compute.catalog()
             elif self.path == "/api/devices":
                 answer = {"devices": [{"id": x.id, "name": x.name, "current": x.id == session.id}
                                       for x in self.server.sessions.values()]}
@@ -338,21 +582,46 @@ class _Handler(BaseHTTPRequestHandler):
         expected = ("Bearer " + node.replica.token).encode("ascii")
         if len(values) != 1 or not hmac.compare_digest(values[0].encode("latin-1"), expected):
             raise _Problem(401, "unauthorized_node")
-        result = node.replica.exchange(self._body(limit=_wire.WIRE_LIMIT))
+        if self.path == _COMPUTE_ROUTE:
+            if node.compute is None:
+                raise _Problem(404, "not_found")
+            envelope = self._body(limit=_COMPUTE_WIRE_MAX)
+            if set(envelope) != {"backend", "source", "target", "payload"}:
+                raise _Problem(400, "invalid_compute_payload")
+            if envelope["backend"] != node.compute.backend:
+                raise _Problem(409, "compute_backend_mismatch")
+            try:
+                with node.replica.lock:
+                    node.replica._vector()
+                    paired = node.replica.ledger.current
+                    if (not paired.peer or envelope["source"] != paired.peer or
+                            envelope["target"] != paired.identity):
+                        raise _Problem(409, "wrong_replica")
+                    result = node.compute.hub.exchange(envelope["payload"])
+            except ValueError:
+                raise _Problem(400, "invalid_compute_payload") from None
+        else:
+            result = node.replica.exchange(self._body(limit=_wire.WIRE_LIMIT))
         body = _wire.dumps(result)
         if len(body) > _wire.WIRE_LIMIT:
             raise _Problem(500, "transport_unavailable")
         self._reply(200, body, "application/json; charset=utf-8")
 
     def _post(self):
-        if self.path == _wire.ROUTE:
+        if self.path == _wire.ROUTE or (self.path == _COMPUTE_ROUTE and self.server.compute):
             self._node_exchange()
             return
         action = self.path.removeprefix("/api/")
         possible = _ACTIONS | {"login", "logout", "revoke"}
+        if self.server.compute:
+            possible |= _COMPUTE_POST
+        if self.server.voice:
+            possible |= _VOICE_POST
+            if self.server.voice.handoff is not None:
+                possible |= _HANDOFF_POST
         if self.server.replica is not None:
             possible |= {"history"}
-            if self.server.node == "pc":
+            if self.server.node == "pc" and not (self.server.compute and self.server.compute.standalone):
                 possible |= {"sync"}
         if self.path != "/api/" + action or action not in possible:
             raise _Problem(404, "not_found")
@@ -408,9 +677,15 @@ class _Handler(BaseHTTPRequestHandler):
                         raise _Problem(400, "invalid_history_id") from None
                 else:
                     try:
-                        answer = (self.server.replica.state(action, data) if self.server.replica is not None
-                                  else self.server.store.apply(action, data))
-                    except _wire.TransportError:
+                        if action in _VOICE_POST or action in _HANDOFF_POST:
+                            answer = self.server.voice.handle(action, data, session.id)
+                        elif action in _COMPUTE_POST:
+                            answer = self.server.compute.command(action, data, session.id)
+                        elif self.server.replica is not None:
+                            answer = self.server.replica.state(action, data)
+                        else:
+                            answer = self.server.store.apply(action, data)
+                    except (_wire.TransportError, VoiceProblem):
                         raise
                     except FileExistsError:
                         raise _Problem(409, "conflict") from None
@@ -419,13 +694,17 @@ class _Handler(BaseHTTPRequestHandler):
                     except ValueError as err:
                         code = err.args[0] if err.args and isinstance(err.args[0], str) else ""
                         raise _Problem(400, code if _CODE.fullmatch(code) else "invalid_payload") from None
+            if self.server.compute and action in {"logout", "revoke", "login"}:
+                self.server.compute.sweep()
+            if self.server.voice and action not in _VOICE_POST | _HANDOFF_POST:
+                self.server.voice.sweep(check_text=action in {"agenda", "delete"})
         self._json(200, answer, cookie=cookie)
 
     def _dispatch(self, handler):
         try:
             self._headers_ok()
             handler()
-        except _Problem as err:
+        except (_Problem, VoiceProblem) as err:
             self._json(err.status, {"error": err.code})
         except _wire.TransportError as err:
             self._json(400 if err.args[0] == "peer_invalid" else 409, {"error": err.args[0]})
@@ -441,19 +720,38 @@ class _Handler(BaseHTTPRequestHandler):
         self._dispatch(self._post)
 
 
-def make_server(db_path, password, port=0, *, node="local", peer=None, sync_token=None):
-    """Return an unserved, loopback-bound HTTP server; restart discards sessions."""
+def make_server(db_path, password, port=0, *, node="local", peer=None, sync_token=None,
+                compute_backend=None, compute_models=None, compute_bilingual=False,
+                voice=None, voice_avatar=False, _server_factory=None, _replica_factory=None,
+                _api_preview=False, _voice_backend=None):
+    """Default is loopback; the dedicated PC HTTPS factory can override only the listener."""
     if type(port) is not int or not 0 <= port <= 65535:
         raise ValueError("invalid_port")
     if not isinstance(password, str) or not password.strip() or len(password.encode("utf-8")) > 1024:
         raise ValueError("invalid_password")
     if node not in ("local", "cloud", "pc") or node != "pc" and peer is not None:
         raise ValueError("invalid_node")
-    peer_port = _wire.port_for(peer) if node == "pc" else None
-    if node != "local":
+    if (compute_backend is not None and node == "local") or (compute_models is not None and compute_backend is None):
+        raise ValueError("invalid_compute_configuration")
+    if _api_preview:
+        if (node != "pc" or peer is not None or sync_token is not None or voice_avatar or
+                _server_factory is None or _replica_factory is None or compute_backend is None):
+            raise ValueError("api_preview_requires_isolated_host")
+        if voice == "api" and not all(callable(getattr(_voice_backend, name, None))
+                                      for name in ("available", "synthesize")):
+            raise ValueError("invalid_voice_configuration")
+    if (voice not in (None, "mock", "f1") and not (_api_preview and voice == "api") or
+            (voice == "api") != (_voice_backend is not None) or
+            compute_bilingual and compute_backend is None):
+        raise ValueError("invalid_voice_configuration")
+    if voice_avatar and _server_factory is not None:
+        raise ValueError("avatar_requires_loopback")
+    standalone = node == "pc" and compute_backend is not None and peer is None
+    peer_port = _wire.port_for(peer) if node == "pc" and not standalone else None
+    if node != "local" and not standalone:
         _wire.validated_key(sync_token, password)
     try:
-        server = _Server(port, password.encode("utf-8"))
+        server = (_server_factory or _Server)(port, password.encode("utf-8"))
     except OSError as err:
         raise _ListenUnavailable(err.errno, "loopback listener unavailable") from err
     try:
@@ -464,8 +762,17 @@ def make_server(db_path, password, port=0, *, node="local", peer=None, sync_toke
             if peer_port == server.server_port:
                 raise ValueError("invalid_peer")
             server.node = node
-            server.store = ReplicaStore(db_path, node)
+            server.store = (_replica_factory or ReplicaStore)(db_path, node)
             server.replica = _wire.ReplicaTransport(server.store, db_path, node, sync_token, peer_port)
+            if compute_backend is not None:
+                server.compute = _Routing(server, compute_backend, compute_models, peer_port,
+                                          bilingual=compute_bilingual or voice is not None,
+                                          api_preview=_api_preview)
+        if voice is not None or voice_avatar:
+            from .web_voice_session import VoiceSessions
+            server.voice = VoiceSessions(server, voice, voice_avatar, _ROOT,
+                                         handoff_enabled=_server_factory is None and voice is not None,
+                                         backend_override=_voice_backend)
     except BaseException:
         server.server_close()
         raise
@@ -473,21 +780,31 @@ def make_server(db_path, password, port=0, *, node="local", peer=None, sync_toke
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Amadeus W1：仅本机回环，单用户、离线模拟。")
+    parser = argparse.ArgumentParser(description="Amadeus 本机回环 Web：默认离线模拟；可选双节点同步与文字算力。")
     parser.add_argument("--db", required=True, help="独立 W1 数据库路径，请勿使用现有业务数据库")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--node", choices=("local", "cloud", "pc"), default="local")
     parser.add_argument("--peer", help="电脑节点的回环云地址")
+    parser.add_argument("--compute", choices=("mock", "ollama"), help="明确启用电脑文字算力（默认关闭）")
+    parser.add_argument("--compute-model", action="append", help="允许的准确模型名，可重复")
+    parser.add_argument("--compute-bilingual", action="store_true", help="请求日语｜中文成对输出（不自动开启语音）")
+    parser.add_argument("--voice", choices=("mock", "f1"), help="仅本机回环，用户主动启动语音")
+    parser.add_argument("--voice-avatar", action="store_true", help="核对并显示本机角色，默认关闭")
     args = parser.parse_args(argv)
     try:
         server = make_server(args.db, os.environ.get("AMADEUS_WEB_PASSWORD"), args.port, node=args.node,
-                             peer=args.peer, sync_token=os.environ.get("AMADEUS_SYNC_TOKEN"))
+                             peer=args.peer, sync_token=os.environ.get("AMADEUS_SYNC_TOKEN"),
+                             compute_backend=args.compute, compute_models=args.compute_model,
+                             compute_bilingual=args.compute_bilingual, voice=args.voice,
+                             voice_avatar=args.voice_avatar)
     except _ListenUnavailable:
         parser.exit(2, "无法绑定指定回环端口：请检查已有监听，或等待旧进程的连接释放。\n")
     except (ValueError, OSError, RuntimeError, sqlite3.Error):
         parser.exit(2, "无法启动：请核对 Web 口令、端口、隔离数据库及双节点配置。\n")
     with server:
-        print(f"Amadeus W1 本机模拟：{server.origin}/", flush=True)
+        title = (f"Amadeus 文字算力（{args.node} / {args.compute}）" if args.compute
+                 else "Amadeus W1 本机模拟" if args.node == "local" else f"Amadeus 双节点预览（{args.node}）")
+        print(f"{title}：{server.origin}/", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

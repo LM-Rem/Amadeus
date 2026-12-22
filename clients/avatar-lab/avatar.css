@@ -1,0 +1,4 @@
+html,body{margin:0;width:100%;height:100%;overflow:hidden;color-scheme:dark}
+body{background:radial-gradient(ellipse,#423239 0,#211e25 68%,#191a1d);border-radius:8px}
+canvas{display:block;width:100%;height:100%;pointer-events:none}
+label{position:absolute;bottom:.5rem;right:.5rem;border-radius:5px;padding:.2rem .4rem;background:#20171bd9;color:white;font:12px system-ui}select{font:inherit}

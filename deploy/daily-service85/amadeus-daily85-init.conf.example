@@ -1,0 +1,4 @@
+# INACTIVE. Only for a brand new AMF1; an existing installation must never run init again.
+[Service]
+ExecStart=
+ExecStart=/usr/bin/python3 -I -S -B /opt/amadeus-daily79/service88.py init

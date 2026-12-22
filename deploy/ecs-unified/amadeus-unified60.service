@@ -1,0 +1,41 @@
+[Unit]
+Description=Amadeus isolated unified ECS60 (loopback synthetic only)
+After=local-fs.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=exec
+DynamicUser=yes
+User=amadeus-u60
+StateDirectory=amadeus-unified60
+StateDirectoryMode=0700
+WorkingDirectory=/opt/amadeus-unified60
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+MemoryMax=256M
+TasksMax=48
+CPUQuota=100%
+LimitCORE=0
+Restart=no
+TimeoutStopSec=10
+IPAddressAllow=127.0.0.1/32
+SocketBindDeny=any
+SocketBindAllow=ipv4:tcp:18760
+LoadCredential=password:/etc/amadeus-unified60/password
+LoadCredential=cert.pem:/etc/amadeus-unified60/cert.pem
+LoadCredential=key.pem:/etc/amadeus-unified60/key.pem
+LoadCredential=floor.json:/root/amadeus-unified60-anchors/latest.json
+ExecStart=/usr/bin/python3 -I -B -X utf8 /opt/amadeus-unified60/service.py serve

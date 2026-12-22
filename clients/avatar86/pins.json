@@ -1,0 +1,39 @@
+{
+  "model": {
+    "红莉栖.model3.json": "a39aec5f4e22c433a9c136eec37a54bde085b62ab6e041a9c667466ffa9c5185",
+    "红莉栖.moc3": "89d5eebcdf36fd6d1706db07bbe721830fd890676288dd31b92af4c3c524a4fb",
+    "红莉栖.2048/texture_00.png": "3c2ecfdd289000014882b55bb937360cda4e450724079b92c4f9b06e8d5b2728",
+    "红莉栖.physics3.json": "53fdbb3a49f26bea96f705226c876ded8f1d6ef3b4f4617907b5520d758cec72",
+    "红莉栖.cdi3.json": "75fad194e550c8d34856a6966ebb5a6da25fadda03dbbdf243eda92d8190be84",
+    "anger.exp3.json": "dfec45350435b24e9c0c5676026739240dd4fe69507cfe661edabe93a95e1ac7",
+    "anger.motion3.json": "8b5253434f063c4dc1d6934e75d59868c1fe98ccfb38312c58b8a69b1645db60",
+    "joy.exp3.json": "c3521b7ce898c835700f09774fc1d042c63a12aa6100097d890e8a19a940edb6",
+    "joy.motion3.json": "c54f5dca5e91bb9a8fa5056fdc379b57db907b4e17cbc9587918c47b7ef964b4",
+    "neutral.exp3.json": "06ed46f2e6bcc4dd987ad380cbb8e62134a5fcbe4d35689895cc38e7ff613468",
+    "neutral.motion3.json": "808628f2a74e30ecbac54214c54a682e5f9a0001badbc087ac5a12a0cbe5a0de",
+    "random1.motion3.json": "4defeba47411fdc8bf9e9fd31ce4711f214c1d1c40a013eb123b129641fef2fc",
+    "random2.motion3.json": "4d8a069cee8accedd65eff4af85d55e41e6f94c68407d0ba42ec90a09e91656d",
+    "random3.motion3.json": "779ad7c940c32fc43fa71e0c60d6ff5f34f0ff207313b783ab16add2a5299b3a",
+    "random4.motion3.json": "6a6262cf9a6c53a7fc8b1a2c7bd049c4c1c7db497628670b55eb99a9a8a88b22",
+    "random5.motion3.json": "3c4dcabe56fcaddbb8891479fa62895ae14690212c9471181c69d9b45914ba82",
+    "sadness.exp3.json": "c93b67f070b7e0b69889a9b940cdd032364e73e2e799992f8a3645d7e5a9d55b",
+    "sadness.motion3.json": "8e9623549effb80cb81f9bf711ca3aadeca0285accdc986ef5e7ee6e146f3475",
+    "shy.exp3.json": "50a42da510a34bdf4ae8b62aafd95f66a70aaac0985f840e7739d84e2c07c4e1",
+    "shy.motion3.json": "22a00f47245c7b8d384f129c6aa68a2c190804f41ae6671670612cd5334c7fa2",
+    "shy2.exp3.json": "883e7db9d08eaa475d0f090de27e52690228070c596051343ed4fddfbe217077",
+    "shy2.motion3.json": "03613250b751b88bc6dfbb7affaf9227d2c941e6766245e688dbbe938822f96d",
+    "smile1.exp3.json": "c3521b7ce898c835700f09774fc1d042c63a12aa6100097d890e8a19a940edb6",
+    "smile1.motion3.json": "f3c5bd81007cb3657c77534c4f0440fc1c66f1ab5021f89731b4fe68f5f40dfb",
+    "smile2.exp3.json": "c3521b7ce898c835700f09774fc1d042c63a12aa6100097d890e8a19a940edb6",
+    "smile2.motion3.json": "53ce04ba45614fae9042c49100bf6574cdba4b1cb532bc8ed089b448cbe60875",
+    "surprise.exp3.json": "136fb85b2086a992d4d5ca122ce28dff3b7ff5c208398b15eaed4949558345aa",
+    "surprise.motion3.json": "235428727196e0217ebc62129552c17d435ba68b03e26f5a892bea2664315c4d",
+    "unhappy.exp3.json": "c93b67f070b7e0b69889a9b940cdd032364e73e2e799992f8a3645d7e5a9d55b",
+    "unhappy.motion3.json": "33878d5962860f80b7a6efb30be334cfe183664dffd9662b9f04a8d4925daed8"
+  },
+  "runtime": {
+    "pixi.min.js": "712a3e1943b062a907d86c5bb56b67c7b32a3f03b3654768b00b7016d30a24c6",
+    "cubism4.min.js": "3167dbb6baa75762be5bd8acec8d6f1e29f4b966041e9884976b178137095438",
+    "live2dcubismcore.min.js": "913e10e881aa7abec8e65bbb8c2540db3fe9acf987c7537befa521f8a7f51009"
+  }
+}

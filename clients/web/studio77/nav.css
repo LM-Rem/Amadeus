@@ -1,0 +1,15 @@
+/* Present only in the opt-in Studio. Sticky at the top, away from the software keyboard. */
+#studio-quick { display:none }
+@media (max-width:680px) {
+  #view-chat:has(#studio-quick) { overflow:clip }
+  #studio-quick:not([hidden]) {
+    position:sticky; top:0; z-index:3; display:grid;
+    grid-template-columns:repeat(auto-fit,minmax(0,1fr)); gap:3px;
+    border-bottom:1px solid var(--line); background:var(--surface); padding:3px 4px;
+  }
+  #studio-quick button { min-height:44px; min-width:0; font:inherit; font-size:.82rem;
+    line-height:1.15; border:1px solid transparent; border-radius:6px; padding:3px 2px;
+    background:transparent; color:var(--sub); cursor:pointer; white-space:nowrap }
+  #studio-quick button:focus-visible,#studio-quick button:hover { color:var(--amber); border-color:var(--line) }
+  #view-chat:has(#studio-quick) :is(#chat-text,#messages,#mic-title,#voice-state,#messages article) { scroll-margin-block-start:56px }
+}
