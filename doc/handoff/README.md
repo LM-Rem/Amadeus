@@ -6,17 +6,21 @@
 
 |记录|分支|执行方|范围|
 |---|---|---|---|
+|[2026-12-23 · Live2D 深空星空背景修复、多模态视频通话、齿轮图标与自定义组合下拉菜单](2026-12-23-113-starfield-video-call-gear-combobox.md)|feat/plan-history|Antigravity|已完成：已热更 ECS 双服务，严格 TLS 与 401/403/421 全通|
+|[2026-12-22 · ECS 热更部署 #110/#111 与 pc-bridge.token 配置](2026-12-22-112-ecs-hotupdate-110-111-pc-bridge.md)|feat/plan-history|Antigravity|已完成：ECS双服务active，严格TLS与401/403/421/pc-bridge全通|
+|[2026-12-22 · 星空背景、语音识别、自定义多厂商模型、电脑端本地桥接、极简圆形 UI、自动朗读与 Live2D 缓存/布局优化](2026-12-22-111-starfield-asr-custom-pc-models-ui.md)|feat/plan-history|Antigravity|已完成：8项全部落地，Edge双栈+Win/WSL 23/23+全仓1220项通过|
+|[2026-12-22 · 日用 Web 多轮记忆、私密会话、表情联动与次代模型双栈本地升级](2026-12-22-110-live-memory-private-successor.md)|feat/plan-history|Antigravity|已完成：Edge双栈+Live2D通过，Win/WSL专项18/18，全仓1215项通过|
 |[2026-12-22 · 私用 ECS 登录后自动托管 Live2D 角色包](2026-12-22-109-server-hosted-private-avatar.md)|feat/plan-history|Antigravity|已完成：role.av86 私有托管上线，Win/WSL 11/11(skip)及 401 鉴权验通|
 |[2026-12-22 · Neo-Amadeus 全屏 Live2D 未来科幻前端重做与上线](2026-12-22-108-neo-amadeus-live-ui.md)|feat/plan-history|Antigravity|已完成：全新 clients/live_ui/ 已上线 ECS 18443 并验通公网
 |[2026-12-22 · 取消本地次数门禁与软账本锁死](2026-12-22-107-remove-local-count-gate.md)|feat/plan-history|Antigravity|已完成：上线 web_daily_live.py，WSL 2/2、Win 10/10(skip 4)及公网验通|
 |[2026-12-22 · ECS #85/#88 百炼栈与 18443 Nginx IP HTTPS 部署](2026-12-22-106-ecs-daily85-ip-deploy.md)|feat/plan-history|Antigravity|已完成：ECS 上线 18443 HTTPS + 5元软预算，公网 200/401/421 实测通过|
 |[2026-12-22 · 备案前公网 IP 高位端口 HTTPS 边缘与 #85/#88 部署准备](2026-12-22-105-ip-edge-ecs-deployment-prep.md)|feat/plan-history|Antigravity|已完成：ADR 0026、ip_edge.py、ECS-IP 手册，Win/WSL 8/8(skip 3)|
 |[2026-12-22 · 次代日用统一流程跑通与候选包锁定](2026-12-22-104-daily99-e2e-flow.md)|feat/plan-history|Antigravity|已完成：修 stop 404、锁 #99 包、Win/WSL 复验及全仓 1201 项通过|
-|[2026-12-22 · 新语音与整轮朗读接入](2026-12-22-101-successor-current-reading.md)|feat/plan-history|Dot 子代理|进行中：单段/整轮真实替身与AMS2|
-|[2026-12-22 · 新版同窗角色独立复验](2026-12-22-102-daily99-browser-acceptance.md)|feat/plan-history|Dot 子代理|进行中：真实隔离 Edge 与本机角色|
+|[2026-12-22 · 新语音与整轮朗读接入](2026-12-22-101-successor-current-reading.md)|feat/plan-history|Dot 子代理|已完成：单段/整轮真实替身与AMS2（正文已标完成）|
+|[2026-12-22 · 新版同窗角色独立复验](2026-12-22-102-daily99-browser-acceptance.md)|feat/plan-history|Dot 子代理|待收口（主体已由 #104 修复并复验通过）：真实隔离 Edge 与本机角色|
 |[2026-12-22 · 交接序号扩展](2026-12-22-103-handoff-sequence.md)|feat/plan-history|Dot|已完成：序号自然超过99，不改其他门禁|
-|[2026-12-22 · 新账本恢复边界审查](2026-12-22-100-successor-restore-review.md)|feat/plan-history|Dot 子代理|进行中：独立锚与五库核查|
-|[2026-12-22 · 下一代日用唯一候选](2026-12-22-99-successor-daily-candidate.md)|feat/plan-history|Dot 子代理|进行中：同页面与冻结打包|
+|[2026-12-22 · 新账本恢复边界审查](2026-12-22-100-successor-restore-review.md)|feat/plan-history|Dot 子代理|待收口（独立空目录复验已由 #104 完成）：独立锚与五库核查|
+|[2026-12-22 · 下一代日用唯一候选](2026-12-22-99-successor-daily-candidate.md)|feat/plan-history|Dot 子代理|待收口（候选包锁定与复验已由 #104 完成）：同页面与冻结打包|
 |[2026-12-22 · 新文字计量接入](2026-12-22-98-successor-text-admission.md)|feat/plan-history|Dot 子代理|已完成：新文字同页及用量，Win/WSL23/23|
 |[2026-12-22 · 替代模型共享预算账本](2026-12-22-97-successor-budget.md)|feat/plan-history|Dot 子代理|已完成：新库/旧库原子结转，双平台13/13|
 |[2026-12-22 · 新 TTS 回环适配](2026-12-22-96-successor-voice-loopback.md)|feat/plan-history|Dot 子代理|已完成：真实回环TLS、共享账本，双平台27/27|

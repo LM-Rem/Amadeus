@@ -14,8 +14,35 @@ def _load_edge():
 edge = _load_edge()
 
 
-GET = (*edge.GET, "/live.css", "/live.js", "/live-stage-frame", "/api/live-avatar-pack", "/current76", "/current76.js", "/provider73", "/provider73.js")
-POST = (*edge.POST, "/api/current76/new", "/api/current76/show", "/api/current76/speak", "/api/current76/stop")
+GET = (
+    *edge.GET,
+    "/live.css",
+    "/live.js",
+    "/live-stage-frame",
+    "/api/live-avatar-pack",
+    "/api/live/status",
+    "/api/live/settings",
+    "/current76",
+    "/current76.js",
+    "/provider73",
+    "/provider73.js",
+)
+POST = (
+    *edge.POST,
+    "/api/current76/new",
+    "/api/current76/show",
+    "/api/current76/speak",
+    "/api/current76/stop",
+    "/api/live/memory/query",
+    "/api/live/private/new",
+    "/api/live/private/show",
+    "/api/live/private/speak",
+    "/api/live/private/stop",
+    "/api/live/settings",
+    "/api/live/asr",
+    "/api/live/vision/frame",
+    "/api/live/pc-bridge/exchange",
+)
 
 
 def _validate_port(value, name):

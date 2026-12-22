@@ -31,17 +31,32 @@ class OfflineIpEdgeChecks(unittest.TestCase):
         self.assertIn("listen 0.0.0.0:18443 ssl default_server;", conf)
         self.assertIn("server_name 47.92.0.1;", conf)
         self.assertIn("47.92.0.1:18443 1;", conf)
-        self.assertIn('"POST|https://47.92.0.1:18443" 1;', conf)
+        self.assertIn('"~^POST\\|.*\\|https://47.92.0.1:18443$" 1;', conf)
+        self.assertIn('"~^POST\\|/api/live/pc-bridge/exchange\\|$" 1;', conf)
         self.assertIn('"https://47.92.0.1:18443" "https://127.0.0.1:18779";', conf)
         self.assertIn("__Host-amadeus_daily85_18779", conf)
         self.assertIn("proxy_set_header X-Amadeus-Submit $http_x_amadeus_submit;", conf)
         self.assertIn("proxy_ssl_name 127.0.0.1;", conf)
         self.assertIn("proxy_ssl_verify on;", conf)
         for route in ("/live[.]css", "/live[.]js", "/live-stage-frame", "/api/live-avatar-pack",
+                      "/api/live/status", "/api/live/settings", "/api/live/asr", "/api/live/pc-bridge/exchange",
+                      "/api/live/memory/query",
+                      "/api/live/private/new", "/api/live/private/show",
+                      "/api/live/private/speak", "/api/live/private/stop",
                       "/current76", "/current76[.]js", "/provider73", "/provider73[.]js",
                       "/api/current76/new", "/api/current76/show", "/api/current76/speak", "/api/current76/stop"):
             self.assertIn(route, conf)
         self.assertIn("location = /live-stage-frame", conf)
+        self.assertIn("location = /api/live-avatar-pack", conf)
+        self.assertIn("proxy_set_header If-None-Match $http_if_none_match;", conf)
+        self.assertIn("location = /api/live/asr", conf)
+        self.assertIn("client_max_body_size 2m;", conf)
+        self.assertIn("location = /api/live/vision/frame", conf)
+        self.assertIn("client_max_body_size 1m;", conf)
+        self.assertIn("proxy_set_header X-Amadeus-Op $http_x_amadeus_op;", conf)
+        self.assertIn("location = /api/live/pc-bridge/exchange", conf)
+        self.assertIn("client_max_body_size 4m;", conf)
+        self.assertIn('camera=(self), microphone=(self), geolocation=()', conf)
         self.assertIn("frame-src 'self'", conf)
         self.assertNotIn("ssl_reject_handshake", conf)
         self.assertNotIn("X-Forwarded", conf)

@@ -30,3 +30,12 @@
 
 - 用户确认单人私用场景下直接将私有 `.av86` 角色包存放在 ECS（**绝不提交 Git**），位置为 `/var/lib/amadeus-daily79/private_avatar/role.av86`（`amadeus-d79:amadeus-d79 0700/0600`）。
 - 仅通过需登录鉴权的 `GET /api/live-avatar-pack` 提供（未登录严格 `401`），前端主页面通过 `ArrayBuffer` 零拷贝传入不透明沙盒 `iframe`，继续执行 33 件 SHA-256 严格核验后全屏渲染；删掉该文件即回退为本地手选模式。
+
+## 补充决定：可选多轮记忆、私密模式与 2027 次代双栈（2026-12-22，本地就绪）
+
+- 在不改变 `AMF1` 数据库结构及现有安全边界的前提下，`provider-policy.json` 增加三个可选配置项：`stack`（`legacy-2026` 默认 / `successor-2027` 对应 `qwen3.8-flash` + `qwen-audio-3.1-tts-flash / longanhuan_v3.1`）、`contextMode`（`memory` 默认 / `stateless`）、`persona`（默认 `kurisu-v5`）。
+- 同步在 `ip_edge.py` 白名单放行 `GET /api/live/status`、`POST /api/live/memory/query` 与 `POST /api/live/private/{new,show,speak,stop}`（私密回合纯内存运行、退出/撤销立即清空）。本地离线与双平台回归已备齐，ECS 热更与次代真实 API 切换须另行授权后执行。
+
+## 补充决定：自定义多厂商、ASR 与电脑端本地模型桥接（2026-12-22，本地就绪）
+
+- 新增 `GET/POST /api/live/settings`（API Key 仅写不回传明文，远端 URL 强制 HTTPS 与公网 SSRF 校验）、`POST /api/live/asr`（独立 `2m` 请求体上限，支持 `Permissions-Policy: microphone=(self)`）、`POST /api/live/pc-bridge/exchange`（独立 `4m` 上限，仅认 `pc-bridge.token` Bearer 鉴权，未配置返回 `404`），以及 `/api/live-avatar-pack` `ETag` + `304 Not Modified`。若在 ECS 调用非百炼外部厂商 API，须先人工审核调整 `20-egress85.conf` 出口限制。

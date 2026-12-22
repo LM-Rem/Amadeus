@@ -3,19 +3,81 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
   <title>Amadeus Stage</title>
   <style>
+    :root { color-scheme: dark; }
     * { box-sizing: border-box; }
     [hidden] { display: none !important; }
     html, body {
       margin: 0; padding: 0; width: 100%; height: 100%;
-      overflow: hidden; background: transparent;
+      overflow: hidden;
+      background: radial-gradient(ellipse at 50% 24%, #090f20 0%, #04060d 54%, #020308 100%);
       color: #eef3f9;
       font: 13px/1.5 "HarmonyOS Sans SC", "PingFang SC", "Segoe UI", system-ui, sans-serif;
     }
-    canvas { display: block; width: 100vw; height: 100dvh; }
+    .starfield {
+      position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden;
+      background: radial-gradient(ellipse at 50% 24%, #0b1228 0%, #040710 52%, #020307 100%);
+    }
+    .nebula {
+      position: absolute; inset: -14%;
+      background:
+        radial-gradient(circle at 20% 26%, rgba(78, 114, 210, 0.14) 0%, transparent 42%),
+        radial-gradient(circle at 78% 66%, rgba(182, 118, 68, 0.09) 0%, transparent 40%),
+        radial-gradient(circle at 52% 16%, rgba(126, 98, 196, 0.09) 0%, transparent 46%),
+        radial-gradient(circle at 38% 78%, rgba(56, 128, 172, 0.07) 0%, transparent 44%);
+      filter: blur(20px);
+    }
+    .stars-sm, .stars-md, .stars-twinkle {
+      position: absolute; inset: 0; background-repeat: repeat;
+    }
+    .stars-sm {
+      opacity: 0.92;
+      background-size: 200px 200px;
+      background-image:
+        radial-gradient(1px 1px at 18px 28px, rgba(255,255,255,0.92), transparent),
+        radial-gradient(1px 1px at 66px 86px, rgba(206,228,255,0.82), transparent),
+        radial-gradient(1.1px 1.1px at 128px 22px, rgba(255,244,224,0.88), transparent),
+        radial-gradient(1px 1px at 176px 136px, rgba(218,236,255,0.75), transparent),
+        radial-gradient(1px 1px at 42px 164px, rgba(255,255,255,0.84), transparent),
+        radial-gradient(1px 1px at 104px 144px, rgba(198,220,255,0.72), transparent),
+        radial-gradient(1px 1px at 154px 74px, rgba(255,255,255,0.86), transparent),
+        radial-gradient(1.1px 1.1px at 14px 116px, rgba(248,222,182,0.76), transparent),
+        radial-gradient(1px 1px at 92px 48px, rgba(235,244,255,0.78), transparent),
+        radial-gradient(1px 1px at 184px 38px, rgba(255,255,255,0.7), transparent),
+        radial-gradient(1px 1px at 138px 186px, rgba(210,232,255,0.8), transparent);
+    }
+    .stars-md {
+      opacity: 0.96;
+      background-size: 320px 320px;
+      background-image:
+        radial-gradient(1.6px 1.6px at 48px 54px, rgba(255,255,255,0.96), transparent),
+        radial-gradient(1.5px 1.5px at 196px 40px, rgba(188,222,255,0.94), transparent),
+        radial-gradient(1.7px 1.7px at 286px 172px, rgba(255,226,184,0.92), transparent),
+        radial-gradient(1.5px 1.5px at 116px 242px, rgba(235,244,255,0.88), transparent),
+        radial-gradient(1.6px 1.6px at 254px 286px, rgba(255,255,255,0.86), transparent),
+        radial-gradient(1.8px 1.8px at 78px 178px, rgba(255,238,210,0.82), transparent),
+        radial-gradient(1.4px 1.4px at 158px 118px, rgba(206,232,255,0.88), transparent);
+    }
+    .stars-twinkle {
+      background-size: 420px 420px;
+      background-image:
+        radial-gradient(2.2px 2.2px at 84px 76px, rgba(255,255,255,0.98), transparent),
+        radial-gradient(2.1px 2.1px at 340px 108px, rgba(248,216,166,0.95), transparent),
+        radial-gradient(2.2px 2.2px at 228px 302px, rgba(186,220,255,0.95), transparent),
+        radial-gradient(2px 2px at 132px 368px, rgba(255,255,255,0.92), transparent),
+        radial-gradient(1.9px 1.9px at 376px 274px, rgba(212,232,255,0.9), transparent);
+      animation: twinkle 6s ease-in-out infinite alternate;
+    }
+    .vignette {
+      position: absolute; inset: 0;
+      background: radial-gradient(circle at 50% 48%, transparent 38%, rgba(1, 2, 6, 0.72) 100%);
+    }
+    @keyframes twinkle { 0% { opacity: 0.36; } 100% { opacity: 1; } }
+    canvas { position: relative; z-index: 1; display: block; width: 100vw; height: 100dvh; background: transparent; }
     .loader-wrap {
-      position: fixed; inset: 0;
+      position: fixed; inset: 0; z-index: 2;
       display: grid; place-items: center; padding: 20px;
     }
     .loader-card {
@@ -54,6 +116,13 @@
   </style>
 </head>
 <body>
+  <div class="starfield" aria-hidden="true">
+    <div class="nebula"></div>
+    <div class="stars-sm"></div>
+    <div class="stars-md"></div>
+    <div class="stars-twinkle"></div>
+    <div class="vignette"></div>
+  </div>
   <canvas id="canvas" aria-label="Amadeus Live2D" hidden></canvas>
   <div id="settings" class="loader-wrap">
     <div class="loader-card">

@@ -117,3 +117,33 @@ sudo nginx -p /opt/amadeus-ip-edge -c nginx.conf -s stop
 - **自控预算入口（取消本地次数门禁）**：`/opt/amadeus-daily79/live_entry.py` 加载 `/opt/amadeus-daily79/live_override/web_daily_live.py`（对应仓库 [web_daily_live.py](../../amadeus/web_daily_live.py)），在 `10-daily85.conf` 中替换 `ExecStart` 即可启用；保留回环 `127.0.0.1:18779`、登录鉴权、`__Host-` Cookie、CSRF 与单 IP 出口限制，取消 `budget.sqlite3` 本地次数门禁与软账本 `disputed` 锁死，费用完全由百炼控制台预算管理。随时将 `ExecStart` 改回 `/opt/amadeus-daily79/service88.py serve` 并重启即可回退。
 - **全新全屏 Live2D 前端（`clients/live_ui/`）**：部署在 `/opt/amadeus-daily79/live_override/live_ui/`，经 `ip_edge.py` 渲染的 Nginx 配置放行 `/`、`/live.css`、`/live.js` 与需登录的 `/live-stage-frame`（专用 `location = /live-stage-frame` 透传沙盒 `sha256` CSP 与 `SAMEORIGIN`）。原 `/current76` 保留作旧版诊断入口。
 - **私用角色包自动托管**：私有 `.av86` 角色包（绝不提交 Git）放在 `/var/lib/amadeus-daily79/private_avatar/role.av86`（属主 `amadeus-d79:amadeus-d79`，目录 `0700`、文件 `0600`），仅经需登录鉴权的 `GET /api/live-avatar-pack` 提供（未登录 `401`）。更换角色只需覆盖该文件并保持权限（无需重启服务）；删除该文件即退回前端手动选择本地文件模式。
+
+## 七、多轮记忆、私密模式与双栈升级清单（本地就绪，待授权热更）
+
+当准备将 `#110` 升级同步至 ECS 时（**不改变 `AMF1` 数据库结构，无需迁移旧库**）：
+
+1. **可选 `provider-policy.json` 字段**（全部有安全默认值，兼容旧配置）：
+   - `"stack"`：`"legacy-2026"`（默认，`qwen-flash` + `qwen3-tts-flash / Maia`）或 `"successor-2027"`（`qwen3.8-flash` + `qwen-audio-3.1-tts-flash / longanhuan_v3.1`，用于 2027-03-01 前切换）。
+   - `"contextMode"`：`"memory"`（默认，启用有界多轮历史与有效日程注入）或 `"stateless"`（退回无记忆单轮）。
+   - `"persona"`：默认 `"kurisu-v5"`，仅接受 `amadeus/persona.py` 白名单角色卡。
+2. **新增白名单路由（经 `ip_edge.py` 渲染）**：
+   - `GET /api/live/status`：返回当前模型栈、语音模型/音色、记忆策略、人格版本、托管角色包可用性及有效日程/历史轮数。
+   - `POST /api/live/memory/query`：只读检索有效日程（含原定/现定日期对比）与未撤回普通对话依据。
+   - `POST /api/live/private/{new,show,speak,stop}`：纯内存私密回合，不读写 SQLite，退出/撤销立即清空。
+3. **热更步骤（仅在获得明确部署授权后执行）**：
+   - 同步 `amadeus/web_live_context.py`、`amadeus/web_daily_live.py`、`amadeus/persona.py`、`amadeus/cards/`（若远端缺失）及 `clients/live_ui/*` 至 `/opt/amadeus-daily79/live_override/`。
+   - 用 `python -B -X utf8 deploy/https-edge/ip_edge.py render-ip --public-ip <PUBLIC_IP> --port 18443 --upstream-port 18779` 重新生成 `/opt/amadeus-ip-edge/nginx.conf`，跑 `nginx -t` 后重启双服务。
+   - 如切换 `successor-2027`，建议先在百炼控制台确认 `qwen3.8-flash` 与 `qwen-audio-3.1-tts-flash` 已开通并实测单次计费后再改 `provider-policy.json`。
+
+## 八、星空 UI、语音识别、自定义多厂商模型与电脑端本地桥接（本地就绪，待授权热更）
+
+当准备将 `#111` 同步至 ECS 时：
+
+1. **新增文件**：`amadeus/web_live_providers.py`、`amadeus/web_pc_bridge.py`（及更新 `web_daily_live.py` 与 `clients/live_ui/*`）。
+2. **新增路由（已由 `ip_edge.py` / `nginx-ip.conf.in` 放行）**：
+   - `GET/POST /api/live/settings`：多厂商预设与只写 API Key 服务端存储（`STATE_DIRECTORY/live_settings.json`，权限 `0600`，绝不回传明文密钥）。
+   - `POST /api/live/asr`（独立 `client_max_body_size 2m`）：16 kHz 单声道 PCM 识别入口，支持电脑端 SenseVoice 及百炼/硅基流动/OpenAI/Groq 等云端 ASR。
+   - `POST /api/live/pc-bridge/exchange`（独立 `client_max_body_size 4m`，仅放行 `Authorization: Bearer <pc-bridge.token>`）：供电脑端 `Amadeus-PC-Bridge.cmd` 出站轮询接入本地 Ollama / Supertonic / LocalKurisu / SenseVoice。
+   - `GET /api/live-avatar-pack` 新增 `ETag` 与 `If-None-Match` → `304 Not Modified`，配合浏览器 IndexedDB 缓存实现角色秒开。
+3. **可选 `pc-bridge.token`**：如需启用电脑端本地模型桥接，在 `/etc/amadeus-daily79/pc-bridge.token`（`0600`）写入 ≥24 位随机令牌并加入 `LoadCredential`；未配置时该端点返回 `404`（fail-closed）。
+4. **外联出口提示**：若在 ECS 启用非北京百炼的自定义外部厂商 API（如 DeepSeek、OpenAI、硅基流动、Groq），需人工审核调整 `20-egress85.conf` 出口限制后再调用；只用电脑本地桥接或默认百炼时无需放宽出口。

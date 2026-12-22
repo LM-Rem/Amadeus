@@ -1,37 +1,45 @@
-// Opaque-sandbox fullscreen Live2D renderer. Zero HTTP, zero storage, zero uploads.
+// Opaque-sandbox fullscreen Live2D renderer. Parallel SHA-256 + parallel runtime load + locked resize.
 (() => {
   "use strict";
   const pins = __PINS__, $ = id => document.getElementById(id);
   const parentOrigin = new URL(location.href).origin;
   const root = document.body;
   const note = s => { $("note").textContent = s; };
-  const tell = state => parent.postMessage({ type: "avatar86-state", state }, parentOrigin);
+  const tell = (state, extra) => parent.postMessage({ type: "avatar86-state", state, ...(extra || {}) }, parentOrigin);
 
   let started = false, dead = false, app = null, model = null, baseBounds = null;
   let allowed = true, last = 0, level = 0, face = "neutral", zoom = 1, tables = {};
+  // Stable viewport lock prevents mobile virtual-keyboard height collapse from magnifying the character.
+  let lockedW = 0, lockedH = 0, resizeRaf = 0;
 
   const permission = () => { if (dead || !allowed) throw Error("inactive"); };
+  const toHex = buf => [...new Uint8Array(buf)].map(x => x.toString(16).padStart(2, "0")).join("");
 
   async function fromPack(fileOrBuffer) {
     const bytes = fileOrBuffer instanceof ArrayBuffer ? fileOrBuffer : await fileOrBuffer?.arrayBuffer();
     if (!bytes || bytes.byteLength > 12 * 1024 * 1024 || bytes.byteLength < 144) throw Error("pack");
     const d = new DataView(bytes), bins = [new Map(), new Map()];
     if (new TextDecoder().decode(new Uint8Array(bytes, 0, 8)) !== "AMR86V1!" || d.getUint32(8, true) !== 33) throw Error("pack");
+    const jobs = [];
     let at = 12, i = 0;
     for (const group of ["model", "runtime"]) {
       for (const name of Object.keys(pins[group]).sort()) {
-        permission();
         if (at + 4 > bytes.byteLength) throw Error("pack");
         const n = d.getUint32(at, true); at += 4;
         if (n < 1 || n > 2 * 1024 * 1024 || at + n > bytes.byteLength) throw Error("pack");
         const part = bytes.slice(at, at + n); at += n;
-        const hex = [...new Uint8Array(await crypto.subtle.digest("SHA-256", part))].map(x => x.toString(16).padStart(2, "0")).join("");
-        if (hex !== pins[group][name]) throw Error("pack");
-        bins[i].set(name, part);
+        jobs.push({ idx: i, name, expected: pins[group][name], part });
       }
       i++;
     }
     if (at !== bytes.byteLength) throw Error("pack");
+    // Parallelize all 33 SHA-256 digests for much faster startup.
+    const digests = await Promise.all(jobs.map(j => crypto.subtle.digest("SHA-256", j.part)));
+    permission();
+    for (let k = 0; k < jobs.length; k++) {
+      if (toHex(digests[k]) !== jobs[k].expected) throw Error("pack");
+      bins[jobs[k].idx].set(jobs[k].name, jobs[k].part);
+    }
     return bins;
   }
 
@@ -39,13 +47,19 @@
     const wanted = pins[kind], result = new Map(), list = [...input.files];
     if (list.length !== Object.keys(wanted).length || list.some(x => x.size <= 0 || x.size > 2 * 1024 * 1024) ||
         list.reduce((a, b) => a + b.size, 0) > 12 * 1024 * 1024) throw Error("selection");
+    const items = [];
     for (const file of list) {
       const parts = file.webkitRelativePath.split("/"), base = parts.shift(), name = parts.join("/");
       if (!base || !Object.hasOwn(wanted, name) || result.has(name)) throw Error("selection");
-      const bytes = await file.arrayBuffer(); permission();
-      const dig = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(n => n.toString(16).padStart(2, "0")).join("");
-      if (dig !== wanted[name]) throw Error("mismatch");
-      result.set(name, bytes);
+      result.set(name, null);
+      items.push({ file, name, expected: wanted[name] });
+    }
+    const buffers = await Promise.all(items.map(x => x.file.arrayBuffer()));
+    const digests = await Promise.all(buffers.map(b => crypto.subtle.digest("SHA-256", b)));
+    permission();
+    for (let k = 0; k < items.length; k++) {
+      if (toHex(digests[k]) !== items[k].expected) throw Error("mismatch");
+      result.set(items[k].name, buffers[k]);
     }
     return result;
   }
@@ -93,16 +107,51 @@
     return out;
   }
 
-  function layout() {
+  function currentBox() {
+    const w = Math.max(1, Math.round(document.documentElement.clientWidth || window.innerWidth || 1));
+    const h = Math.max(1, Math.round(document.documentElement.clientHeight || window.innerHeight || 1));
+    return [w, h];
+  }
+
+  function applyLayout(w, h) {
     if (!app || !model || !baseBounds) return;
-    const w = app.screen.width, h = app.screen.height;
     const portrait = h > w;
-    // Portrait mobile frames a closer upper-body shot (reference #3); desktop frames balanced bust (reference #2).
     const targetH = portrait ? h * 1.18 : h * 1.24;
     const targetW = portrait ? w * 1.55 : w * 0.86;
     const s = Math.min(targetW / baseBounds.width, targetH / baseBounds.height) * zoom;
+    const x = w / 2;
+    const y = portrait ? h * 0.62 : h * 0.64;
     model.scale.set(s);
-    model.position.set(w / 2, portrait ? h * 0.62 : h * 0.64);
+    model.position.set(x, y);
+    root.dataset.modelScale = s.toFixed(5);
+    root.dataset.modelX = x.toFixed(1);
+    root.dataset.modelY = y.toFixed(1);
+  }
+
+  function syncViewport(force = false, hint = null) {
+    if (!app || !model || !baseBounds) return;
+    const [rawW, rawH] = hint && hint.w > 0 && hint.h > 0 ? [Math.round(hint.w), Math.round(hint.h)] : currentBox();
+    const w = Math.max(1, rawW), h = Math.max(1, rawH);
+    // On mobile/narrow viewports, if width barely changed and height shrank significantly
+    // (virtual keyboard opened), lock scale & position to the pre-keyboard baseline.
+    const likelyKeyboard = !force && lockedW > 0 && w <= 900 && Math.abs(w - lockedW) <= 12 && h < lockedH * 0.85;
+    if (likelyKeyboard) {
+      if (app.renderer.width !== lockedW || app.renderer.height !== lockedH) {
+        app.renderer.resize(lockedW, lockedH);
+      }
+      applyLayout(lockedW, lockedH);
+      return;
+    }
+    lockedW = w;
+    lockedH = h;
+    app.renderer.resize(w, h);
+    applyLayout(w, h);
+  }
+
+  function scheduleSync() {
+    syncViewport(false);
+    cancelAnimationFrame(resizeRaf);
+    resizeRaf = requestAnimationFrame(() => syncViewport(false));
   }
 
   function sync() {
@@ -115,16 +164,18 @@
 
   async function renderLoaded(assets, lib) {
     const source = normalizedFiles(assets);
-    note("摘要通过，正在初始化 Live2D 运行时…");
-    await script(lib.get("pixi.min.js"));
-    await script(lib.get("live2dcubismcore.min.js"));
+    note("摘要通过，正在并行初始化 Live2D 运行时…");
+    // Parallelize independent PixiJS and Cubism Core script loads before cubism4.min.js.
+    await Promise.all([script(lib.get("pixi.min.js")), script(lib.get("live2dcubismcore.min.js"))]);
     globalThis.process = Object.freeze({ env: Object.freeze({ NODE_ENV: "production" }) });
     await script(lib.get("cubism4.min.js"));
     permission();
     const canvas = $("canvas"); canvas.hidden = false;
+    const [w, h] = currentBox();
     app = new PIXI.Application({
       view: canvas,
-      resizeTo: window,
+      width: w,
+      height: h,
       antialias: true,
       backgroundAlpha: 0,
       resolution: Math.min(window.devicePixelRatio || 1, 2),
@@ -144,8 +195,11 @@
     if (!(baseBounds.width > 0 && baseBounds.height > 0)) throw Error("bounds");
     model.anchor.set(0.5, 0.5);
     app.stage.addChild(model);
-    layout();
-    addEventListener("resize", layout);
+    syncViewport(true);
+    addEventListener("resize", scheduleSync);
+    if (typeof ResizeObserver === "function") {
+      new ResizeObserver(scheduleSync).observe(document.documentElement);
+    }
     model.internalModel.on("beforeModelUpdate", () => {
       for (const k of ["Param3", "Param4", "Param8", "ParamMouthForm"]) set(k, 0);
       if (allowed && !document.hidden) for (const p of tables[face] || []) set(p.Id, p.Value);
@@ -163,7 +217,7 @@
     started = true; sync(); let executed = false;
     try {
       $("settings").hidden = true;
-      note("正在核对角色包摘要…");
+      note("正在并行核对角色包摘要…");
       const [assets, lib] = await fromPack(buffer);
       permission();
       executed = true;
@@ -186,7 +240,7 @@
     if (!e.isTrusted || !allowed || started || dead) return;
     started = true; sync(); let executed = false;
     try {
-      note("正在本浏览器核对文件摘要…");
+      note("正在本浏览器并行核对文件摘要…");
       const [assets, lib] = $("pack").files.length
         ? await fromPack($("pack").files[0])
         : [await read($("model"), "model"), await read($("runtime"), "runtime")];
@@ -222,7 +276,10 @@
       face = value;
     } else if (action === "zoom" && typeof value === "number" && Number.isFinite(value)) {
       zoom = Math.max(0.75, Math.min(1.4, value));
-      layout();
+      if (lockedW && lockedH) applyLayout(lockedW, lockedH);
+      else syncViewport(true);
+    } else if (action === "viewport" && value && typeof value.w === "number" && typeof value.h === "number") {
+      syncViewport(false, value);
     } else if (action === "clear") {
       level = 0; face = "neutral";
     } else if (action === "pause") {
