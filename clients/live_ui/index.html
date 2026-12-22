@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#07090d">
+  <title>Amadeus · Neural Interface</title>
+  <link rel="stylesheet" href="/live.css">
+  <script src="/live.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="i-amadeus" viewBox="0 0 64 64">
+        <path d="M10 49 31 11l23 38H41.5L31 30.5 21 49Z" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/>
+        <path d="M24 49h26M31 11v19.5" fill="none" stroke="currentColor" stroke-width="1.6" opacity=".65"/>
+        <circle cx="31" cy="30.5" r="2.6" fill="currentColor"/>
+      </symbol>
+      <symbol id="i-avatar" viewBox="0 0 24 24">
+        <circle cx="12" cy="8.5" r="3.5"/>
+        <path d="M5.5 19.5c.8-3.6 3.5-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/>
+      </symbol>
+      <symbol id="i-agenda" viewBox="0 0 24 24">
+        <rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/>
+        <path d="M8 3.2v3.6M16 3.2v3.6M3.5 9.8h17M8.5 14h3m-3 3h6"/>
+      </symbol>
+      <symbol id="i-history" viewBox="0 0 24 24">
+        <path d="M4.5 6h15M4.5 12h15M4.5 18h10"/>
+      </symbol>
+      <symbol id="i-devices" viewBox="0 0 24 24">
+        <rect x="2.5" y="4.5" width="13.5" height="10.5" rx="2"/>
+        <path d="M6 19h6.5M9.2 15v4"/>
+        <rect x="16.5" y="9.5" width="5" height="10" rx="1.2"/>
+      </symbol>
+      <symbol id="i-send" viewBox="0 0 24 24">
+        <path d="M5 12h13m-5.5-5.5L18 12l-5.5 5.5"/>
+      </symbol>
+      <symbol id="i-play" viewBox="0 0 24 24">
+        <path d="M7.5 5.5 18.5 12l-11 6.5Z" fill="currentColor" stroke="none"/>
+      </symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24">
+        <rect x="6.5" y="6.5" width="11" height="11" rx="1.5" fill="currentColor" stroke="none"/>
+      </symbol>
+      <symbol id="i-close" viewBox="0 0 24 24">
+        <path d="M6 6l12 12M18 6 6 18"/>
+      </symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24">
+        <path d="M12 5v14M5 12h14"/>
+      </symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24">
+        <path d="M4.5 7h15M9 7V4.8h6V7m-8 0 1 12.2h8L17 7"/>
+      </symbol>
+      <symbol id="i-lang" viewBox="0 0 24 24">
+        <path d="M4 6h10M9 4v2m3 0c-.8 4-3.3 7.2-6.8 9.2M6.2 10.2c1.4 2.1 3.4 3.9 5.8 5"/>
+        <path d="M13 19l3.2-8.5L19.5 19m-5.4-2.5h4.2"/>
+      </symbol>
+      <symbol id="i-logout" viewBox="0 0 24 24">
+        <path d="M10 4.5H5.5v15H10M9.5 12h10m-4-4 4 4-4 4"/>
+      </symbol>
+    </defs>
+  </svg>
+
+  <!-- Ambient optical backdrop shared by login and live stage -->
+  <div class="ambient" aria-hidden="true">
+    <div class="ambient-glow"></div>
+    <div class="ambient-grid"></div>
+    <div class="ambient-vignette"></div>
+    <div class="ambient-telemetry left-telemetry">
+      <span>SYS / 4.02</span>
+      <span>NODE · CN-BJ</span>
+      <span>LINK · TLS 1.3</span>
+    </div>
+    <div class="ambient-telemetry right-telemetry">
+      <span>CH · MAIA-JA</span>
+      <span>AUDIO · 24KHZ</span>
+      <span>FRAME · LIVE2D</span>
+    </div>
+  </div>
+
+  <!-- ================= LOGIN GATE ================= -->
+  <section id="gate" class="gate">
+    <div class="gate-shell">
+      <div class="gate-brand">
+        <div class="brand-mark">
+          <svg class="icon-logo" aria-hidden="true"><use href="#i-amadeus"/></svg>
+        </div>
+        <div class="brand-meta">
+          <span class="eyebrow">NEURAL PRESENCE INTERFACE</span>
+          <h1 class="wordmark">AMADEUS</h1>
+          <p class="tagline">SYSTEM ACCESS · AUTHORIZED TERMINAL ONLY</p>
+        </div>
+      </div>
+
+      <form id="login-form" class="login-card" autocomplete="off">
+        <div class="hairline"></div>
+        <div class="field-row">
+          <label for="device-name">TERMINAL ID</label>
+          <input id="device-name" name="device_name" maxlength="64" required placeholder="My Desk / Phone">
+        </div>
+        <div class="field-row">
+          <label for="password">PASSKEY</label>
+          <div class="pass-wrap">
+            <input id="password" name="password" type="password" autocomplete="current-password" required placeholder="••••••••••••">
+            <button id="login-btn" class="enter-orb" type="submit" aria-label="进入 Amadeus">
+              <svg class="icon"><use href="#i-send"/></svg>
+            </button>
+          </div>
+        </div>
+        <p id="login-status" class="gate-status" role="status" aria-live="polite"></p>
+      </form>
+    </div>
+  </section>
+
+  <!-- ================= FULLSCREEN LIVE2D STAGE ================= -->
+  <div id="stage-app" class="stage-app" hidden>
+    <!-- Fullscreen Live2D iframe host -->
+    <div id="avatar-stage" class="avatar-stage"></div>
+
+    <!-- Corner calibration brackets -->
+    <div class="reticle" aria-hidden="true">
+      <i class="c-tl"></i><i class="c-tr"></i><i class="c-bl"></i><i class="c-br"></i>
+    </div>
+
+    <!-- Subtle empty-stage prompt when Live2D isn't loaded yet -->
+    <button id="stage-prompt" class="stage-prompt" type="button">
+      <span class="prompt-dot"></span>
+      <span>载入本机 Live2D 角色</span>
+    </button>
+
+    <!-- Minimal top-left identity pill -->
+    <header class="hud-top">
+      <div class="hud-brand">
+        <svg class="icon-brand" aria-hidden="true"><use href="#i-amadeus"/></svg>
+        <div class="hud-brand-text">
+          <span class="hud-title">AMADEUS</span>
+          <span class="hud-state"><i id="status-dot"></i><span id="status-label">STANDBY</span></span>
+        </div>
+      </div>
+
+      <!-- Minimal top-right glass icon dock -->
+      <nav class="hud-dock" aria-label="功能面板">
+        <button id="btn-avatar" class="dock-btn" type="button" title="角色与表情" aria-label="角色与表情">
+          <svg class="icon"><use href="#i-avatar"/></svg>
+        </button>
+        <button id="btn-agenda" class="dock-btn" type="button" title="日程簿" aria-label="日程簿">
+          <svg class="icon"><use href="#i-agenda"/></svg>
+        </button>
+        <button id="btn-history" class="dock-btn" type="button" title="对话记录" aria-label="对话记录">
+          <svg class="icon"><use href="#i-history"/></svg>
+        </button>
+        <button id="btn-devices" class="dock-btn" type="button" title="设备与会话" aria-label="设备与会话">
+          <svg class="icon"><use href="#i-devices"/></svg>
+        </button>
+      </nav>
+    </header>
+
+    <!-- Floating bottom dialogue & composer bar -->
+    <section class="dialogue-dock" aria-label="对话与语音控制">
+      <div class="dock-hairline"></div>
+      <div id="caption-box" class="caption-box" hidden>
+        <div class="caption-meta">
+          <span class="speaker-tag">牧瀬紅莉栖</span>
+          <div class="voice-controls">
+            <span id="seg-indicator" class="seg-indicator" hidden></span>
+            <button id="btn-lang" class="mini-btn" type="button" title="切换日语原文" aria-label="切换日语原文">
+              <svg class="icon-sm"><use href="#i-lang"/></svg>
+            </button>
+            <button id="btn-play-all" class="mini-btn accent" type="button" title="连贯朗读本轮" aria-label="连贯朗读本轮">
+              <svg class="icon-sm"><use href="#i-play"/></svg>
+              <span class="mini-label">朗读</span>
+            </button>
+            <button id="btn-stop" class="mini-btn danger" type="button" title="停止 (Esc)" aria-label="停止朗读" hidden>
+              <svg class="icon-sm"><use href="#i-stop"/></svg>
+            </button>
+          </div>
+        </div>
+        <p id="caption-zh" class="caption-zh"></p>
+        <p id="caption-ja" class="caption-ja" lang="ja" hidden></p>
+        <div id="segment-strip" class="segment-strip" hidden></div>
+      </div>
+
+      <p id="dock-notice" class="dock-notice" role="status" aria-live="polite" hidden></p>
+
+      <form id="chat-form" class="composer" autocomplete="off">
+        <textarea id="chat-input" rows="1" placeholder="输入消息… (Enter 发送)" maxlength="2000"></textarea>
+        <button id="chat-send" class="send-orb" type="submit" aria-label="发送消息">
+          <svg class="icon"><use href="#i-send"/></svg>
+        </button>
+      </form>
+    </section>
+
+    <audio id="live-audio" hidden></audio>
+  </div>
+
+  <!-- ================= MODAL: AVATAR & EXPRESSION ================= -->
+  <dialog id="modal-avatar" class="glass-modal">
+    <div class="modal-head">
+      <div><span class="eyebrow">01 / PRESENCE</span><h2>角色与表现</h2></div>
+      <button class="icon-close" data-close="modal-avatar" type="button" aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <p class="modal-desc">Live2D 素材仅在当前浏览器内存核验并渲染，绝不上传服务器。</p>
+      <div class="row-actions">
+        <button id="a-open" class="btn-primary" type="button">载入本机角色</button>
+        <button id="a-close" class="btn-ghost" type="button" hidden>卸载角色</button>
+      </div>
+      <p id="a-note" class="modal-note" role="status"></p>
+
+      <div id="a-controls" class="control-group" hidden>
+        <label class="group-label">表情姿态</label>
+        <div class="chip-grid" id="face-chips">
+          <button type="button" class="chip active" data-face="neutral">自然</button>
+          <button type="button" class="chip" data-face="smile">微笑</button>
+          <button type="button" class="chip" data-face="shy">害羞</button>
+          <button type="button" class="chip" data-face="surprise">惊讶</button>
+        </div>
+
+        <label class="group-label" for="zoom-range">构图缩放 <span id="zoom-val">100%</span></label>
+        <input id="zoom-range" class="range-input" type="range" min="75" max="140" step="5" value="100">
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ================= MODAL: AGENDA ================= -->
+  <dialog id="modal-agenda" class="glass-modal">
+    <div class="modal-head">
+      <div><span class="eyebrow">02 / TIMELINE</span><h2>日程簿</h2></div>
+      <button class="icon-close" data-close="modal-agenda" type="button" aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <form id="agenda-form" class="inline-form">
+        <input id="agenda-title" type="text" maxlength="120" required placeholder="新增或编辑日程标题…">
+        <div class="inline-form-row">
+          <input id="agenda-date" type="date" required>
+          <button id="agenda-save" class="btn-primary" type="submit"><svg class="icon-sm"><use href="#i-plus"/></svg> 保存</button>
+          <button id="agenda-cancel-edit" class="btn-ghost" type="button" hidden>取消</button>
+        </div>
+      </form>
+      <div id="agenda-list" class="list-stack"></div>
+      <div id="agenda-versions" class="versions-box" hidden>
+        <div class="versions-head"><span>修订历史</span><button id="versions-close" class="mini-btn" type="button">收起</button></div>
+        <ol id="versions-list" class="versions-list"></ol>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ================= MODAL: HISTORY ================= -->
+  <dialog id="modal-history" class="glass-modal wide">
+    <div class="modal-head">
+      <div><span class="eyebrow">03 / LOG</span><h2>对话记录</h2></div>
+      <button class="icon-close" data-close="modal-history" type="button" aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <input id="history-filter" class="search-input" type="search" placeholder="筛选已载入的对话原文…">
+      <div id="history-list" class="history-stack"></div>
+    </div>
+  </dialog>
+
+  <!-- ================= MODAL: DEVICES & SESSION ================= -->
+  <dialog id="modal-devices" class="glass-modal">
+    <div class="modal-head">
+      <div><span class="eyebrow">04 / SESSION</span><h2>设备与会话</h2></div>
+      <button class="icon-close" data-close="modal-devices" type="button" aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <div class="meta-strip">
+        <div><span>当前节点</span><strong>CN-BJ · Qwen-Flash</strong></div>
+        <div><span>语音合成</span><strong>Maia · 24kHz</strong></div>
+      </div>
+      <div id="device-list" class="list-stack"></div>
+      <div class="modal-footer">
+        <a class="link-quiet" href="/current76">旧版诊断页</a>
+        <button id="btn-logout" class="btn-danger" type="button"><svg class="icon-sm"><use href="#i-logout"/></svg> 退出当前会话</button>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

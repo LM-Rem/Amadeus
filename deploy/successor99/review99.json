@@ -1,0 +1,20 @@
+{
+  "Amadeus-Daily99.cmd": "69f90da7cb76b8f7ee9b768f68808f7e6ed35a99c5adff23623c499d40a20d0c",
+  "README.md": "13ebd46fb41f52eb18fd2d79a352edb6c6b5f9014228c51a1135acfab334a17d",
+  "amadeus/daily99.py": "bd8454f96b981bde0b473765a9b455e452569d02cef07ebd7fe36563cc4d1efe",
+  "amadeus/daily99_snapshot.py": "55ab40a2f9e5c7536f52612d3766a6f68e65dde21cf3452ef8042f8bce6ca88d",
+  "amadeus/web_qwen38_text.py": "e42c6e4585ed2062ab2f26cfe07a07a3a2e97f4c34889e7d7f63b5167b7f09a3",
+  "amadeus/web_qwen_audio31.py": "e6e489c2f465213c9bd64ad29db17ad45eb02a6e10bebdb0bf384440abec9bc7",
+  "amadeus/web_successor_budget.py": "72e5e1e44d51fc9dd53c0db18487281a388ff91c1e862e42e4b68e4814596c96",
+  "amadeus/web_successor_current.py": "be6ed3fe318e521ab733cfd54af549f6961e3692ee373f23e25b709cd891f64d",
+  "amadeus/web_successor_loopback.py": "b88cc3ef8e9a8b3b9dbc3d0b70a22430b2d67e308c77d882bc34338f80848556",
+  "amadeus/web_successor_migrate.py": "4aaf244b5f8db49dd040ed28255fba8cf63dc08b38907014ae55c46ce00a9f71",
+  "amadeus/web_successor_pricing.py": "00ff052e7e3477a2b4d1d0a5a12131aff48f7ed095f8505b4e1aa5d6a73407c1",
+  "amadeus/web_successor_read99.py": "b827ef7e526b0d3e7226047c83fec3c4e6b43db93e9485aa1d5418b874b0b742",
+  "amadeus/web_successor_text.py": "afdb855d8daf4cddf4645e92018007eb8c8277cc190696c07547c6d619c46212",
+  "amadeus/web_successor_voice.py": "08ed26b79dd834b6d725c0cd2469d84ec9532c46556dfc37c761ffb46b01eade",
+  "amadeus/web_turn_reading.py": "832b0c980850037de75dac73f62997ef58d0ba3963237c173ea0180924fc2756",
+  "clients/turn95/panel.html": "efdcc0559aec3580fa8c8971395eca0980beeb4eee10b6b8014fc289a1e6e186",
+  "clients/turn95/turn.js": "70235604642857aa07a4105887908d9f54e01a8348e234d25b7bc874688996ad",
+  "research/clients/web_tls_fixture.py": "5020622be2791f6116e0e13779c77c0bc42eb15bd09e0789279670cec270f3c0"
+}

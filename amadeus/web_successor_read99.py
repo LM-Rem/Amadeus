@@ -105,41 +105,47 @@ class _Read(whole._Mix):
         with self.server.gate:
             try:
                 if self._owner()!=owner:whole.deny("unauthorized",401)
-                t=c.get(owner,data["turn"]);g=getattr(t,"grant95",None)
                 if act=="stop":
-                    if g:g.phase="stopped";c.drop(owner)
+                    if type(data["turn"]) is not str or not data["turn"]:whole.deny("successor_consent_required",403)
+                    t=c.by_owner.get(owner)
+                    if t is not None and t.key==data["turn"]:
+                        g=getattr(t,"grant95",None)
+                        if g:g.phase="stopped"
+                        c.drop(owner)
                     reply={"stopped":True}
-                elif act=="quote":
-                    if t.spent or g and g.phase!="offered":whole.deny("turn_already_used")
-                    rows,prices,tier=_parts(c,t);preflight(ledger,prices)
-                    g=t.grant95=whole.Grant(secrets.token_urlsafe(24),prices,rows,MODE,tier,min(t.deadline,time.monotonic()+45))
-                    reply={"offer":g.offer,"rows":[{"ja":ja,"zh":zh} for ja,zh in rows],"mode":MODE,"tier":tier,
-                           "total":len(rows),"estimate":sum(prices)}
-                elif act=="approve":
-                    if (not g or g.phase!="offered" or g.offer!=data["offer"] or data["consent"]!=ALL or
-                            time.monotonic()>=g.quote_until or t.spent):whole.deny("turn_consent_required",403)
-                    if _parts(c,t)!=(g.rows,g.prices,g.tier):whole.deny()
-                    preflight(ledger,g.prices);g.phase="granted";g.cursor=secrets.token_urlsafe(24)
-                    reply={"cursor":g.cursor}
                 else:
-                    i=data["index"]
-                    if act=="one":
-                        if data["consent"]!=ONE:whole.deny("successor_consent_required",403)
-                        if g and g.phase!="offered":whole.deny("whole_turn_already_active")
-                        if type(i) is not int or not 0<=i<len(t.parts) or i in t.spent:whole.deny("segment_not_available")
-                        c.source(t);words=t.parts[i].ja;cost=estimate(words)
-                        if (type(data["estimateNano"]) is not int or data["estimateNano"]!=cost or
-                                type(data["planYuan"]) is not int or data["planYuan"]!=preflight(ledger,(cost,))):
-                            whole.deny("successor_consent_required",403)
-                    else:
-                        if (not g or g.phase!="granted" or type(i) is not int or i!=g.index or i>=len(g.rows) or
-                                data["cursor"]!=g.cursor or t.spent!=set(range(i))):whole.deny("turn_step_refused")
-                        g.phase="admitting";g.cursor=""
+                    t=c.get(owner,data["turn"]);g=getattr(t,"grant95",None)
+                    if act=="quote":
+                        if t.spent or g and g.phase!="offered":whole.deny("turn_already_used")
+                        rows,prices,tier=_parts(c,t);preflight(ledger,prices)
+                        g=t.grant95=whole.Grant(secrets.token_urlsafe(24),prices,rows,MODE,tier,min(t.deadline,time.monotonic()+45))
+                        reply={"offer":g.offer,"rows":[{"ja":ja,"zh":zh} for ja,zh in rows],"mode":MODE,"tier":tier,
+                               "total":len(rows),"estimate":sum(prices)}
+                    elif act=="approve":
+                        if (not g or g.phase!="offered" or g.offer!=data["offer"] or data["consent"]!=ALL or
+                                time.monotonic()>=g.quote_until or t.spent):whole.deny("turn_consent_required",403)
                         if _parts(c,t)!=(g.rows,g.prices,g.tier):whole.deny()
-                        preflight(ledger,g.prices[i:]);words=g.rows[i][0]
-                    if not c.slot.acquire(False):whole.deny("voice_busy",429)
-                    t.spent.add(i)
-                    if not single:g.phase="busy"
+                        preflight(ledger,g.prices);g.phase="granted";g.cursor=secrets.token_urlsafe(24)
+                        reply={"cursor":g.cursor}
+                    else:
+                        i=data["index"]
+                        if act=="one":
+                            if data["consent"]!=ONE:whole.deny("successor_consent_required",403)
+                            if g and g.phase!="offered":whole.deny("whole_turn_already_active")
+                            if type(i) is not int or not 0<=i<len(t.parts) or i in t.spent:whole.deny("segment_not_available")
+                            c.source(t);words=t.parts[i].ja;cost=estimate(words)
+                            if (type(data["estimateNano"]) is not int or data["estimateNano"]!=cost or
+                                    type(data["planYuan"]) is not int or data["planYuan"]!=preflight(ledger,(cost,))):
+                                whole.deny("successor_consent_required",403)
+                        else:
+                            if (not g or g.phase!="granted" or type(i) is not int or i!=g.index or i>=len(g.rows) or
+                                    data["cursor"]!=g.cursor or t.spent!=set(range(i))):whole.deny("turn_step_refused")
+                            g.phase="admitting";g.cursor=""
+                            if _parts(c,t)!=(g.rows,g.prices,g.tier):whole.deny()
+                            preflight(ledger,g.prices[i:]);words=g.rows[i][0]
+                        if not c.slot.acquire(False):whole.deny("voice_busy",429)
+                        t.spent.add(i)
+                        if not single:g.phase="busy"
             except (ValueError,sqlite3.Error,OSError):whole.deny("turn_budget_or_source_unavailable")
         if act not in ("next","one"):return self._json(200,reply)
         try:

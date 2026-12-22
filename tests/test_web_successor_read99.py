@@ -136,3 +136,15 @@ class Both(TestCase):
                 status,body,_=job.result(timeout=3);self.assertNotEqual(status,200);self.assertTrue(isinstance(body,dict))
             finally:self.release.set()
         self.assertEqual((len(self.calls),self.money.status()["unresolved"]),(2,1))
+
+    def test_stop_is_idempotent_after_current_stop_and_scoped_to_owner(self):
+        t1,_=self.turn()
+        self.assertEqual(self.c.api("current76/stop",{"turn":t1}),{"stopped":True})
+        self.assertEqual(self.c.api("turn95/stop",{"turn":t1}),{"stopped":True})
+        t2,d2=self.turn()
+        self.assertEqual(self.c.api("turn95/stop",{"turn":t1}),{"stopped":True})
+        self.assertEqual(self.c.api("current76/show",{"turn":t2})["status"],d2["status"])
+        self.assertEqual(self.b.api("turn95/stop",{"turn":t2}),{"stopped":True})
+        self.assertEqual(self.c.api("current76/show",{"turn":t2})["status"],d2["status"])
+        self.assertEqual(self.c.api("turn95/stop",{"turn":t2}),{"stopped":True})
+        self.c.api("turn95/quote",{"turn":t2},status=404)

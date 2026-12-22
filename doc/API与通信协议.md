@@ -316,3 +316,9 @@ Windows P5 本机角色窗独立于对话协议：临时 127.0.0.1 HTTP、可忽
 可选 CPU 角色声由聊天进程启动独立本机工作进程，通过匿名 stdin/stdout JSON 传递当前有界日语短句与 24 kHz 浮点 PCM；不套接字监听、不附带账户、历史或用户录音、不存合成 WAV。该进程本地校验转换产物，超时或资源不足明确回退固定声。合成中的 Esc 结束自有语音子进程并拒收旧波形，播放中的 Esc 沿用原输出取消票据。关闭应用回收子进程，不触碰 Ollama 或系统 GPU 设置。
 
 日用当前回答页另有可选的[浏览器本地角色桥](日用网页本地角色.md)。只提供登录后读取的项目框架，不增加素材写入端点；父页仅传本地口型强度、固定表情及停/复位，文件不跨进程上传。
+
+自控日常全屏前端扩展路由（[web_daily_live.py](../amadeus/web_daily_live.py)，仅直连回环、无转发头）：
+
+- `GET /`、`GET /live.css`、`GET /live.js`：提供全新 Neo-Amadeus 全屏 Live2D 前端（`clients/live_ui/`）；`/` 的响应头 CSP 附加 `frame-src 'self'`，原 `/current76` 保留。
+- `GET /live-stage-frame`：需已登录会话（未登录 `401`），返回不透明沙盒页面（`X-Frame-Options: SAMEORIGIN`，独立 `sha256` 脚本哈希 CSP）；PC 与手机自适应全屏构图，父页仅传口型强度、固定表情、缩放比例与停/复位信号。
+- `GET /api/live-avatar-pack`：需已登录会话（未登录 `401`），仅只读返回受限私有目录中常规文件 `private_avatar/role.av86`（`<= 12 MiB`，缺失返回 `404`），无任何上传或写入端点；前端将其零拷贝传入不透明沙盒完成 33 件 SHA-256 核验后渲染。
