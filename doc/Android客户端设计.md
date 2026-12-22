@@ -1,5 +1,7 @@
 # Android 客户端设计
 
+> P10 新主线是手机浏览器。登录云或已授权的电脑服务即可聊天、编辑和收听，无需手机模型。先验前台、移动网重连与播放，锁屏等缺口再评估 PWA 或原生增强。下文 Pocket、端侧推理、USB 和 APK 计划限原生分支维护。 见[新路线](项目开发路线图.md)。
+
 [P9 手机改期版](P9-手机改期.md)使用独立包名和单独的合成授权，支持暂存、取消、确认及重连核对。日常 Pocket 权限不变。
 
 [P9 Android TLS 合成试点](P9-Android-TLS-Pilot.md) 是另一独立测试应用，只供专用模拟器显式配对回环 TLS，不能用来替换下文的日常应用。
@@ -45,7 +47,7 @@ Windows 和连接版均更新后，在手机手动连接。手机按顺序提交
 
 [包身份复验](../research/clients/pocket_package_compat.py)固定当前两类 APK 的文件摘要并验证签名、架构和最低系统版本。普通连接版是 `org.amadeus.pocket`（版本号 1、原本地签名），恢复候选是 `org.amadeus.pocket.privatenext`（版本号 2、独立验收签名）；两者都要求 API 30（Android 11）或以上。候选的数字版本更大也不会更新普通版。 在 x86_64 专用模拟器并装后，普通版 UID 不变、候选首屏空白；两边冷启动仍各看到自己的合成记录。ARM64 只做了验包。试用时可关闭候选、直接回到普通版；不应清除、复制或重置普通版的加密聊天、草稿、配对和安装编号。
 
-**将来如何原位交付普通 Connected 修复**：已有[授权制作的同签名 v2 隔离测试候选](handoff/2026-12-21-02-pocket-connected-signed-candidate.md)，只验包，不是发布更新或实机覆盖许可。普通旧包和日常入口不变。以下是准备至核对工件的步骤。
+**将来如何原位交付普通 Connected 修复**：已有[授权制作的同签名 v2 隔离测试候选](archive/handoff/2026-12-21-02-pocket-connected-signed-candidate.md)，只验包，不是发布更新或实机覆盖许可。普通旧包和日常入口不变。以下是准备至核对工件的步骤。
 
 1. 对每个 ABI 明确提供同一个大于原件的构建号，例如 `python tools/build_android_preview.py --pocket-connected --connected-update-version-code 2 --abi arm64-v8a --sdk <已有 SDK> --studio <已有 Android Studio>`，再为 `x86_64` 准备同版。只输出 `build/pocket-connected-unsigned-updates/v2/*.apk.unsigned`，重复不会覆盖；它不是安装包，也不触发签名或安装。2 仅在确认目标是版本 1 时才合适。
 2. 只有已确认可用原签名且另获许可，才在受信签名环境分别签名。把两个已签 APK 交给[只读身份门禁](../tools/pocket_connected_upgrade.py)：`python tools/pocket_connected_upgrade.py --sdk <已有 SDK> --java <已有 Java> check --version-code 2 --installed-version-code 1 --arm64 <已签 ARM64 APK> --x86-64 <已签 x86_64 APK>`。门禁会核对两份固定旧包、新包的普通包名、实际构建号、ABI、权限和单一当前签名的公开证书；它不搜索密钥、不签名、不发布、不接设备。明确填入目标安装的真实构建号，不猜测或填假值。

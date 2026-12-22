@@ -4,12 +4,12 @@
 
 ## 任务与基线
 
-- 原生子代理，feat/plan-history@1832260。承接 [#59 源码超时与手动重试](../archive/handoff/2026-12-21-59-local-retry.md)、[#32 启动模型状态](../archive/handoff/2026-12-21-32-startup-model-status.md)、[冻结 .118](2026-12-21-11-windows-input-preview.md)。核对工作区，保留其它改动。
+- 原生子代理，feat/plan-history@1832260。承接 [#59 源码超时与手动重试](2026-12-21-59-local-retry.md)、[#32 启动模型状态](2026-12-21-32-startup-model-status.md)、[冻结 .118](2026-12-21-11-windows-input-preview.md)。核对工作区，保留其它改动。
 - 针对早先遇过的本机 Ollama HTTP 404：固定 Windows .118 安装、始终撤下的真实 Tk 窗口、全合成 SQLite 和独占回环服务，核对离线、服务上线但未登记、模型登记后的输入草稿与显式重发。
 
 ## 改动与决定
 
-- 新增[可重复的实装定向研究夹具](../../research/clients/windows_installed_ollama_recovery.py)。用匹配管理器在空根执行 verify/install/activate/status，在独立解释器由实装 Gemma 入口进入真实主窗。保留真实 Ollama 适配与本机就绪检查，仅换注入的回环端口；窗口永不显示，禁开外设、模型服务与外部网络。
+- 新增[可重复的实装定向研究夹具](../../../research/clients/windows_installed_ollama_recovery.py)。用匹配管理器在空根执行 verify/install/activate/status，在独立解释器由实装 Gemma 入口进入真实主窗。保留真实 Ollama 适配与本机就绪检查，仅换注入的回环端口；窗口永不显示，禁开外设、模型服务与外部网络。
 - 既有行为通过，不修改产品代码、配置、默认值、签名或冻结包，不覆盖听感和联机验收。
 
 ## 验证与限制

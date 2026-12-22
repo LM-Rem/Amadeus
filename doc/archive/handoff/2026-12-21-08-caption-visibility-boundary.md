@@ -4,12 +4,12 @@
 
 ## 任务与基线
 
-- 原生子代理，feat/plan-history@1832260。承接 [原 .116 可视耐久 #30](../archive/handoff/2026-12-21-30-installed-desktop-soak.md)、[纯逻辑耐久 #28](../archive/handoff/2026-12-21-28-installed-desktop-logic-soak.md) 及 [冻结 .118](2026-12-21-11-windows-input-preview.md)。核对 Q25、V2、手册及 Git 主线，保留并行工作。与 .118 单句麦克风、可视、声音和长时验收均分开。
+- 原生子代理，feat/plan-history@1832260。承接 [原 .116 可视耐久 #30](2026-12-21-30-installed-desktop-soak.md)、[纯逻辑耐久 #28](2026-12-21-28-installed-desktop-logic-soak.md) 及 [冻结 .118](2026-12-21-11-windows-input-preview.md)。核对 Q25、V2、手册及 Git 主线，保留并行工作。与 .118 单句麦克风、可视、声音和长时验收均分开。
 - 原 #30 第 14 组首问收到正文且落库，但窗口当时不可见，字幕判据失败，原日志无法确定如何取消映射。既有边缘测试可证明 Unmap 清字幕，不直接校验隐藏过程中完成的普通回合继续落库、恢复后旧字幕不会补出。
 
 ## 改动与决定
 
-- 仅加 [定向回归](../../tests/test_caption_visibility_session.py)：同一真实 Tk 窗一直撤下，只模拟 `winfo_viewable` 及根/子 Unmap 与焦点事件。实际产品 Session、对话文本、临时 SQLite 与字幕控件均使用正常代码，只有模型回复、播放票据检查和映射状态用可控合成值。
+- 仅加 [定向回归](../../../tests/test_caption_visibility_session.py)：同一真实 Tk 窗一直撤下，只模拟 `winfo_viewable` 及根/子 Unmap 与焦点事件。实际产品 Session、对话文本、临时 SQLite 与字幕控件均使用正常代码，只有模型回复、播放票据检查和映射状态用可控合成值。
 - 证实既有行为符合手册，不改业务或研究判据、不打包、不调整用户窗口或设备。不会把未实际可见的字幕视为现场通过；也不将这次定向归因为 #30 的窗口不可见原因。
 
 ## 验证与限制

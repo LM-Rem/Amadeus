@@ -6,14 +6,14 @@
 
 - 随后用户明确同意在已接 USB 的 Neo7 SE 并装普通 v1，再仅针对它覆盖到普通 v2。另一个精确 Field83 保留；不允许卸载、清数据、连接 Pocket 记忆或 Link、启动外网/模型服务、读取手机日常资料或操作其他应用。
 
-- Dot 原生子代理，feat/plan-history@1832260，暂存 0、修改 55、删除 10、未跟踪 209，保留并行工作。承接 [#07 源码](2026-12-21-07-pocket-private-source.md)、[#02 同签候选](2026-12-21-02-pocket-connected-signed-candidate.md)、[#71 旧身份](../archive/handoff/2026-12-21-71-pocket-package-compatibility.md)。主控登记索引。
-- 最初授权的范围仅为独立模拟器同包更新；下列实体阶段另获本人授权。仅使用精确普通 Connected x86_64 v1（SHA-256 `a84890ab…7b`）与 [已验签 v2](../../build/pocket-connected-upgrade-candidate-v2/Amadeus-Pocket-Connected-Upgrade-v2-x86_64.apk)（`de26ffafe6b5b390632da0e2335d5d39e8d07b80471ec1479df12fa98dc27fb4`），包名 `org.amadeus.pocket`、原单 v3 公开证书；不触实体、用户默认 APK、私钥、Field83、日常资料或生产同步。
+- Dot 原生子代理，feat/plan-history@1832260，暂存 0、修改 55、删除 10、未跟踪 209，保留并行工作。承接 [#07 源码](2026-12-21-07-pocket-private-source.md)、[#02 同签候选](2026-12-21-02-pocket-connected-signed-candidate.md)、[#71 旧身份](2026-12-21-71-pocket-package-compatibility.md)。主控登记索引。
+- 最初授权的范围仅为独立模拟器同包更新；下列实体阶段另获本人授权。仅使用精确普通 Connected x86_64 v1（SHA-256 `a84890ab…7b`）与 [已验签 v2](../../../build/pocket-connected-upgrade-candidate-v2/Amadeus-Pocket-Connected-Upgrade-v2-x86_64.apk)（`de26ffafe6b5b390632da0e2335d5d39e8d07b80471ec1479df12fa98dc27fb4`），包名 `org.amadeus.pocket`、原单 v3 公开证书；不触实体、用户默认 APK、私钥、Field83、日常资料或生产同步。
 
 ## 改动与决定
 
 - 实体阶段仅使用 SDK 对确切包做普通 v1 无 `-r` 的全新安装，API 37、ARM64、仅 owner profile，预检普通包不存在且无保留记录、两件 ARM64 原 SHA 和原单 v3 公开签名、Field83 单独已在。在用户报告普通 v1 本地合成问答与重开读回后，才用同签 ARM64 v2 对这一普通包原位覆盖。
 
-- [专用门禁](../../research/clients/pocket_connected_upgrade_retention.py)默认仅帮助。隔离无声 API37 x86_64 LinkClean、专属 ADB/来宾，无 Wi-Fi／移动数据／默认路由；只给该模拟器建一个自有回环和临时合成 SQLite、归档。旧应用用内置本机模型生成一条合成历史；与临时电脑配对选唯一合成「面试」，显式断开后保存改期草稿但从不提交。手机安装标识只在 Desktop fixture 内存作前后相等判断，不记录其值，临时代码不进入日志。
+- [专用门禁](../../../research/clients/pocket_connected_upgrade_retention.py)默认仅帮助。隔离无声 API37 x86_64 LinkClean、专属 ADB/来宾，无 Wi-Fi／移动数据／默认路由；只给该模拟器建一个自有回环和临时合成 SQLite、归档。旧应用用内置本机模型生成一条合成历史；与临时电脑配对选唯一合成「面试」，显式断开后保存改期草稿但从不提交。手机安装标识只在 Desktop fixture 内存作前后相等判断，不记录其值，临时代码不进入日志。
 - 桌面只允许已知一条合成原文和草稿核对，不接受任何手机改期。真实覆盖后以原账本重新手动配对，由新旧的几项实证分别判断：包/UID/首装时间、原问答正常解密、草稿及原来源、同安装号、无自动配对或改期。私密壳另测新 v2 已安装后的同任务进程回收，不把更新包当成 Android 必然复用任务。
 
 ## 验证与限制

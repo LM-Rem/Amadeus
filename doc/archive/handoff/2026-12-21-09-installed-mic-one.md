@@ -4,7 +4,7 @@
 
 ## 任务与基线
 
-- Dot 原生子代理，feat/plan-history@1832260。承接 [冻结 .118 安装预览](2026-12-21-11-windows-input-preview.md)及 [现行验收矩阵](../archive/handoff/2026-12-21-10-field-current-matrix.md)。本人明确同意试麦，只核验按住说话到未发送草稿。
+- Dot 原生子代理，feat/plan-history@1832260。承接 [冻结 .118 安装预览](2026-12-21-11-windows-input-preview.md)及 [现行验收矩阵](2026-12-21-10-field-current-matrix.md)。本人明确同意试麦，只核验按住说话到未发送草稿。
 
 ## 改动与决定
 

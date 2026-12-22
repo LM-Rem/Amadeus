@@ -4,11 +4,11 @@
 
 ## 任务与基线
 
-- Dot 原生子代理，feat/plan-history@1832260，保留已有未提交工作。基于冻结 [.117](../archive/handoff/2026-12-21-22-windows-setup-preview.md)，合入 [#12 识别素材](../archive/handoff/2026-12-21-12-preview-asr-opt-in.md)、[#16 USB 配对](../archive/handoff/2026-12-21-16-usb-link-repair.md)、[#19 检索整理](../archive/handoff/2026-12-21-19-rank-event-parts.md)。[#14](../archive/handoff/2026-12-21-14-video-fixture-tk-cleanup.md) 是测试夹具，不打包。冻结日常入口未改。
+- Dot 原生子代理，feat/plan-history@1832260，保留已有未提交工作。基于冻结 [.117](2026-12-21-22-windows-setup-preview.md)，合入 [#12 识别素材](2026-12-21-12-preview-asr-opt-in.md)、[#16 USB 配对](2026-12-21-16-usb-link-repair.md)、[#19 检索整理](2026-12-21-19-rank-event-parts.md)。[#14](2026-12-21-14-video-fixture-tk-cleanup.md) 是测试夹具，不打包。冻结日常入口未改。
 
 ## 改动与决定
 
-- 独立产物 [Amadeus-Windows-Input-0.1.0-preview.118.zip](../../build/windows-input-preview/Amadeus-Windows-Input-0.1.0-preview.118.zip)，外包 SHA-256 `3cc3582341f3f2dc3c75794ec4d542472126c02c596f235c7d2dc3e7b464f0ec`。外层只有说明、清单、内包和匹配的管理器；内包 SHA-256 `417d3da9cdd5cdb8ae3d5ce0ac15a259d23fa0d553746e9e168c75686db5e1a7`，管理器 `09e784a119e483c661b36634fd8766fdbf140bca279bb82ee61aa037ebeefc1a`。继承旧包 98 个固定白名单，恰 12 个已审成员变更；管理器只有相同的已审核模块变化，未打包任何模型、权重／词表、音频、角色素材、依赖、设备凭据、配置或个人档案。
+- 独立产物 [Amadeus-Windows-Input-0.1.0-preview.118.zip](../../../build/windows-input-preview/Amadeus-Windows-Input-0.1.0-preview.118.zip)，外包 SHA-256 `3cc3582341f3f2dc3c75794ec4d542472126c02c596f235c7d2dc3e7b464f0ec`。外层只有说明、清单、内包和匹配的管理器；内包 SHA-256 `417d3da9cdd5cdb8ae3d5ce0ac15a259d23fa0d553746e9e168c75686db5e1a7`，管理器 `09e784a119e483c661b36634fd8766fdbf140bca279bb82ee61aa037ebeefc1a`。继承旧包 98 个固定白名单，恰 12 个已审成员变更；管理器只有相同的已审核模块变化，未打包任何模型、权重／词表、音频、角色素材、依赖、设备凭据、配置或个人档案。
 - 文字可直接试用；`launch gemma` / `launch live2d` 仅在明确指定试用根和本机 `--asr-root` 时核验识别素材。不存在、内容不符或不可用时走文字，不记住 ASR 目录，也不主动开麦。选择已有 Ollama 模型仓与准备角色及识别素材是独立步骤。旧 .117 没有 ASR 参数，外包核对仍为 `5bb42a1962342da7df60ba89b3dabf217851871a556ff8fb64f0b0519ead6347`。
 
 ## 验证与限制

@@ -1,5 +1,49 @@
 # API 与通信协议 · v0 草案
 
+## W1 本机开发版：回环 HTTP
+
+仅 `http://127.0.0.1:<port>`，单用户开发口令由环境变量 `AMADEUS_WEB_PASSWORD` 传入。只用独立 W1 库和合成数据；无生产账号、TLS、WSS、跨节点复制、真实模型或音频。浏览器要打开进程打印的地址，不能把 `localhost`、主机 IP 或其他端口当作同一来源。
+
+|路径|请求|成功结果|
+|---|---|---|
+|`POST /api/login`|JSON：`password, device_name`|设置本会话 Cookie；返回 `csrf, device_id, device_name, node:"local"`|
+|`GET /api/session`|会话 Cookie|同上四字段（不重新登录）|
+|`GET /api/state`|会话 Cookie|同一快照：`revision`、`messages:[{id,role,text}]`（角色 user/assistant）和 `agenda:[{id,title,date}]`|
+|`POST /api/chat`|JSON：`op_id, text`|最新快照；回复标明离线模拟，文字本身不修改日程|
+|`POST /api/agenda`|JSON：`op_id, title, date`；修改时另带 `id`|最新快照；日期格式 `YYYY-MM-DD`|
+|`POST /api/delete`|JSON：`op_id, id`|最新快照；撤回该日程及引用它的旧模拟答复，不删除用户自写的原文|
+|`GET /api/devices`|会话 Cookie|`devices:[{id,name,current}]`；列表项是登录会话，不是硬件身份|
+|`POST /api/revoke`、`POST /api/logout`|分别为 `{id}`、空对象|`{ok:true}`；被撤销或退出的会话不能继续读写|
+
+除登录外，所有 POST 要求有效会话、同源 Origin、`X-CSRF-Token` 和 JSON 请求体。登录入口校验 Host 及已提供的 Origin。Cookie 限 `/api/`，带 HttpOnly 和 SameSite=Strict；本地 HTTP 不可照搬到公网。没有正文日志。错误响应为 `{"error":"英文码"}`：未登录、撤销、失效或重启后旧会话为 401，来源或 CSRF 不符为 403；不合法的业务输入 400，对象不存在 404，操作号冲突 409，登录限速 429。
+
+三种业务写入使用客户端生成的 UUID `op_id`。同号同载荷即使漏掉回执或服务已重启，也只返回**当前**快照，不重放历史快照；同号不同载荷拒绝。轮询或重连后用完整快照更新视图，401 要清除敏感视图。W1 的「更新」仅说明同一个本机库已有该修订，不表示另一台主机落盘。会话只在服务进程内存中；停止进程并不会清空 W1 数据库。
+
+## W5–W6 双节点开发版：回环 HTTP
+
+`--node cloud` 与 `--node pc` 使用分别新建的 SQLite 库。电脑通过 `--peer http://127.0.0.1:<port>` 主动联系云；没有云时电脑可冷启动和本地读写。W1 不带 `--node`，库和接口行为不变。
+
+- 浏览器仍用 W1 的 Cookie、同源 Origin 和 CSRF。登录、会话返回 `node:"cloud"|"pc"`；双节点状态和业务写响应带 `sync:{node,status,pending,last_sync,error}`。状态为 `offline|connecting|syncing|synced|paused|error`，`pending` 为未获对端持久确认的本地事件数。 `last_sync` 是最近成功交换的 UTC 时间或 null，`error` 是英文错误码或 null。单次业务保存成功不表示已同步；保存不因对端离线或鉴权失败而回滚。
+- `POST /api/sync` 接受 `{"action":"pause"}`、`{"action":"resume"}` 或 `{"action":"now"}`，仅电脑端；暂停传输不暂停本地读写。云端和 W1 无该控制。 `POST /api/history` 接受 `{"id":"日程ID"}`，返回 `{history:[{title,date,node,modified_ms,current}]}`，按版本升序。已删对象不返回旧正文。
+- 电脑向模拟云的内部 `POST /_sync/exchange` 交换节点身份、确认游标和有界事件批次。内部负载为版本 `1` 的 JSON，带 `node,identity,peer,head,received,ack,quarantine,events`；每批至多 50 条，总量有 1 MiB 上限。它不是浏览器接口，没有 Cookie 会话，验证独立的 `Authorization: Bearer` 节点令牌（环境变量 `AMADEUS_SYNC_TOKEN`）；拒绝浏览器来源。节点令牌不授予浏览器登录权限，浏览器口令不授予节点复制权限。电脑没有这个入站交换路由。内部载荷为实验合同，不当成公开或生产接口。
+- `head` 表示发送方的本地事件总序号，`received` 表示发送方已连续接收的对端序号，`ack` 表示发送方已获对端确认的本地序号。双方都要确认最新进度。`quarantine` 标记是否仍有异常时间版本待核对。任一端报告隔离时，两端交换后均返回 `clock_quarantine`，不推进上次成功时间。即使待发为零，界面也不能宣称已同步。
+- 旧副本低于保留的确认水位，禁止用浏览器读状态、读历史或写入，返回 `409 snapshot_rollback`；节点交换也不能让旧库上线。错误节点身份报 `wrong_replica`。须保留原节点身份和同步状态，恢复步骤见 [P9](P9云端同步服务设计.md#本机双节点的恢复与边界)。
+- 只传普通合成日程、离线模拟消息及其变化。不代理模型、不开放公网，不提供真实账号/数据迁移。节点选择、网络地址与数据库不是浏览器可写操作。
+
+## Web 与节点协议草案（生产目标，待实现）
+
+本节为[目标架构](系统架构设计.md)的逻辑消息，路径、编码和超时尚未冻结。沿用平台无关事件，消息带协议版本、请求 ID、会话范围和取消关联。服务从认证上下文确定用户与设备，拒绝跨会话重放。下文已有回环、USB 和 P9 试点接口继续隔离。
+
+|通道|请求与返回|失败与恢复|
+|---|---|---|
+|浏览器 HTTPS 会话|登录所选服务，返回节点身份、权限、同步状态与短期会话。退出、撤销设备使会话失效|WSS 握手和续连复核来源与会话。过期断流，清敏感视图并重新登录，禁止向另一地址转送凭据|
+|模型目录|电脑出站认证后发 model.register、heartbeat、unregister，按节点和模型版本标识。服务向浏览器推送目录变化|进程退出、心跳超时或模型卸载时失效。请求绑定具体模型，不可用返回 model_unavailable，由用户重新选择|
+|推理|chat.start 携带模型标识和操作 ID，服务先核对授权与预算，再发最少上下文。按序推送回复片段和结束状态|取消传至推理与合成端，丢弃迟到片段。执行结果未知先查回执，不自动换供应商|
+|语音|audio.start 声明轮次、租约、段号、格式、采样率和时间基准，音频帧带序号与时间戳。字幕和动作按播放进度对齐|audio.stop 立即停本端并向上游取消。仅 played 回执推进连续已播范围。过期轮次和重复帧丢弃，断流后手动续读|
+|同步|sync.hello 核对库身份、代次与游标，sync.pull/push 交换受权事件，sync.ack 返回连续水位。浏览器按操作 ID 提交，订阅变更|未登录拒绝，重复 ID 内容相异拒绝。缺口补拉，代次异常暂停，收到撤销先清理再确认。按[P9](P9云端同步服务设计.md)合并|
+
+浏览器只能调用获准的用户功能。整库复制、节点注册和模型任务领取要求单独的节点身份。浏览器收到的“已保存”必须注明节点，“已同步”需对端落盘回执。
+
 ## 本机管理与离线边界
 
 本机只读项目回忆在查询期间检查现有取消信号。中途取消返回 stopped，清除这次查询的 SQLite 进度回调，不产生回忆答复或来源。其他数据库错误仍由原有错误路径处理。

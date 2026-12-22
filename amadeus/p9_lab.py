@@ -21,6 +21,8 @@ from .p9_pairing import PairingController, PairingError
 PREFIX = "/lab/p9/v0"
 MAX_BODY = 4096
 IO_TIMEOUT = 1.5
+REJECT_DRAIN_LIMIT = 2 * MAX_BODY
+REJECT_DRAIN_TIMEOUT = 0.25
 
 
 class RequestError(Exception):
@@ -101,6 +103,24 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(raw)
+
+    def _finish_rejected_upload(self):
+        # Deliver the already-written response/FIN before discarding unread
+        # upload bytes. A direct close with queued input can reset Windows TCP
+        # before the client sees the status. This is not an application read.
+        self.wfile.flush()
+        self.connection.shutdown(socket.SHUT_WR)
+        deadline = monotonic() + REJECT_DRAIN_TIMEOUT
+        left = REJECT_DRAIN_LIMIT
+        while left:
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                break
+            self.connection.settimeout(remaining)
+            data = self.rfile.read1(left)
+            if not data:
+                break
+            left -= len(data)
 
     def _one_header(self, name):
         values = self.headers.get_all(name,())
@@ -204,6 +224,8 @@ class Handler(BaseHTTPRequestHandler):
         return 200, controller.claim(obj[key]) if key == "invitation" else controller.finish(obj[key])
 
     def _dispatch(self):
+        unread_upload = (self.command == "POST"
+                         and self.headers.get("Content-Length") not in (None, "0"))
         try:
             self._boundary()
             if len(self.path) > 512 or not self.path.startswith(self.protocol_prefix + "/"):
@@ -239,6 +261,7 @@ class Handler(BaseHTTPRequestHandler):
                     raw = self.rfile.read(size)
                     if len(raw) != size:
                         raise RequestError(400, "incomplete_body")
+                    unread_upload = False
                 if route in ("/pair/claim", "/pair/finish"):
                     status, result = self._pair_result(route, raw)
                 else:
@@ -256,6 +279,10 @@ class Handler(BaseHTTPRequestHandler):
             status, result = 500, {"error":"lab_failure"}
         try:
             self._reply(status,result)
+            # Only plain loopback sockets use TCP half-close. TLS pilot
+            # connections retain their own shutdown behavior.
+            if status >= 400 and unread_upload and type(self.connection) is socket.socket:
+                self._finish_rejected_upload()
         except OSError:
             pass
 

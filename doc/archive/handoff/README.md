@@ -4,6 +4,28 @@
 
 |记录|分支|执行方|范围|
 |---|---|---|---|
+|[2026-12-22 · Web 优先与云端、电脑协同](2026-12-22-03-web-cloud-pc.md)|feat/plan-history|Codex|已完成：架构与路线调整，仅文档|
+|[2026-12-22 · Live2D 全量表情与动作](2026-12-22-02-live2d-action-catalog.md)|feat/plan-history|Dot|已完成：10 表情、15 动作与独立口型|
+|[2026-12-22 · 清理已移除实验的文档残留](2026-12-22-01-doc-retired-experiment.md)|feat/plan-history|Dot|已完成：清理失效引用|
+|[2026-12-21 · Live2D 整轮持续表情](2026-12-21-00-live2d-expression-sustain.md)|feat/plan-history|Dot|跨段保持、末音渐退与即时取消|
+|[2026-12-21 · ai-poet Live2D 表演节奏对照](2026-12-21-00-ai-poet-expression-timing.md)|feat/plan-history|Dot|表情寿命、动作和朗读的源码比较|
+|[2026-12-21 · Live2D 表情调试](2026-12-21-00-live2d-expression-debug.md)|feat/plan-history|Dot|独立试播、自动门控与角色 Core 读数|
+|[2026-12-21 · Live2D 微笑可见性](2026-12-21-00-live2d-smile-visibility.md)|feat/plan-history|Dot|复现并修正微笑的可见性|
+|[2026-12-21 · Live2D 模型调试入口](2026-12-21-00-live2d-debug-entry.md)|feat/plan-history|Dot|查看单轮原始请求和回复|
+|[2026-12-21 · 本机角色受控表情意图](2026-12-21-00-live2d-expression-intent.md)|feat/plan-history|Dot|少量表情、播放时机与归中|
+|[2026-12-21 · ai-poet 同款角色本机接入](2026-12-21-00-ai-poet-live2d-local.md)|feat/plan-history|Dot|私用资源、源码入口、旧模型退路|
+|[2026-12-21 · 外部项目借鉴纳入开发方案](2026-12-21-00-peer-design-adoption.md)|feat/plan-history|Dot|语音优先顺序、角色与工作交互边界|
+|[2026-12-21 · 本机原文核对与日程记忆](2026-12-21-00-local-source-review.md)|feat/plan-history|Dot 子代理|P8 原文到期／P3 日程回忆|
+|[2026-12-21 · 普通 Pocket v1→v2 同签覆盖与资料保留](2026-12-21-01-pocket-upgrade-retention.md)|feat/plan-history|Dot 子代理|隔离同签覆盖与资料保留门禁|
+|[2026-12-21 · 普通 Pocket Connected 同签名隔离升级候选](2026-12-21-02-pocket-connected-signed-candidate.md)|feat/plan-history|Dot 子代理|授权隔离测试候选；普通包不替换|
+|[2026-12-21 · Windows .119 本机图片独立试用](2026-12-21-03-windows-picture-preview.md)|feat/plan-history|Dot 子代理|空根实装验证本机图片与 ASR 软门禁；保留 .118|
+|[2026-12-21 · P7 选图片与短文共用本机磁盘墙](2026-12-21-04-fixed-image-selection.md)|feat/plan-history|Dot 子代理|固定本机路径与受控读取|
+|[2026-12-21 · 普通 Pocket 连接版升级发布门禁](2026-12-21-05-pocket-connected-upgrade.md)|feat/plan-history|Dot 子代理|无签构建与只读核验|
+|[2026-12-21 · Windows .118 实装本机模型故障与手动恢复](2026-12-21-06-installed-ollama-recovery.md)|feat/plan-history|Dot 子代理|合成离线/HTTP 404、保留草稿与手动重发|
+|[2026-12-21 · 普通 Pocket 源码合入私密页重建保护](2026-12-21-07-pocket-private-source.md)|feat/plan-history|Dot 子代理|同任务恢复、普通历史读取门禁|
+|[2026-12-21 · Windows 主窗不可见时的字幕与历史边界](2026-12-21-08-caption-visibility-boundary.md)|feat/plan-history|Dot 子代理|窗口撤下期间的字幕与历史回归|
+|[2026-12-21 · Windows .118 按住说话单次现场试验](2026-12-21-09-installed-mic-one.md)|feat/plan-history|Dot 子代理|本人尝试麦克风到未发送草稿|
+|[2026-12-21 · Windows .118 本机输入试用](2026-12-21-11-windows-input-preview.md)|feat/plan-history|Dot 子代理|显式转写、联机换码、独立试用与回退|
 |[2026-12-21 · 修正正式验收矩阵的工件选择](2026-12-21-10-field-current-matrix.md)|feat/plan-history|Dot 子代理|.118 与 Field83 版本范围|
 |[2026-12-21 · Windows 试用显式接入本机识别素材](2026-12-21-12-preview-asr-opt-in.md)|feat/plan-history|Dot 子代理|预览 ASR opt-in 和文字退路|
 |[2026-12-21 · Windows .117 实装按住说话与 CPU 转写](2026-12-21-13-installed-ptt-asr.md)|feat/plan-history|Dot 子代理|冻结安装版原样缺项、合成话音真实 CPU 转写|
