@@ -1,0 +1,27 @@
+/* The independent replica shares /live.css; only PC-specific controls belong here. */
+[data-pc-mode="shared"] .dock-btn:disabled,
+[data-pc-mode="shared"] .mic-orb:disabled {
+  opacity: .38;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+#pc-sync-status { margin-block: 0; }
+#pc-asr-host {
+  padding: .65rem .8rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-solid);
+  max-height: min(38vh, 20rem);
+  overflow: auto;
+  scrollbar-width: thin;
+}
+#pc-asr-host :is(p, strong) { margin: 0; font-size: .82rem; }
+#pc-asr-host p { color: var(--text-dim); }
+#pc-asr-host > div { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+#pc-asr-host :is(button,select,textarea) {
+  font: inherit; font-size: .82rem; color: var(--text); background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius-sm); padding: .36rem .65rem;
+}
+#pc-asr-host button:not(:disabled):hover { border-color: var(--amber); }
+#pc-asr-host button:disabled { opacity: .45; }
+#pc-asr-host textarea { width: 100%; resize: vertical; }

@@ -214,17 +214,19 @@ class LiveProvidersUnitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="amadeus-ca-") as tmp:
             ca = Path(tmp) / "test-ca.crt"
             ca.write_text("DUMMY", encoding="utf-8")
+            cfg_path = Path(tmp) / "pc-bridge.json"
             good_tok = "t" * 28
 
-            # Interactive prompts, trailing slash strip, quoted CA drag-and-drop path
-            inputs = iter(["https://example.test:18443/", f'  "{ca}"  '])
+            # Interactive prompts, trailing slash strip, quoted CA drag-and-drop path (decline save)
+            inputs = iter(["https://example.test:18443/", f'  "{ca}"  ', "n"])
             args = SimpleNamespace(server="", token_env="AMADEUS_PC_BRIDGE_TOKEN", ca=None, interactive=True)
             srv, tok, ca_out = pc_bridge._resolve_cli_config(
-                args, input_fn=lambda _p: next(inputs), secret_fn=lambda _p: good_tok, env={},
+                args, input_fn=lambda _p: next(inputs), secret_fn=lambda _p: good_tok, env={}, config_path=cfg_path,
             )
             self.assertEqual(srv, "https://example.test:18443")
             self.assertEqual(tok, good_tok)
             self.assertEqual(ca_out, str(ca))
+            self.assertFalse(cfg_path.exists())
 
             # Env vars & CLI args skip prompts completely
             args_env = SimpleNamespace(server="", token_env="AMADEUS_PC_BRIDGE_TOKEN", ca=str(ca), interactive=True)
@@ -235,6 +237,7 @@ class LiveProvidersUnitTests(unittest.TestCase):
                 input_fn=_fail,
                 secret_fn=_fail,
                 env={"AMADEUS_PC_BRIDGE_SERVER": "https://env.example:18443/", "AMADEUS_PC_BRIDGE_TOKEN": good_tok},
+                config_path=cfg_path,
             )
             self.assertEqual((srv2, tok2, ca2), ("https://env.example:18443", good_tok, str(ca)))
 
@@ -242,18 +245,66 @@ class LiveProvidersUnitTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 pc_bridge._resolve_cli_config(
                     SimpleNamespace(server="http://example.test", token_env="T", ca=None, interactive=False),
-                    env={"T": good_tok},
+                    env={"T": good_tok}, config_path=cfg_path,
                 )
             with self.assertRaises(SystemExit):
                 pc_bridge._resolve_cli_config(
                     SimpleNamespace(server="https://example.test", token_env="T", ca=None, interactive=False),
-                    env={"T": "short"},
+                    env={"T": "short"}, config_path=cfg_path,
                 )
             with self.assertRaises(SystemExit):
                 pc_bridge._resolve_cli_config(
                     SimpleNamespace(server="https://example.test", token_env="T", ca=str(Path(tmp) / "missing.crt"), interactive=False),
-                    env={"T": good_tok},
+                    env={"T": good_tok}, config_path=cfg_path,
                 )
+
+    def test_pc_bridge_saved_config_dpapi_roundtrip_and_clear(self):
+        import os
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory(prefix="amadeus-bcfg-") as tmp:
+            ca = Path(tmp) / "test-ca.crt"
+            ca.write_text("DUMMY", encoding="utf-8")
+            cfg_path = Path(tmp) / "pc-bridge.json"
+            tok1 = "alpha-bridge-secret-token-1234567890"
+            tok2 = "bravo-bridge-secret-token-0987654321"
+
+            # Interactive save (pressing Enter accepts default [Y/n])
+            inputs = iter(["https://example.test:18443", str(ca), ""])
+            args = SimpleNamespace(server="", token_env="AMADEUS_PC_BRIDGE_TOKEN", ca=None, interactive=True)
+            srv, tok, ca_out = pc_bridge._resolve_cli_config(
+                args, input_fn=lambda _p: next(inputs), secret_fn=lambda _p: tok1, env={}, config_path=cfg_path,
+            )
+            self.assertEqual((srv, tok, ca_out), ("https://example.test:18443", tok1, str(ca)))
+            self.assertTrue(cfg_path.is_file())
+            raw_text = cfg_path.read_text("utf-8")
+            if os.name == "nt":
+                self.assertIn("token_dpapi_b64", raw_text)
+                self.assertNotIn(tok1, raw_text)
+
+            # Second launch loads saved config with zero prompts
+            def _no_prompt(_p):
+                raise AssertionError("saved config should eliminate prompts")
+            srv2, tok2_loaded, ca2 = pc_bridge._resolve_cli_config(
+                args, input_fn=_no_prompt, secret_fn=_no_prompt, env={}, config_path=cfg_path,
+            )
+            self.assertEqual((srv2, tok2_loaded, ca2), ("https://example.test:18443", tok1, str(ca)))
+
+            # --reconfigure ignores saved config and overwrites it
+            re_inputs = iter(["https://new.example:18443", str(ca), "y"])
+            re_args = SimpleNamespace(
+                server="", token_env="AMADEUS_PC_BRIDGE_TOKEN", ca=None, interactive=True, reconfigure=True,
+            )
+            srv3, tok3, ca3 = pc_bridge._resolve_cli_config(
+                re_args, input_fn=lambda _p: next(re_inputs), secret_fn=lambda _p: tok2, env={}, config_path=cfg_path,
+            )
+            self.assertEqual((srv3, tok3, ca3), ("https://new.example:18443", tok2, str(ca)))
+            self.assertEqual(pc_bridge._load_bridge_config(cfg_path)["token"], tok2)
+
+            # Clear removes file cleanly
+            self.assertTrue(pc_bridge._clear_bridge_config(cfg_path))
+            self.assertFalse(cfg_path.exists())
+            self.assertFalse(pc_bridge._clear_bridge_config(cfg_path))
 
     def test_preview_password_resolution(self):
         from types import SimpleNamespace

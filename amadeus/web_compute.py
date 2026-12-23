@@ -105,7 +105,7 @@ class ComputeHub:
             self._sweep()
             return sorted(self.ready)
 
-    def submit(self, model, prompt):
+    def submit(self, model, prompt, *, before_publish=None):
         with self.lock:
             now = self._sweep()
             if type(model) is not str or model not in self.allowed:
@@ -116,6 +116,8 @@ class ComputeHub:
             if len(self.jobs) >= self.capacity:
                 raise ValueError("queue_full")
             key = uuid4().hex
+            if before_publish is not None:
+                before_publish(key)  # trusted local hook, before worker can observe the job
             self.jobs[key] = _Job(model, prompt, now + self.job_timeout)
             return key
 
@@ -421,7 +423,9 @@ class ComputeWorker:
 
     def _generate(self, run, prompt):
         try:
-            answer = _text(self.backend.generate(run.model, prompt, run.cancel))
+            tracked_generate = getattr(self.backend, "generate_for_job", None)
+            answer = _text(tracked_generate(run.id, run.model, prompt, run.cancel) if callable(tracked_generate)
+                           else self.backend.generate(run.model, prompt, run.cancel))
             outcome = {"result": answer}
         except Exception as exc:
             code = exc.args[0] if isinstance(exc, ValueError) and len(exc.args) == 1 else None

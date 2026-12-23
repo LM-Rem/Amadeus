@@ -6,6 +6,7 @@ Private sessions never read from or write to SQLite and are wiped on toggle-off,
 """
 from collections import OrderedDict
 from contextlib import closing
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -20,7 +21,10 @@ from . import persona, web_voice
 from .web_private_pair import PrivatePair
 from .web_store import _text, _uuid
 
-VALID_FACES = ("neutral", "smile", "shy", "surprise")
+_MODEL_EMOTES = ("anger", "joy", "neutral", "sadness", "shy", "shy2", "smile1", "smile2", "surprise", "unhappy")
+VALID_FACES = (*_MODEL_EMOTES, "smile")    # legacy label accepted without rewriting stored metadata
+VALID_MOTIONS = (*_MODEL_EMOTES, *(f"random{i}" for i in range(1, 6)), "none")
+_VALID_MOTIONS_SET = frozenset(VALID_MOTIONS)
 DEFAULT_PERSONA = "kurisu-v5"
 _VALID_FACES_SET = frozenset(VALID_FACES)
 _WITHDRAWN_MARK = "原答复引用的日程已修改或撤回"
@@ -32,7 +36,9 @@ _EXCERPT_LIMIT = 240
 _JSON_SPEC = (
     '只返回严格 JSON 对象，键为 ja（自然日语，简体中文不可混入）、zh（对应简体中文，'
     '不要混入任何日语假名，Amadeus 统一写为 Amadeus，不要写 アマデウス）、'
-    '可选 face（仅限 "neutral"、"smile"、"shy"、"surprise" 之一，表示当前情绪表情）；'
+    '可选 face（持续表情：anger、joy、neutral、sadness、shy、shy2、smile1、smile2、surprise、unhappy）；'
+    '可选 motion（独立的一次动作：以上十名、random1 到 random5 或 none）。按语境选择，'
+    '无必要选 none，不要每次都动作，不重复上一轮动作；'
     '控制在 1 到 3 句简洁对话（每句尽量不超过 60 字），ja 与 zh 逐句对应且句数一致，'
     '所有数字统一使用相同的阿拉伯数字，每句使用句末标点；不要输出标签、换行、Markdown 或代码块。'
 )
@@ -46,21 +52,6 @@ _PRIVATE_GUARD = (
     "仅依据本轮内存中已有的对话作答，不要虚构未提及的过往记录。"
 )
 
-_AGENDA_ACTIVE_SQL = """SELECT id, node, op_id, modified_ms, counter, body FROM events
- WHERE action='agenda' AND held=0 AND body IS NOT NULL
- AND NOT EXISTS (SELECT 1 FROM tombstones WHERE tombstones.id=events.id)
- ORDER BY modified_ms DESC, counter DESC, node DESC, op_id DESC LIMIT 256"""
-
-_AGENDA_ORIGIN_SQL = """SELECT node, op_id, modified_ms, body FROM events
- WHERE id=? AND op_id=? AND action='agenda' AND held=0 AND body IS NOT NULL
- AND NOT EXISTS (SELECT 1 FROM tombstones WHERE tombstones.id=?)
- ORDER BY modified_ms DESC, counter DESC, node DESC, op_id DESC LIMIT 1"""
-
-_CHAT_RECENT_SQL = """SELECT node, op_id, modified_ms, counter, body FROM events
- WHERE action='chat' AND held=0 AND body IS NOT NULL
- ORDER BY modified_ms DESC, counter DESC, node DESC, op_id DESC LIMIT 256"""
-
-
 def parse_face(value):
     """Strict expression whitelist; unknown or invalid values fall back to neutral."""
     if type(value) is str:
@@ -68,6 +59,15 @@ def parse_face(value):
         if low in _VALID_FACES_SET:
             return low
     return "neutral"
+
+
+def parse_motion(value):
+    """Optional one-shot motion. Invalid, missing or legacy face-only replies stay still."""
+    if type(value) is str:
+        low = value.strip().lower()
+        if low in _VALID_MOTIONS_SET:
+            return low
+    return "none"
 
 
 def _fold(value):
@@ -155,72 +155,170 @@ def _verify_and_read(pair, reader):
             return reader(db, meta)
 
 
-def _read_active_agendas(db, max_agenda):
-    """Return active non-tombstoned agendas ordered by current_date ascending."""
-    latest_by_id = {}
-    for row in db.execute(_AGENDA_ACTIVE_SQL):
-        aid = row["id"]
-        if aid in latest_by_id:
-            continue
-        body = json.loads(row["body"])
-        if type(body) is not dict or "title" not in body or "date" not in body:
-            continue
-        latest_by_id[aid] = (row, body)
+
+# All user-visible chronology is derived from the same verified AMF1 snapshot; no new store.
+_QUERY_SCAN = 256
+_TIMELINE_LIMIT = 8
+_LINK_LIMIT = 3
+_CURRENT_AGENDA = """SELECT node,op_id,modified_ms,counter,body FROM events
+ WHERE id=? AND action='agenda' AND held=0 AND body IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM tombstones WHERE id=events.id)
+ ORDER BY modified_ms DESC,counter DESC,node DESC,op_id DESC LIMIT 1"""
+# A logical request can be present on both nodes. The newest eligible copy is authoritative,
+# just as in ReplicaStore._messages(); never substitute an older copy if that winner is stale.
+_CHAT_VISIBLE = """e.action='chat' AND e.held=0 AND e.body IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM tombstones t WHERE t.id=e.id)
+ AND NOT EXISTS (SELECT 1 FROM events sibling
+ WHERE sibling.node=CASE e.node WHEN 'pc' THEN 'cloud' ELSE 'pc' END
+ AND sibling.op_id=e.op_id AND sibling.action='chat' AND sibling.held=0
+ AND (sibling.modified_ms,sibling.counter,sibling.node)>(e.modified_ms,e.counter,e.node))"""
+
+
+def _version_key(row):
+    return row["modified_ms"], row["counter"], row["node"], row["op_id"]
+
+
+def _read_active_agendas(db, max_agenda, *, needle="", focus=""):
+    """Limit distinct current items, not raw revisions. Resolve the original record in the same snapshot."""
+    if max_agenda <= 0:
+        return []
+    # The indexed subqueries choose the same winner and original as the replica, including
+    # simultaneous writes on both peers. Match *after* resolving current state, before LIMIT.
+    db.create_function("live_contains", 2, lambda value, key: int(bool(key) and _fold(key) in _fold(value or "")))
+    sql = """SELECT a.id,a.node,a.op_id,a.modified_ms,a.body,o.body AS original
+ FROM events a LEFT JOIN events o ON o.rowid=(SELECT v.rowid FROM events v
+   WHERE v.id=a.id AND v.op_id=a.id AND v.action='agenda' AND v.held=0 AND v.body IS NOT NULL
+   ORDER BY v.modified_ms DESC,v.counter DESC,v.node DESC,v.op_id DESC LIMIT 1)
+ WHERE a.action='agenda' AND a.held=0 AND a.body IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM tombstones t WHERE t.id=a.id)
+ AND a.rowid=(SELECT v.rowid FROM events v WHERE v.id=a.id AND v.action='agenda'
+   AND v.held=0 AND v.body IS NOT NULL
+   ORDER BY v.modified_ms DESC,v.counter DESC,v.node DESC,v.op_id DESC LIMIT 1)
+ AND (?='' OR live_contains(json_extract(a.body,'$.title'),?) OR live_contains(json_extract(a.body,'$.date'),?)
+   OR live_contains(json_extract(o.body,'$.title'),?) OR live_contains(json_extract(o.body,'$.date'),?))
+ ORDER BY CASE WHEN ? <> '' AND (live_contains(?,json_extract(a.body,'$.title'))
+   OR live_contains(?,json_extract(a.body,'$.date'))) THEN 0 ELSE 1 END,
+   json_extract(a.body,'$.date'),a.id LIMIT ?"""
     items = []
-    for aid, (cur_row, cur_body) in latest_by_id.items():
-        first_row = db.execute(_AGENDA_ORIGIN_SQL, (aid, aid, aid)).fetchone()
-        if first_row is not None:
-            first_body = json.loads(first_row["body"])
-            original_date = first_body.get("date", cur_body["date"])
-            revised = first_row["op_id"] != cur_row["op_id"] or original_date != cur_body["date"]
-        else:
-            original_date = cur_body["date"]
-            revised = False
+    for row in db.execute(sql, (needle, needle, needle, needle, needle, focus, focus, focus, max_agenda)):
+        current = json.loads(row["body"])
+        original = json.loads(row["original"]) if row["original"] is not None else None
         items.append({
-            "id": aid,
-            "title": cur_body["title"],
-            "original_date": original_date,
-            "current_date": cur_body["date"],
-            "revised": bool(revised),
-            "origin": cur_row["node"],
-            "op_id": cur_row["op_id"],
-            "modified_ms": cur_row["modified_ms"],
+            "id": row["id"], "title": current["title"],
+            "original_date": original["date"] if original else current["date"],
+            "origin_recorded": original is not None, "current_date": current["date"],
+            "revised": original is not None and row["id"] != row["op_id"],
+            "origin": row["node"], "op_id": row["op_id"], "modified_ms": row["modified_ms"],
         })
-    items.sort(key=lambda x: (x["current_date"], x["id"]))
-    return items[:max_agenda]
+    return items
+
+
+def _live_turn(db, row, latest):
+    body = json.loads(row["body"])
+    if body.get("withdrawn") or body.get("answer") is None:
+        return None
+    for target, _, op_id in body["sources"]:
+        if target not in latest:
+            current = db.execute(_CURRENT_AGENDA, (target,)).fetchone()
+            latest[target] = current["op_id"] if current is not None else None
+        if op_id != latest[target]:
+            # A reschedule invalidates the earlier answer even before deletion/redaction.
+            # A missing/held source after partial synchronization is not evidence either.
+            return None
+    user_text = body["text"].strip()
+    ja, zh = _split_bilingual_for_history(body["answer"], max_chars=3000)
+    if not user_text or not zh:
+        return None
+    op = row["op_id"]
+    return {
+        "id": str(uuid5(NAMESPACE_URL, f"amadeus:w6:{op}:user")), "op_id": op,
+        "origin": row["node"], "modified_ms": row["modified_ms"], "user_text": user_text,
+        "assistant_ja": ja, "assistant_zh": zh,
+        "input_versions": tuple(tuple(src) for src in body["sources"]),
+    }
+
+
+def _chat_rows(db, limit, *, anchor=None, source=None):
+    where, args = [_CHAT_VISIBLE], []
+    table = "events e"
+    if source is not None:
+        # Start with the subject's explicit source references, not keyword co-occurrence.
+        table = "source_refs r JOIN events e ON e.node=r.node AND e.seq=r.seq"
+        where.append("r.source_id=?")
+        args.append(source)
+    if anchor is not None:
+        where.append("(e.modified_ms,e.counter,e.node,e.op_id)<(?,?,?,?)")
+        args.extend(anchor)
+    return db.execute("SELECT e.node,e.op_id,e.modified_ms,e.counter,e.body FROM " + table
+                      + " WHERE " + " AND ".join(where) + " ORDER BY e.modified_ms DESC,"
+                      "e.counter DESC,e.node DESC,e.op_id DESC LIMIT ?", (*args, limit))
 
 
 def _read_recent_turns(db, max_turns, max_history_chars=None):
-    """Return recent non-withdrawn ordinary chat turns in chronological order."""
-    collected = []
-    used = 0
-    for row in db.execute(_CHAT_RECENT_SQL):
-        body = json.loads(row["body"])
-        if type(body) is not dict:
+    """Bounded prompt history remains recent only; do not feed explicit historical searches to a model."""
+    collected, used, latest = [], 0, {}
+    if max_turns <= 0:
+        return []
+    for row in _chat_rows(db, _QUERY_SCAN):
+        turn = _live_turn(db, row, latest)
+        if turn is None:
             continue
-        if body.get("withdrawn") or body.get("answer") is None:
-            continue
-        user_text = str(body.get("text", "")).strip()
-        assistant_ja, assistant_zh = _split_bilingual_for_history(body.get("answer"))
-        if not user_text or not assistant_zh:
-            continue
-        cost = len(user_text) + len(assistant_zh)
+        for k in ("assistant_ja", "assistant_zh"):
+            turn[k] = _excerpt(turn[k], 260)
+        cost = len(turn["user_text"]) + len(turn["assistant_zh"])
         if max_history_chars is not None and collected and used + cost > max_history_chars:
             break
         used += cost
-        collected.append({
-            "id": str(uuid5(NAMESPACE_URL, f"amadeus:w6:{row['op_id']}:user")),
-            "op_id": row["op_id"],
-            "origin": row["node"],
-            "modified_ms": row["modified_ms"],
-            "user_text": user_text,
-            "assistant_ja": assistant_ja,
-            "assistant_zh": assistant_zh,
-        })
+        collected.append(turn)
         if len(collected) >= max_turns:
             break
     collected.reverse()
     return collected
+
+
+def _evidence_excerpt(text, needle):
+    value = " ".join(text.split())
+    if not needle or len(value) <= _EXCERPT_LIMIT or needle not in _fold(value):
+        return _excerpt(value)
+    if needle in _fold(value[:_EXCERPT_LIMIT - 1]):
+        return _excerpt(value)
+    # Coordinates are always computed against the original, not folded text. This keeps
+    # fullwidth/ligature matches legible without misaligning the original quote.
+    width = _EXCERPT_LIMIT - 2
+    for start in range(0, len(value), 64):
+        part = value[start:start + width]
+        if needle in _fold(part):
+            return ("…" if start else "") + part + ("…" if start + width < len(value) else "")
+    return _excerpt(value)
+
+
+def _public_turn(turn, needle=""):
+    return {**{k: turn[k] for k in ("id", "op_id", "origin", "modified_ms")},
+            "user_text": _evidence_excerpt(turn["user_text"], needle),
+            "assistant_zh": _evidence_excerpt(turn["assistant_zh"], needle)}
+
+
+def _timeline(db, aid):
+    rows = list(db.execute("""SELECT e.node,e.op_id,e.modified_ms,e.counter,e.body FROM events e
+      WHERE e.id=? AND e.action='agenda' AND e.held=0 AND e.body IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM events sibling
+        WHERE sibling.node=CASE e.node WHEN 'pc' THEN 'cloud' ELSE 'pc' END
+        AND sibling.op_id=e.op_id AND sibling.action='agenda' AND sibling.held=0
+        AND (sibling.modified_ms,sibling.counter,sibling.node)>(e.modified_ms,e.counter,e.node))
+      ORDER BY e.modified_ms DESC,e.counter DESC,e.node DESC,e.op_id DESC LIMIT ?""",
+                           (aid, _TIMELINE_LIMIT + 1)))
+    truncated = len(rows) > _TIMELINE_LIMIT
+    rows = rows[:_TIMELINE_LIMIT]
+    if truncated and all(row["op_id"] != aid for row in rows):
+        origin = db.execute("""SELECT node,op_id,modified_ms,counter,body FROM events
+          WHERE id=? AND op_id=? AND action='agenda' AND held=0 AND body IS NOT NULL
+          ORDER BY modified_ms DESC,counter DESC,node DESC,op_id DESC LIMIT 1""", (aid, aid)).fetchone()
+        if origin is not None:
+            rows[-1] = origin
+    current_op = rows[0]["op_id"] if rows else None
+    return [{"op_id": row["op_id"], "origin": row["node"], "modified_ms": row["modified_ms"],
+             "kind": "created" if row["op_id"] == aid else "revision", "current": row["op_id"] == current_op,
+             **json.loads(row["body"])} for row in reversed(rows)], truncated
 
 
 @dataclass(frozen=True)
@@ -234,6 +332,8 @@ class LiveContext:
     revision: int | None
     context_mode: str
     private: bool
+    input_versions: tuple = ()    # Internal input dependencies, never a claim that the model cited them.
+    input_turns: tuple = ()       # Ordinary turn IDs actually serialized, not model attribution.
 
 
 def _compose_persona_header(persona_version, prompt, *, has_context, now_fn=None):
@@ -275,11 +375,27 @@ def build_live_context(pair, prompt, *, persona_version=DEFAULT_PERSONA, enabled
         )
 
     def _reader(db, meta):
-        agendas = _read_active_agendas(db, max_agenda)
+        agendas = _read_active_agendas(db, min(max_agenda, 8), focus=prompt_str)
         turns = _read_recent_turns(db, max_turns, max_history_chars=max_history_chars)
-        return meta["revision"], agendas, turns
+        # AMF1 permits eight dependencies. Never include a turn if its inherited references
+        # cannot all be represented. Prefer recent history within the remaining allowance.
+        versions = {a["id"]: (a["id"], a["origin"], a["op_id"]) for a in agendas}
+        kept = []
+        for t in reversed(turns):
+            extra = dict(versions)
+            for target, _src_node, op in t["input_versions"]:
+                if target not in extra:
+                    winner = db.execute(_CURRENT_AGENDA, (target,)).fetchone()
+                    if winner is None or op != winner["op_id"]:
+                        break
+                    extra[target] = (target, winner["node"], op)
+            else:
+                if len(extra) <= 8:
+                    versions = extra
+                    kept.append(t)
+        return meta["revision"], agendas, list(reversed(kept)), tuple(versions.values())
 
-    revision, agendas, turns = _verify_and_read(pair, _reader)
+    revision, agendas, turns, versions = _verify_and_read(pair, _reader)
     lines, focus = _compose_persona_header(
         persona_version, prompt_str, has_context=bool(turns or agendas), now_fn=now_fn
     )
@@ -326,7 +442,7 @@ def build_live_context(pair, prompt, *, persona_version=DEFAULT_PERSONA, enabled
         sources=sources,
         revision=revision,
         context_mode="memory",
-        private=False,
+        private=False, input_versions=versions, input_turns=tuple(t["op_id"] for t in turns),
     )
 
 
@@ -365,47 +481,137 @@ def build_private_context(ephemeral_turns, prompt, *, persona_version=DEFAULT_PE
     )
 
 
-def query_memory_evidence(pair, query="", *, max_agenda=20, max_turns=20):
-    """Return active non-tombstoned agendas and non-withdrawn ordinary turns matching query."""
-    if type(query) is not str:
+def query_memory_evidence(pair, query="", *, max_agenda=20, max_turns=20, cursor=None, details=True):
+    """Search ordinary evidence locally. Cursors select a stable, bounded page in one revision.
+
+    Search results/annotations never become new facts or provider context. A changed revision
+    invalidates pagination (including mutations unrelated to this query).
+    """
+    if type(query) is not str or len(query) > 128:
         raise ValueError("invalid_query")
-    if len(query) > 128:
-        raise ValueError("invalid_query")
+    if any(type(v) is not int or not 0 <= v <= 128 for v in (max_agenda, max_turns)):
+        raise ValueError("invalid_limit")
     needle = _fold(query)
+    if cursor is not None:
+        if (type(cursor) is not dict or set(cursor) != {"revision", "origin", "op_id", "scope"}
+                or type(cursor["revision"]) is not int or cursor["revision"] < 0
+                or cursor["origin"] not in ("cloud", "pc") or type(cursor["scope"]) is not str
+                or len(cursor["scope"]) != 24):
+            raise ValueError("invalid_query")
+        _uuid(cursor["op_id"], "invalid_query")
 
     def _reader(db, meta):
-        agendas = _read_active_agendas(db, 128)
-        turns = _read_recent_turns(db, 128)
-        turns.reverse()  # newest first for provenance UI
-        if needle:
-            agendas = [
-                a for a in agendas
-                if needle in _fold(a["title"])
-                or needle in _fold(a["current_date"])
-                or needle in _fold(a["original_date"])
-            ]
-            turns = [
-                t for t in turns
-                if needle in _fold(t["user_text"]) or needle in _fold(t["assistant_zh"])
-            ]
-        return {
-            "revision": meta["revision"],
-            "query": query.strip(),
-            "agenda": agendas[:max_agenda],
-            "turns": [
-                {
-                    "id": t["id"],
-                    "op_id": t["op_id"],
-                    "origin": t["origin"],
-                    "modified_ms": t["modified_ms"],
-                    "user_text": _excerpt(t["user_text"]),
-                    "assistant_zh": _excerpt(t["assistant_zh"]),
-                }
-                for t in turns[:max_turns]
-            ],
-        }
+        scope = _prompt_hash(json.dumps([meta["identity"], needle], ensure_ascii=False))
+        revision = meta["revision"]
+        anchor = None
+        if cursor is not None:
+            if cursor["revision"] != revision or cursor["scope"] != scope:
+                raise ValueError("stale_memory_cursor")
+            saved = db.execute("""SELECT modified_ms,counter,node,op_id FROM events
+                     WHERE node=? AND op_id=? AND action='chat' AND held=0""",
+                               (cursor["origin"], cursor["op_id"])).fetchone()
+            if saved is None:
+                raise ValueError("stale_memory_cursor")
+            anchor = _version_key(saved)
+
+        agendas = [] if cursor is not None else _read_active_agendas(db, max_agenda, needle=needle)
+        latest = {item["id"]: item["op_id"] for item in agendas}
+        if details:
+            for item in agendas:
+                item["timeline"], item["timeline_truncated"] = _timeline(db, item["id"])
+                linked = []
+                for row in _chat_rows(db, _QUERY_SCAN, source=item["id"]):
+                    turn = _live_turn(db, row, latest)
+                    if turn is not None:
+                        linked.append(_public_turn(turn))
+                        if len(linked) == _LINK_LIMIT:
+                            break
+                item["linked_turns"] = linked
+
+        turns, last, nxt = [], None, None
+        if max_turns:
+            for i, row in enumerate(_chat_rows(db, _QUERY_SCAN + 1, anchor=anchor)):
+                if i == _QUERY_SCAN or len(turns) == max_turns:
+                    nxt = {"revision": revision, "scope": scope,
+                           "origin": last["node"], "op_id": last["op_id"]}
+                    break
+                last = row
+                turn = _live_turn(db, row, latest)
+                if (turn is not None and (not needle or needle in _fold(turn["user_text"])
+                                          or needle in _fold(turn["assistant_zh"]))):
+                    turns.append(_public_turn(turn, needle))
+        return {"revision": revision, "query": query.strip(), "agenda": agendas,
+                "turns": turns, "next_cursor": nxt}
 
     return _verify_and_read(pair, _reader)
+
+
+class FrozenInputJobs:
+    """Internal single-generation receipts. No transcript, model-chosen sources or persistent sidecar.
+
+    The input actually serialized by the backend supplies its versions; never reread later to
+    guess them. Only the local worker and routing possess the internal job ID, which is distinct
+    from a browser op, prompt or response. Private generation does not go through this object.
+    """
+
+    def __init__(self, provider):
+        if not callable(provider):
+            raise ValueError("context_provider_required")
+        self._provider = provider
+        self._scope = ContextVar("amadeus_frozen_input", default=None)
+        self._lock = Lock()
+        self._receipts = OrderedDict()
+
+    @staticmethod
+    def _fingerprint(model, prompt, answer):
+        data = json.dumps([model, prompt.strip(), answer.strip()], ensure_ascii=True, separators=(",", ":"))
+        return hashlib.sha256(data.encode("ascii")).digest()
+
+    def context_for(self, prompt):
+        ctx = self._provider(prompt)
+        active = self._scope.get()
+        if active is not None:
+            if (active["versions"] is not None or active["prompt"] != prompt.strip()
+                    or not isinstance(ctx, LiveContext) or ctx.private
+                    or ctx.context_mode not in ("memory", "stateless")):
+                raise ValueError("invalid_frozen_context")
+            active["versions"] = ctx.input_versions
+        return ctx
+
+    def generate(self, job, model, prompt, cancel, runner):
+        if cancel.is_set():
+            raise ValueError("cancelled")
+        active = {"prompt": prompt.strip(), "versions": None}
+        previous = self._scope.set(active)
+        try:
+            answer = runner(model, prompt, cancel)
+        finally:
+            self._scope.reset(previous)
+        if cancel.is_set():
+            raise ValueError("cancelled")
+        if active["versions"] is None:
+            raise ValueError("missing_frozen_context")
+        receipt = self._fingerprint(model, prompt, answer)
+        with self._lock:
+            self._prune()
+            self._receipts[job] = (time.monotonic() + 180, receipt, active["versions"])
+            while len(self._receipts) > 256:
+                self._receipts.popitem(last=False)
+        return answer
+
+    def _prune(self):
+        now = time.monotonic()
+        for key in list(self._receipts):
+            if self._receipts[key][0] <= now:
+                del self._receipts[key]
+
+    def take(self, job, model, prompt, answer):
+        with self._lock:
+            self._prune()
+            saved = self._receipts.pop(job, None)
+        if saved is None or self._fingerprint(model, prompt, answer) != saved[1]:
+            raise ValueError("missing_frozen_context")
+        return saved[2]
 
 
 class TurnMetaStore:
@@ -415,6 +621,8 @@ class TurnMetaStore:
         self._limit = max(8, int(limit))
         self._lock = Lock()
         self._by_prompt = OrderedDict()
+        self._by_job = OrderedDict()
+        self._by_completed = OrderedDict()
 
     def put(self, prompt, answer, meta):
         if type(meta) is not dict:
@@ -425,6 +633,38 @@ class TurnMetaStore:
             self._by_prompt.move_to_end(key)
             while len(self._by_prompt) > self._limit:
                 self._by_prompt.popitem(last=False)
+
+    def put_job(self, job, answer, meta):
+        if type(job) is not str or type(meta) is not dict:
+            return
+        key = (job, _prompt_hash(answer))
+        with self._lock:
+            self._by_job[key] = dict(meta)
+            self._by_job.move_to_end(key)
+            while len(self._by_job) > self._limit:
+                self._by_job.popitem(last=False)
+
+    def promote_job(self, job, op_id, answer):
+        # Only the successful, source-checked ordinary write owns this op ID.
+        digest = _prompt_hash(answer)
+        with self._lock:
+            val = self._by_job.pop((job, digest), None)
+            if val is None:
+                return
+            self._by_completed[(op_id, digest)] = val
+            self._by_completed.move_to_end((op_id, digest))
+            while len(self._by_completed) > self._limit:
+                self._by_completed.popitem(last=False)
+
+    def get_completed(self, op_id, answer):
+        with self._lock:
+            val = self._by_completed.get((op_id, _prompt_hash(answer)))
+            return dict(val) if val is not None else None
+
+    def get_job(self, job, answer):
+        with self._lock:
+            val = self._by_job.get((job, _prompt_hash(answer)))
+            return dict(val) if val is not None else None
 
     def get(self, prompt, answer):
         key = (_prompt_hash(prompt), _prompt_hash(answer))
@@ -485,7 +725,7 @@ class PrivateTurnManager:
         with self._lock:
             self._drop_locked(owner)
 
-    def new(self, owner, data, text_runner):
+    def new(self, owner, data, text_runner, *, vision=None):
         if (type(data) is not dict
                 or set(data) != {"op_id", "text", "confirm_current_text"}
                 or data["confirm_current_text"] is not True):
@@ -504,13 +744,20 @@ class PrivateTurnManager:
             old = self._active.pop(owner, None)
             if old is not None:
                 old.cancel.set()
+                if vision is not None:
+                    vision.cancel_op(owner, old.op_id, lane="private")
             history = tuple(self._histories.get(owner, ()))
             turn = _PrivateTurn(owner=owner, op_id=op_id, prompt=prompt, deadline=time.monotonic() + self._ttl)
             self._active[owner] = turn
+            if vision is not None:
+                vision.bind_private(owner, op_id, turn.key)
 
         def work():
             try:
-                answer, meta = text_runner(prompt, history, turn.cancel)
+                if vision is None:
+                    answer, meta = text_runner(prompt, history, turn.cancel)
+                else:
+                    answer, meta = text_runner(prompt, history, turn.cancel, image_bytes=vision.take_private(owner, turn.key))
                 if turn.cancel.is_set():
                     with self._lock:
                         if self._active.get(owner) is turn:

@@ -42,8 +42,20 @@ class Shape(unittest.TestCase):
             with self.subTest(extra=extra),self.assertRaises(ValueError):prof.parse(json.dumps(doc(prof.SOFT,**extra)))
         with self.assertRaises(ValueError):prof.parse((kit.D/"provider-policy.example.json").read_bytes())
     def test_archive_contains_fixed_acl_only_code_and_reproducible_manifest(self):
-        raw,h=kit.package();self.assertEqual((raw,h),kit.package())
+        # #85 is a reviewed historical slot, not a build of the evolving worktree.
+        # Extending shared provider/voice source must NOT silently re-pin this release.
+        frozen=kit.ROOT/"build/daily-service85/bbc07503d64836d6/Amadeus-Daily85-Offline.zip"
+        raw=kit.base._read(frozen,kit.base.MAX_ZIP)
+        self.assertEqual(kit.base._sha(raw),"bbc07503d64836d60db04c02d8820ef4e70761a12568493e03c7efc0b6574acc")
+        h="db72bdbf85ca9a8c1db5b4453fae8f1b1b95ddc554d0023f1b7e3a7d39a6d4c6"
+        files,new=kit.additions();pins=kit.source(kit.D/kit.PIN)
+        if json.loads(pins)=={n:kit.base._sha(v) for n,v in {**files,**new}.items()}:
+            self.assertEqual((raw,h),kit.package());self.assertEqual((raw,h),kit.package())
+        else:
+            with self.assertRaisesRegex(ValueError,"unreviewed_current_sources"):kit.package()
         with zipfile.ZipFile(io.BytesIO(raw)) as outer:
+            self.assertEqual(outer.read(kit.PIN),pins)
+            self.assertEqual(kit.base._archive({n:outer.read(n) for n in outer.namelist()}),raw)
             self.assertNotIn("prepare.sh",outer.namelist())
             with zipfile.ZipFile(io.BytesIO(outer.read(rt.BUNDLE))) as inner:
                 self.assertEqual(kit.base._sha(outer.read(rt.BUNDLE)),h)

@@ -41,7 +41,7 @@ const failures = [];
 function command(method, params = {}, sid) {
   const n = ++id;
   return new Promise((ok, fail) => {
-    const timer = setTimeout(() => { pending.delete(n); fail(Error("CDP timeout " + method)); }, 10000);
+    const timer = setTimeout(() => { pending.delete(n); fail(Error("CDP timeout " + method)); }, 20000);
     pending.set(n, m => { clearTimeout(timer); if (m.error) fail(Error("CDP " + method + ": " + m.error.message)); else ok(m.result); });
     socket.send(JSON.stringify({ id: n, method, params, ...(sid ? { sessionId: sid } : {}) }));
   });
@@ -58,10 +58,17 @@ const is = (expr, label, ms) => until(() => run(expr), label, ms);
 async function type(domId, text) {
   await run(`${el(domId)}.value=${JSON.stringify(text)};${el(domId)}.dispatchEvent(new Event('input',{bubbles:true}))`);
 }
+async function trustedClick(domId) {
+  const box = await run(`(() => {const e=${el(domId)};e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+  await command("Input.dispatchMouseEvent", {type:"mousePressed",button:"left",clickCount:1,...box});
+  await command("Input.dispatchMouseEvent", {type:"mouseReleased",button:"left",clickCount:1,...box});
+}
 
 let frameSid = null;
 const stackArg = process.argv.includes("--successor") ? "successor-2027" : "legacy-2026";
+let phase = "startup";
 try {
+  smokeFlow: {
   let edge;
   for (const root of [process.env["ProgramFiles(x86)"], process.env.ProgramFiles].filter(Boolean)) {
     const exe = path.join(root, "Microsoft", "Edge", "Application", "msedge.exe");
@@ -74,7 +81,7 @@ try {
     /^(PATH|PATHEXT|SystemRoot|WINDIR|TEMP|TMP|COMSPEC|LOCALAPPDATA|ProgramFiles\(x86\)|ProgramFiles|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE)$/i.test(k)));
   env.PYTHONNOUSERSITE = "1";
   env.PYTHONDONTWRITEBYTECODE = "1";
-  const server = start("python", ["-B", "-X", "utf8", "-m", "amadeus.web_live_preview", "--harness", "--stack", stackArg], { env });
+  const server = start("python", ["-B", "-X", "utf8", "-m", "amadeus.web_live_preview", "--harness", "--proactive-fixture", "--stack", stackArg], { env });
   server.stdin.write(password + "\n");
   let banner = "";
   server.stdout.on("data", c => { if (banner.length < 30000) banner += c; });
@@ -142,7 +149,7 @@ try {
   for (const k of ["Page", "Runtime", "Network"]) await command(k + ".enable");
   await command("Target.setAutoAttach", { autoAttach: true, flatten: true, waitForDebuggerOnStart: false });
   await command("Page.navigate", { url: origin + "/" });
-  await is(`!${el("gate")}.hidden && !!${el("login-form")}`, "login gate visible");
+  await is(`!!${el("gate")} && !${el("gate")}.hidden && !!${el("login-form")}`, "login gate visible");
   await until(() => anonymousReady, "anonymous 401 check");
 
   // 1. Starry backdrop & anonymous auth refusal
@@ -157,11 +164,60 @@ try {
   })()`);
   assert.deepEqual(anonStatuses, [401, 401, 401, 401]);
 
+  // 1b. Native password-manager autofill attributes & default non-secret device name
+  const autofill = await run(`({
+    form: ${el("login-form")}.getAttribute("autocomplete"),
+    userAc: ${el("login-username")}.getAttribute("autocomplete"),
+    userVal: ${el("login-username")}.value,
+    devAc: ${el("device-name")}.getAttribute("autocomplete"),
+    devVal: ${el("device-name")}.value,
+    pwAc: ${el("password")}.getAttribute("autocomplete"),
+  })`);
+  assert.equal(autofill.form, "on", "login form must allow password manager autofill");
+  assert.equal(autofill.userAc, "username", "hidden username field must declare autocomplete=username");
+  assert.equal(autofill.userVal, "amadeus", "hidden username field must use fixed value amadeus");
+  assert.equal(autofill.devAc, "off", "device name must not confuse password managers");
+  assert.ok(autofill.devVal && autofill.devVal.trim().length > 0, "device name should have non-empty default");
+  assert.equal(autofill.pwAc, "current-password", "password input must declare autocomplete=current-password");
+
   // Login
   await type("device-name", "Edge Smoke 111");
   await type("password", password);
   await run(`${el("login-form")}.requestSubmit()`);
   await is(`!${el("stage-app")}.hidden && ${el("gate")}.hidden`, "authenticated stage");
+  if(process.argv.includes('--video147-only')) {
+    phase="video147";
+    const {runVideo147}=await import('./web_video147_checks.mjs');
+    const result=await runVideo147({run,is,type,el,delay});
+    assert.equal(outside,0);assert.equal(exceptions,0);
+    console.log(JSON.stringify({ok:true,...result,external:outside,exceptions,realProviderCalls:0}));
+    break smokeFlow;
+  }
+  if(process.argv.includes('--file141-only')) {
+    phase="file141";
+    const {runFile141}=await import('./web_file141_checks.mjs');
+    const result=await runFile141({run,is,type,el,delay});
+    assert.equal(outside,0);assert.equal(exceptions,0);
+    console.log(JSON.stringify({ok:true,...result,external:outside,exceptions,realProviderCalls:0}));
+    break smokeFlow;
+  }
+  if(process.argv.includes('--screen135-only')) {
+    phase="screen135";
+    const {runScreen135}=await import('./web_screen135_checks.mjs');
+    const result=await runScreen135({run,is,type,el,delay,trustedClick});
+    assert.equal(outside,0);assert.equal(exceptions,0);
+    console.log(JSON.stringify({ok:true,...result,external:outside,exceptions,realProviderCalls:0}));
+    break smokeFlow;
+  }
+  if(process.argv.includes('--visual128-only')) {
+    phase="visual128";
+    const {runVisual128}=await import('./web_visual128_checks.mjs');
+    const result=await runVisual128({run,is,type,el,delay});
+    assert.equal(outside,0);assert.equal(exceptions,0);
+    console.log(JSON.stringify({ok:true,...result,external:outside,exceptions,realProviderCalls:0}));
+    break smokeFlow;
+  }
+
 
   // 2. Single circular expandable menu orb & circular voice toggle default ON
   assert.equal(await run(`${el("menu-orbs")}.hidden`), true, "menu collapsed by default");
@@ -184,6 +240,13 @@ try {
     await until(() => frameSid, "sandbox iframe attached", 20000);
     await until(() => run("document.body.dataset.ready === 'true'", frameSid), "real Live2D Core ready", 30000);
     avatarLoaded = true;
+    if (process.argv.includes("--speech126-only")) {
+      phase="speech126";
+      await (await import("./live_speech126_checks.mjs")).verifySpeech126({run,frameSid,until,click:trustedClick,command,password});
+      assert.equal(outside,0); assert.equal(exceptions,0);
+      break smokeFlow;
+    }
+    if (process.argv.includes("--stage121")) await (await import("./live_stage121_checks.mjs")).verifyStage121({run, frameSid, until});
     const stageInfo = await run(`({
       scheme: getComputedStyle(document.documentElement).colorScheme,
       hasStarfield: !!document.querySelector('.starfield .stars-sm') && !!document.querySelector('.starfield .stars-twinkle'),
@@ -294,7 +357,7 @@ try {
 
   // 7. Ordinary multi-turn chat + auto-speak triggered by default + Esc stop
   await type("chat-input", "你好，我喜欢纸桥实验");
-  await run(`${el("chat-form")}.requestSubmit()`);
+  await trustedClick("chat-send");
   await is(`!${el("caption-box")}.hidden && ${el("context-pill")}.textContent.includes('日程 1项')`, "turn 1 completed with agenda context");
   try {
     await is(`!${el("btn-stop")}.hidden`, "auto-speak started automatically", 4000);
@@ -308,11 +371,11 @@ try {
   await is(`${el("btn-stop")}.hidden && ${el("live-audio")}.paused`, "Esc stopped auto-speak cleanly");
 
   await type("chat-input", "你还记得我刚才提到的实验和日程吗？");
-  await run(`${el("chat-form")}.requestSubmit()`);
+  await trustedClick("chat-send");
   await is(`${el("context-pill")}.textContent.includes('记忆 1轮') && ${el("caption-zh")}.textContent.includes('纸桥实验')`, "turn 2 remembered prior turn & agenda");
   assert.equal(await run(`document.querySelector('#face-chips .chip.active')?.dataset.face`), "surprise");
   // Toggle auto-speak OFF
-  await run(`${el("btn-voice-toggle")}.click()`);
+  await trustedClick("btn-voice-toggle");
   await is(`${el("btn-voice-toggle")}.getAttribute('aria-pressed')==='false' && ${el("btn-stop")}.hidden`, "voice toggle turned OFF");
 
   // 8. Memory provenance & deletion non-resurrection
@@ -321,6 +384,20 @@ try {
   await type("memory-query", "纸桥实验");
   await run(`${el("memory-form")}.requestSubmit()`);
   await is(`${el("memory-agenda-list")}.textContent.includes('原定 2026-12-25 → 2026-12-29') && ${el("memory-turns-list")}.textContent.includes('纸桥实验')`, "provenance shows revised agenda and turn");
+  phase = "reflection";
+  await run(`${el("tab-reflection")}.click()`);
+  await is(`!${el("panel-reflection")}.hidden`, "reflection panel opens without automatic retrieval");
+  assert.equal(await run(`${el("reflection-sources")}.children.length`),0);
+  await run(`${el("reflection-form")}.requestSubmit()`);
+  await is(`${el("reflection-sources")}.textContent.includes('纸桥实验')`, "reflection review retrieves source");
+  await is(`!${el("reflection-draft")}.disabled`, "recommended sources can be drafted");
+  await run(`${el("reflection-draft")}.click()`);
+  await is(`!${el("reflection-result")}.hidden && ${el("reflection-text")}.textContent.includes('纸桥')`, "source-bound reflection draft");
+  await run(`${el("reflection-sources")}.querySelector('button').click()`);
+  await is(`!!${el("reflection-sources")}.querySelector('pre:not([hidden])')`, "exact original source revealed on explicit click");
+  await run(`${el("tab-memory")}.click()`);
+  await is(`${el("reflection-result")}.hidden && !${el("reflection-sources")}.children.length`, "leaving reflection clears ordinary source text");
+
   await run(`${el("modal-history")}.close()`);
   await run(`${el("btn-menu")}.click()`);
   await run(`${el("btn-agenda")}.click()`);
@@ -334,13 +411,60 @@ try {
   await is(`${el("memory-agenda-list")}.textContent.includes('无匹配的有效日程')`, "deleted agenda did not resurrect");
   await run(`${el("modal-history")}.close()`);
 
-  // 9. Private mode zero-DB-write check
+  // 9. Opt-in proactive follow-up, source-linked revision, private teardown.
+  phase = "proactive"; console.error("phase: proactive");
+  // Optional local fixture diagnostics: only event names, booleans, counts and revisions.
+  if(process.argv.includes("--trace-proactive")||process.argv.includes("--race-proactive")) await run(`(()=>{
+    const log=window.__proactiveTrace=[], stamp=(...v)=>{log.push([Math.round(performance.now()),...v]);if(log.length>100)log.shift();};
+    const el=id=>document.getElementById(id), p=el("modal-agenda"), fetch0=window.fetch.bind(window);
+    const race=${process.argv.includes("--race-proactive")};let first=true,release=null;
+
+    window.fetch=async(u,o)=>{const watch=["/api/state","/api/live/proactive"].includes(String(u)),a=watch&&o?.body?JSON.parse(o.body).action:"";
+      if(watch)stamp("send",String(u),a,p.open);
+      if(race&&a==="paused"&&release){release();await new Promise(r=>setTimeout(r,180));}
+      const r=await fetch0(u,o);
+      if(race&&String(u)==="/api/state"&&first){first=false;
+        const rev=(await r.clone().json()).revision;stamp("held",rev);
+        await new Promise(ok=>{release=ok;window.__heldOld=true;});
+      }
+      if(watch){const v=await r.clone().json();stamp("receive",a,v.reason||"",v.entries?.length??-1,v.revision??-1,p.open);}
+      return r;};
+    document.addEventListener("click",e=>{if(p.contains(e.target))stamp("click",e.target.id||e.target.textContent?.slice(0,12),p.open);},true);
+    p.addEventListener("close",()=>stamp("close"));
+    new MutationObserver(()=>stamp("mutation",p.open,el("proactive-paused").disabled,el("proactive-card").children.length,el("proactive-entries").children.length)).observe(p,{subtree:true,childList:true,attributes:true,attributeFilter:["disabled","open"]});
+  })()`);
+
+  await run(`${el("btn-menu")}.click()`);
+  await run(`${el("btn-agenda")}.click()`);
+  assert.equal(await run(`${el("proactive-toggle")}.getAttribute('aria-pressed')`), "false");
+  await is(`!${el("proactive-diary")}.disabled`, "manual diary enabled independently");
+  if(process.argv.includes("--race-proactive"))await is("window.__heldOld===true","captured real pre-edit state");
+  const followDate = info.proactiveFixtureDate;
+  assert.match(followDate, /^\d{4}-\d{2}-\d{2}$/);
+  await type("agenda-title", "合成主动跟进测试");
+  await run(`${el("agenda-date")}.value=${JSON.stringify(followDate)}`);
+  await run(`${el("agenda-form")}.requestSubmit()`);
+  await is(`${el("agenda-list")}.textContent.includes('合成主动跟进测试')`, "proactive agenda created");
+  await run(`${el("proactive-toggle")}.click()`);
+  await is(`${el("proactive-toggle")}.getAttribute('aria-pressed')==='true'`, "per-session opt-in");
+  await is(`${el("proactive-card")}.textContent.includes('合成主动跟进测试')`, "actual proactive card");
+  await run(`Array.from(${el("proactive-card")}.querySelectorAll('button')).find(b=>b.textContent==='暂停跟进').click()`);
+  await is(`!${el("proactive-card")}.textContent.trim() && !${el("proactive-paused")}.disabled`, "pause removes card");
+  await run(`${el("proactive-paused")}.click()`);
+  try { await is(`${el("proactive-entries")}.textContent.includes('合成主动跟进测试')`, "paused source visible"); }
+  catch (err) { const dbg = await run(`({status:${el("proactive-status")}.textContent, disabled:${el("proactive-paused")}.disabled, entries:${el("proactive-entries")}.textContent})`); throw Error(`${err.message}, dbg=${JSON.stringify(dbg)}, failures=${JSON.stringify(failures)}, trace=${JSON.stringify(await run("window.__proactiveTrace||[]"))}`); }
+  await run(`${el("agenda-list")}.querySelector('.danger').click()`);
+  await is(`${el("agenda-list")}.textContent.includes('暂无日程')`, "follow-up source withdrawn");
+  await run(`${el("modal-agenda")}.close()`);
+
+  // 10. Private mode zero-DB-write check
+  phase = "private"; console.error("phase: private");
   const before = await run(`fetch('/api/state').then(r=>r.json()).then(s=>({rev:s.revision, len:s.messages.length}))`);
   await run(`${el("btn-menu")}.click()`);
   await run(`${el("btn-private")}.click()`);
-  await is(`document.body.classList.contains('private-mode') && !${el("private-pill")}.hidden`, "private mode entered");
+  await is(`document.body.classList.contains('private-mode') && !${el("private-pill")}.hidden && ${el("proactive-panel")}.hidden && ${el("proactive-toggle")}.getAttribute('aria-pressed')==='false'`, "private mode entered and follow-up cleared");
   await type("chat-input", "这是绝密私密测试");
-  await run(`${el("chat-form")}.requestSubmit()`);
+  await trustedClick("chat-send");
   await is(`${el("caption-zh")}.textContent.includes('私密') && ${el("context-pill")}.textContent.includes('私密')`, "private reply rendered");
   await run(`${el("btn-menu")}.click()`);
   await run(`${el("btn-private")}.click()`);
@@ -348,7 +472,22 @@ try {
   const after = await run(`fetch('/api/state').then(r=>r.json()).then(s=>({rev:s.revision, len:s.messages.length}))`);
   assert.deepEqual(after, before, "private chat must not modify ordinary DB revision or messages");
 
-  // 10. Logout
+  // 11. An intentionally delayed reply cannot restart voice or pose after Escape.
+  phase = "late presentation";
+  await trustedClick("btn-voice-toggle");
+  await is(`${el("btn-voice-toggle")}.getAttribute('aria-pressed')==='true'`, "voice enabled for interrupt race");
+  await type("chat-input", "合成中断测试");
+  await trustedClick("chat-send");
+  for (const t of ["keyDown", "keyUp"]) await command("Input.dispatchKeyEvent", {type:t,key:"Escape",code:"Escape",windowsVirtualKeyCode:27});
+  await is(`${el("caption-zh")}.textContent.includes('合成迟到测试已完成')`, "late text remains usable");
+  assert.equal(await run(`${el("btn-stop")}.hidden && ${el("live-audio")}.paused && document.querySelector('#face-chips .chip.active')?.dataset.face==='neutral'`), true, "late reply must not restart voice or pose");
+
+  if (process.argv.includes("--speech126")) {
+    phase="speech126";
+    await (await import("./live_speech126_checks.mjs")).verifySpeech126({run,frameSid,until,click:trustedClick,command,password});
+  }
+
+  // 12. Logout
   await run(`${el("btn-menu")}.click()`);
   await run(`${el("btn-devices")}.click()`);
   await run(`${el("btn-logout")}.click()`);
@@ -384,12 +523,18 @@ try {
     multiTurnMemoryOk: true,
     autoFaceOk: true,
     provenanceAndDeletionOk: true,
+    reflectionReviewOk: true,
+    proactiveFollowupOk: true,
+    latePresentationInterrupted: true,
     privateIsolationOk: true,
     external: outside,
     exceptions,
     unexpectedFailures: unexpected.length,
     realProviderCalls: 0,
   }));
+  }
+} catch (error) {
+  console.error("failed phase: " + phase); throw error;
 } finally {
   if (socket) socket.close();
   for (const child of owned) {

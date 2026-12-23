@@ -75,9 +75,9 @@ def _is_id(value):
 _FIELDS = {"version", "node", "identity", "peer", "head", "received", "ack", "quarantine", "events"}
 
 
-def _validate(value, role):
+def _validate(value, role, *, version=1):
     if (not isinstance(value, dict) or set(value) != _FIELDS or
-            type(value["version"]) is not int or value["version"] != 1 or value["node"] != role or
+            type(value["version"]) is not int or value["version"] != version or value["node"] != role or
             not _is_id(value["identity"]) or (value["peer"] is not None and not _is_id(value["peer"])) or
             not _is_int(value["head"]) or not _is_int(value["received"]) or
             not _is_int(value["ack"]) or value["ack"] > value["head"] or
@@ -160,6 +160,8 @@ class _Ledger:
 class ReplicaTransport:
     """Store access and acknowledgements are serialized locally, never across HTTP."""
 
+    _wire_version = 1
+
     def __init__(self, store, db_path, node, token, peer_port=None):
         self.store = store
         self.node, self.token, self.peer_port = node, token, peer_port
@@ -205,7 +207,7 @@ class ReplicaTransport:
             status = "error"
         elif self.active in ("connecting", "syncing"):
             status = self.active
-        elif not self.contact or time.monotonic() - self.contact > _OFFLINE_AFTER:
+        elif not self.contact or time.monotonic() - self.contact > getattr(self, "contact_ttl", _OFFLINE_AFTER):
             status = "offline"
         elif self._settled(s, head, received):
             status, error = "synced", None
@@ -256,7 +258,7 @@ class ReplicaTransport:
 
     def _envelope(self, head, received, after):
         s = self.ledger.current
-        return {"version": 1, "node": self.node, "identity": s.identity, "peer": s.peer,
+        return {"version": self._wire_version, "node": self.node, "identity": s.identity, "peer": s.peer,
                 "head": head, "received": received, "ack": s.confirmed,
                 "quarantine": self._quarantined(), "events": self.store.export(after, limit=_PAGE)}
 
@@ -305,7 +307,7 @@ class ReplicaTransport:
         return head, received
 
     def exchange(self, incoming):
-        incoming = _validate(incoming, "pc")
+        incoming = _validate(incoming, "pc", version=self._wire_version)
         with self.lock:
             head, received = self._vector()
             self._against(incoming, head, received)

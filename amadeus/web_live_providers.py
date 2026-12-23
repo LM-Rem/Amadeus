@@ -437,7 +437,7 @@ def pcm16_to_wav(pcm_bytes, rate=16000):
 
 
 def call_openai_chat(base_url, model, api_key, messages, cancel_event, *,
-                     max_tokens=320, timeout=25.0, image_b64=None, transport=None):
+                     max_tokens=320, timeout=25.0, image_b64=None, transport=None, include_motion=False):
     """Call an OpenAI-compatible Chat Completions endpoint and return (ja｜zh, face)."""
     from . import web_daily_live as live
     base = validate_remote_base_url(base_url)
@@ -480,10 +480,10 @@ def call_openai_chat(base_url, model, api_key, messages, cancel_event, *,
         raise ValueError("invalid_chat_content")
     cleaned = _strip_json_fences(content)
     pair_obj = json.loads(cleaned)
-    ja_raw, zh_raw, face_raw = live._extract_bilingual_fields(pair_obj)
+    ja_raw, zh_raw, face_raw, motion_raw = live._extract_bilingual_fields(pair_obj, include_motion=True)
     face = live_ctx.parse_face(face_raw)
     answer = live._normalize_bilingual(ja_raw, zh_raw)
-    return answer, face
+    return (answer, face, live_ctx.parse_motion(motion_raw)) if include_motion else (answer, face)
 
 
 def call_openai_tts(base_url, model, voice, api_key, ja, cancel_event, *,

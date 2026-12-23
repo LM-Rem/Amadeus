@@ -192,7 +192,14 @@ class _SpeechDelegate(CloudTTSBackend):
 
 
 class _TextView(TextBudgetGate, _TextDelegate):
-    pass
+    def generate_for_job(self, job, model, prompt, cancel_event):
+        tracked = getattr(self._inner, "generate_for_job", None)
+        if not callable(tracked):
+            return self.generate(model, prompt, cancel_event)
+        if cancel_event.is_set():
+            raise ValueError("cancelled")
+        self._budget.reserve("text")
+        return tracked(job, model, prompt, cancel_event)
 
 
 class _SpeechView(SpeechBudgetGate, _SpeechDelegate):

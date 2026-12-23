@@ -133,7 +133,13 @@ class Current:
         if not messages or messages[-1]["id"] != mid or messages[-1]["role"] != "assistant":
             self.drop(t.owner)
             raise web._Problem(409,"not_current")
-        parts = web_voice.prepare(messages[-1]["text"])
+        try:
+            parts = web_voice.prepare(messages[-1]["text"])
+        except ValueError:
+            # The target can still have an independently retained question while its
+            # answer is withdrawn. Never preserve its old playback authorization.
+            self.drop(t.owner)
+            raise web._Problem(409,"not_current") from None
         if t.parts and parts != t.parts:
             self.drop(t.owner)
             raise web._Problem(409,"not_current")

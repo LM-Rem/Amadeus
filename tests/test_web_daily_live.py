@@ -596,7 +596,7 @@ class DailyLiveUnlimitedTests(unittest.TestCase):
                 self.assertFalse(status0["llm_vision"])
 
                 fake_jpeg = b"\xff\xd8\xff\xe0" + b"\x00" * 200
-                def post_frame(body, op_id, ctype="image/jpeg"):
+                def post_frame(body, op_id, ctype="image/jpeg", lane="ordinary"):
                     fc = HTTPSConnection("127.0.0.1", srv.server_port, context=ctx, timeout=5)
                     try:
                         fc.request(
@@ -607,6 +607,7 @@ class DailyLiveUnlimitedTests(unittest.TestCase):
                                 "Origin": f"https://127.0.0.1:{srv.server_port}",
                                 "X-CSRF-Token": c.csrf,
                                 "X-Amadeus-Op": op_id,
+                                "X-Amadeus-Vision-Lane": lane,
                                 "Content-Type": ctype,
                             },
                         )
@@ -631,7 +632,7 @@ class DailyLiveUnlimitedTests(unittest.TestCase):
 
                 # Valid JPEG staged & consumed one-shot in private chat
                 op_ok = str(uuid4())
-                st_f, body_f = post_frame(fake_jpeg, op_ok)
+                st_f, body_f = post_frame(fake_jpeg, op_ok, lane="private")
                 self.assertEqual(st_f, 200)
                 self.assertTrue(body_f["staged"])
 
@@ -647,7 +648,7 @@ class DailyLiveUnlimitedTests(unittest.TestCase):
                 self.assertIsInstance(user_content, list)
                 self.assertEqual(user_content[1]["type"], "image_url")
                 # Frame must be wiped after single-turn consume
-                self.assertIsNone(srv.vision_frames.take_for_prompt("看看画面"))
+                self.assertEqual(srv.vision_frames.pending_count(), 0)
 
                 # Stage another frame and verify ordinary /api/current76/new + PCBridgeHub path
                 bridge_tok = "bridge-vis-token-113-0123456789abcdef"
@@ -691,7 +692,8 @@ class DailyLiveUnlimitedTests(unittest.TestCase):
                 self.assertTrue(job_reply["payload"].get("image_b64"))
                 sys_prompt = job_reply["payload"]["messages"][0]["content"]
                 self.assertNotIn("无相机、工具", sys_prompt)
-                self.assertIn("单张摄像头画面", sys_prompt)
+                self.assertIn("用户确认的单张图片", sys_prompt)
+                self.assertNotIn("开启视频通话并随消息确认附上一张摄像头图像", sys_prompt)
                 bridge_call({
                     **hb, "seq": 40, "pull": False,
                     "active": {"id": job_reply["id"], "claim": job_reply["claim"]},
@@ -710,3 +712,178 @@ class DailyLiveUnlimitedTests(unittest.TestCase):
                 self.assertEqual(post_frame(fake_jpeg, op_lo)[0], 200)
                 c.api("logout", {})
                 self.assertEqual(len(srv.vision_frames._staged), 0)
+
+    def test_live_sessions_store_unit_hashes_expiry_password_and_symlink(self):
+        from amadeus import web
+        import secrets
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "live_sessions.json"
+            pw1 = b"first-passkey-16chars-ok"
+            pw2 = b"second-passkey-16chars-ok"
+            store = live._LiveSessionStore(path, pw1, ttl_seconds=3600)
+            raw_tok = secrets.token_urlsafe(32)
+            tok_hash = live._hash_session_token(raw_tok)
+            csrf = secrets.token_urlsafe(32)
+            now_m, now_w = 100.0, 1700000000.0
+            sessions = {
+                tok_hash: web._Session("a" * 32, "Desk", csrf, now_m + 600),
+                "b" * 64: web._Session("c" * 32, "Old", secrets.token_urlsafe(32), now_m - 5),
+            }
+            self.assertTrue(store.save(sessions, now_mono=now_m, now_wall=now_w))
+            raw_disk = path.read_text("utf-8")
+            self.assertNotIn(raw_tok, raw_disk)
+            self.assertNotIn(pw1.decode("ascii"), raw_disk)
+            self.assertIn(tok_hash, raw_disk)
+
+            # Reload unexpired session only
+            loaded = {}
+            count = store.load_into(loaded, now_mono=200.0, now_wall=now_w + 10.0)
+            self.assertEqual(count, 1)
+            self.assertIn(tok_hash, loaded)
+            self.assertAlmostEqual(loaded[tok_hash].expires - 200.0, 590.0, delta=0.5)
+
+            # Password rotation invalidates persisted sessions
+            rotated = live._LiveSessionStore(path, pw2, ttl_seconds=3600)
+            after_rot = {}
+            self.assertEqual(rotated.load_into(after_rot, now_mono=200.0, now_wall=now_w + 10.0), 0)
+            self.assertEqual(after_rot, {})
+            self.assertEqual(json.loads(path.read_text("utf-8"))["sessions"], [])
+
+            # Symlink target must be refused (when OS permits symlink creation)
+            sym = Path(tmp) / "sym_sessions.json"
+            target = Path(tmp) / "target.json"
+            target.write_text("keep", "utf-8")
+            try:
+                sym.symlink_to(target)
+            except OSError:
+                sym = None
+            if sym is not None:
+                sym_store = live._LiveSessionStore(sym, pw1, ttl_seconds=3600)
+                self.assertFalse(sym_store.save(sessions, now_mono=now_m, now_wall=now_w))
+                self.assertEqual(sym_store.load_into({}, now_mono=now_m, now_wall=now_w), 0)
+                self.assertEqual(target.read_text("utf-8"), "keep")
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and os.geteuid() != 0 and _OPENSSL, "non-root Linux OpenSSL only")
+    def test_live_sessions_persist_30_days_and_invalidate_on_revoke_logout_or_password_change(self):
+        import stat
+        from http.client import HTTPSConnection
+        with tempfile.TemporaryDirectory(prefix="amadeus-live-sess-") as tmp:
+            root = Path(tmp)
+            state, creds = root / "state", root / "creds"
+            for d in (state, creds):
+                d.mkdir(mode=0o700)
+            gate.init(state)
+            pw1 = "live-session-pw-one-123456"
+            pw2 = "live-session-pw-two-654321"
+            (creds / "password").write_text(pw1, encoding="utf-8")
+            (creds / "dashscope.key").write_text("sk-synth-key-only-for-session-test", encoding="utf-8")
+            (creds / "provider-policy.json").write_text(
+                json.dumps({"workspace": "llm-fixture114", "approvedIPv4": "47.94.20.201"}),
+                encoding="utf-8",
+            )
+            cert, priv = make_certificate(_OPENSSL, root)
+            (creds / "cert.pem").write_bytes(cert.read_bytes())
+            (creds / "key.pem").write_bytes(priv.read_bytes())
+            for f in creds.iterdir():
+                f.chmod(0o600)
+
+            def _login_raw(port, password, device_name):
+                ctx = ssl.create_default_context(cafile=str(creds / "cert.pem"))
+                conn = HTTPSConnection("127.0.0.1", port, context=ctx, timeout=5)
+                try:
+                    origin = f"https://127.0.0.1:{port}"
+                    body = json.dumps({"device_name": device_name, "password": password}).encode("utf-8")
+                    conn.request("POST", "/api/login", body=body, headers={
+                        "Content-Type": "application/json", "Origin": origin,
+                    })
+                    res = conn.getresponse()
+                    raw = res.read()
+                    return res.status, res.getheader("Set-Cookie", ""), json.loads(raw.decode("utf-8"))
+                finally:
+                    conn.close()
+
+            def _call_with_cookie(port, method, path, cookie_kv, body=None, csrf=None):
+                ctx = ssl.create_default_context(cafile=str(creds / "cert.pem"))
+                conn = HTTPSConnection("127.0.0.1", port, context=ctx, timeout=5)
+                try:
+                    headers = {"Cookie": cookie_kv}
+                    data = None
+                    if body is not None:
+                        data = json.dumps(body).encode("utf-8")
+                        headers["Content-Type"] = "application/json"
+                        headers["Origin"] = f"https://127.0.0.1:{port}"
+                    if csrf:
+                        headers["X-CSRF-Token"] = csrf
+                    conn.request(method, path, body=data, headers=headers)
+                    res = conn.getresponse()
+                    return res.status, json.loads(res.read().decode("utf-8"))
+                finally:
+                    conn.close()
+
+            # Server #1: login two devices and inspect cookie + disk file
+            with live.open_live_service(state, creds, port=0, verify_dns=False) as srv1, _serve(srv1):
+                st1, set_c1, pub1 = _login_raw(srv1.server_port, pw1, "Desk-1")
+                self.assertEqual(st1, 200)
+                self.assertIn(f"Max-Age={live.SESSION_TTL_SECONDS}", set_c1)
+                self.assertIn("HttpOnly", set_c1)
+                self.assertIn("SameSite=Strict", set_c1)
+                self.assertIn("Secure", set_c1)
+                self.assertIn("Path=/", set_c1)
+                self.assertTrue(set_c1.startswith("__Host-"))
+                cookie1 = set_c1.split(";", 1)[0]
+                raw_tok1 = cookie1.split("=", 1)[1]
+
+                st2, set_c2, pub2 = _login_raw(srv1.server_port, pw1, "Phone-2")
+                self.assertEqual(st2, 200)
+                cookie2 = set_c2.split(";", 1)[0]
+
+                sess_file = state / "live_sessions.json"
+                self.assertTrue(sess_file.is_file())
+                self.assertEqual(stat.S_IMODE(sess_file.lstat().st_mode), 0o600)
+                disk = sess_file.read_text("utf-8")
+                self.assertNotIn(raw_tok1, disk)
+                self.assertNotIn(pw1, disk)
+
+                # Wait: cookie name includes server port, so restart on the same port!
+                saved_port = srv1.server_port
+
+            # Server #2 (same port, same state): both sessions must survive restart
+            with live.open_live_service(state, creds, port=saved_port, verify_dns=False) as srv2, _serve(srv2):
+                self.assertEqual(_call_with_cookie(saved_port, "GET", "/api/session", cookie1)[0], 200)
+                self.assertEqual(_call_with_cookie(saved_port, "GET", "/api/state", cookie1)[0], 200)
+                self.assertEqual(_call_with_cookie(
+                    saved_port, "POST", "/api/live/settings", cookie1,
+                    body={"auto_speak": True}, csrf=pub1["csrf"],
+                )[0], 200)
+                # Revoke Phone-2 from Desk-1 (lookup id via /api/devices)
+                st_dev, dev_doc = _call_with_cookie(saved_port, "GET", "/api/devices", cookie1)
+                self.assertEqual(st_dev, 200)
+                phone_id = next(d["id"] for d in dev_doc["devices"] if d["name"] == "Phone-2")
+                self.assertEqual(_call_with_cookie(
+                    saved_port, "POST", "/api/revoke", cookie1,
+                    body={"id": phone_id}, csrf=pub1["csrf"],
+                )[0], 200)
+
+            # Server #3: Phone-2 stays dead, Desk-1 survives, then logout Desk-1
+            with live.open_live_service(state, creds, port=saved_port, verify_dns=False) as srv3, _serve(srv3):
+                self.assertEqual(_call_with_cookie(saved_port, "GET", "/api/session", cookie2)[0], 401)
+                self.assertEqual(_call_with_cookie(saved_port, "GET", "/api/session", cookie1)[0], 200)
+                self.assertEqual(_call_with_cookie(
+                    saved_port, "POST", "/api/logout", cookie1,
+                    body={}, csrf=pub1["csrf"],
+                )[0], 200)
+
+            # Server #4: Desk-1 stays dead after logout; login again then rotate password
+            with live.open_live_service(state, creds, port=saved_port, verify_dns=False) as srv4, _serve(srv4):
+                self.assertEqual(_call_with_cookie(saved_port, "GET", "/api/session", cookie1)[0], 401)
+                st3, set_c3, _ = _login_raw(saved_port, pw1, "Desk-3")
+                self.assertEqual(st3, 200)
+                cookie3 = set_c3.split(";", 1)[0]
+
+            # Rotate password on disk
+            (creds / "password").write_text(pw2, encoding="utf-8")
+            (creds / "password").chmod(0o600)
+
+            # Server #5: cookie3 must be invalidated on startup due to password rotation
+            with live.open_live_service(state, creds, port=saved_port, verify_dns=False) as srv5, _serve(srv5):
+                self.assertEqual(_call_with_cookie(saved_port, "GET", "/api/session", cookie3)[0], 401)

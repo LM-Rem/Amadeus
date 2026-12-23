@@ -5,7 +5,7 @@ keys, paid APIs, or remote hosts. Serves local private `.av86` read-only if pres
 """
 import argparse
 from contextlib import ExitStack, contextmanager
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 import getpass
 import json
 import os
@@ -58,7 +58,10 @@ def _make_ca_and_leaf(directory):
     leaf_key, leaf_csr, leaf_crt, ext = d / "leaf.key", d / "leaf.csr", d / "leaf.pem", d / "leaf.ext"
     subprocess.run(
         [openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
-         "-subj", "/CN=Amadeus-Local-Preview-CA", "-keyout", str(ca_key), "-out", str(ca_crt)],
+         "-subj", "/CN=Amadeus-Local-Preview-CA",
+         "-addext", "basicConstraints=critical,CA:TRUE",
+         "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+         "-addext", "subjectKeyIdentifier=hash", "-keyout", str(ca_key), "-out", str(ca_crt)],
         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20,
     )
     subprocess.run(
@@ -66,7 +69,9 @@ def _make_ca_and_leaf(directory):
          "-keyout", str(leaf_key), "-out", str(leaf_csr)],
         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20,
     )
-    ext.write_text("subjectAltName=IP:127.0.0.1\nbasicConstraints=CA:FALSE\n", encoding="utf-8")
+    ext.write_text("subjectAltName=IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\n"
+                   "keyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n"
+                   "subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n", encoding="utf-8")
     subprocess.run(
         [openssl, "x509", "-req", "-in", str(leaf_csr), "-CA", str(ca_crt), "-CAkey", str(ca_key),
          "-CAcreateserial", "-out", str(leaf_crt), "-days", "2", "-extfile", str(ext)],
@@ -75,18 +80,31 @@ def _make_ca_and_leaf(directory):
     return ca_crt, leaf_crt, leaf_key
 
 
-def _make_synthetic_text_transport(model):
+def _make_synthetic_text_transport(model, *, harness_delays=False):
     def transport(host, path, body, token, guard):
         req = json.loads(body.decode("utf-8"))
         msgs = req.get("messages", [])
         system_txt = msgs[0]["content"] if msgs else ""
         user_txt = msgs[-1]["content"] if msgs else ""
+        visual = isinstance(user_txt, list) and any(isinstance(x,dict) and x.get("type")=="image_url" for x in user_txt)
+        if isinstance(user_txt,list):
+            user_txt = "".join(x.get("text", "") for x in user_txt if isinstance(x,dict) and x.get("type")=="text" and isinstance(x.get("text"),str))
+        if not isinstance(user_txt,str):
+            user_txt = ""
         history = msgs[1:-1]
         is_private = "私密会话模式" in system_txt
         hist_turns = len(history) // 2
         has_agenda = "当前有效日程（共" in system_txt
 
-        if is_private:
+        if visual:
+            ja, zh, face = "テスト画像を一枚受け取ったわ。", "已收到一张合成图片。", "surprise"
+        elif harness_delays and user_txt.startswith("合成连续语音126"):
+            ja, zh, face = "一つ目よ。二つ目よ。三つ目よ。", "这是第一段。这是第二段。这是第三段。", "smile"
+        elif harness_delays and user_txt == "合成中断测试":
+            import time
+            time.sleep(1.2)
+            ja, zh, face = "遅れて届いたテストよ。", "合成迟到测试已完成。", "surprise"
+        elif is_private:
             if hist_turns > 0:
                 ja = "秘密の会話は覚えているわ。記録には一切残していないからね。"
                 zh = "我记得这段私密对话。不过放心，数据库里一点记录都没留。"
@@ -121,7 +139,7 @@ def _make_synthetic_text_transport(model):
                 "finish_reason": "stop",
                 "message": {
                     "role": "assistant",
-                    "content": json.dumps({"ja": ja, "zh": zh, "face": face}, ensure_ascii=False),
+                    "content": json.dumps({"ja": ja, "zh": zh, "face": face, "motion": "smile1" if face == "smile" else face}, ensure_ascii=False),
                 },
             }],
         }, ensure_ascii=False).encode("utf-8")
@@ -150,9 +168,19 @@ def _make_synthetic_sse_transport():
 @contextmanager
 def open_preview(state_dir, password, cert_path, key_path, *, port=0, stack="legacy-2026",
                  context_mode="memory", persona="kurisu-v5", avatar_pack=None, with_local_pc=False,
-                 synthetic_asr=True):
-    state = Path(state_dir)
-    state.mkdir(parents=True, exist_ok=True)
+                 synthetic_asr=True, replica_link=None, proactive_now_fn=None):
+    from .web_preview_guard import guard_preview_directory
+    with guard_preview_directory(state_dir) as state:
+        with _open_preview_owned(state, password, cert_path, key_path, port=port, stack=stack,
+                                 context_mode=context_mode, persona=persona, avatar_pack=avatar_pack,
+                                 with_local_pc=with_local_pc, synthetic_asr=synthetic_asr,
+                                 replica_link=replica_link, proactive_now_fn=proactive_now_fn) as opened:
+            yield opened
+
+
+@contextmanager
+def _open_preview_owned(state, password, cert_path, key_path, *, port, stack, context_mode, persona,
+                        avatar_pack, with_local_pc, synthetic_asr, replica_link, proactive_now_fn):
     p = live.LivePolicy(
         mode="soft-text-tts",
         workspace="llm-preview00",
@@ -191,9 +219,11 @@ def open_preview(state_dir, password, cert_path, key_path, *, port=0, stack="leg
 
     def _synthetic_custom_transport(url, method, headers, body, guard):
         if url.endswith("/chat/completions"):
-            payload = json.dumps({
-                "choices": [{"message": {"content": json.dumps({"ja": "カスタム接続できたわ。", "zh": "自定义模型连接成功。", "face": "smile"}, ensure_ascii=False)}}]
-            }, ensure_ascii=False).encode("utf-8")
+            req = json.loads(body.decode("utf-8"))
+            content = req["messages"][-1]["content"]
+            visual = isinstance(content,list) and any(isinstance(x,dict) and x.get("type")=="image_url" for x in content)
+            reply = {"ja":"テスト画像を一枚受け取ったわ。","zh":"已收到一张合成图片。","face":"surprise"} if visual else {"ja":"カスタム接続できたわ。","zh":"自定义模型连接成功。","face":"smile"}
+            payload = json.dumps({"choices": [{"message": {"content": json.dumps(reply, ensure_ascii=False)}}]}, ensure_ascii=False).encode("utf-8")
             return 200, "application/json", payload
         if url.endswith("/audio/transcriptions"):
             return 200, "application/json", json.dumps({"text": "自定义云端语音识别成功"}, ensure_ascii=False).encode("utf-8")
@@ -211,7 +241,7 @@ def open_preview(state_dir, password, cert_path, key_path, *, port=0, stack="leg
 
         text = live._LiveText(
             p, _SYNTH_KEY,
-            transport=_make_synthetic_text_transport(p.text_model),
+            transport=_make_synthetic_text_transport(p.text_model, harness_delays=proactive_now_fn is not None),
             context_provider=_ctx_for_prompt,
             meta_store=meta_store,
         )
@@ -235,6 +265,8 @@ def open_preview(state_dir, password, cert_path, key_path, *, port=0, stack="leg
                 text_api=text, budget=budget, local_memory=False,
             )
         )
+        # Drain in-flight browser handlers before releasing the owning state lock.
+        server.daemon_threads = False
         server.provider_enabled = True
         server.cookie_name = "__Host-amadeus_daily85_" + str(server.server_port)
         server.RequestHandlerClass = gate._Handler
@@ -242,9 +274,10 @@ def open_preview(state_dir, password, cert_path, key_path, *, port=0, stack="leg
         server.current76.speech = speech
         server.live_policy = p
         server.live_text = text
+        server.frozen_input_jobs = text.input_jobs
         server.live_meta = meta_store
-        server.live_prompts = OrderedDict()
         server.live_private = live_ctx.PrivateTurnManager(server.current76.slot)
+        server.live_proactive = live.proactive.LiveProactive(pair, state, now_fn=proactive_now_fn)
         vision_frames = live._VisionFrameStore()
         text._vision_frames = vision_frames
         server.live_settings = settings_store
@@ -261,10 +294,18 @@ def open_preview(state_dir, password, cert_path, key_path, *, port=0, stack="leg
             with server.gate:
                 alive = {s.id for s in server.sessions.values()}
             server.live_private.sweep(alive)
+            server.live_proactive.sweep(alive)
             server.vision_frames.sweep(alive)
 
         server.service_actions = _tick
         server.RequestHandlerClass = live._label_handler(server.RequestHandlerClass, avatar_pack=avatar)
+        live._attach_session_persistence(server, state)
+        if replica_link is not None:
+            from .web_live_replication import mount_cloud
+            if type(replica_link) is not dict or set(replica_link) != {"port", "tls"}:
+                raise ValueError("invalid_replica_link")
+            es.enter_context(mount_cloud(server.replica, **replica_link,
+                                         browser_cert=cert_path, browser_key=key_path))
         yield server, live._avatar_pack_available(avatar)
 
 
@@ -282,6 +323,7 @@ def _resolve_preview_password(args, *, secret_fn=getpass.getpass, env=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--harness", action="store_true", help="JSON stdio harness mode for isolated Edge smoke tests")
+    parser.add_argument("--proactive-fixture", action="store_true", help="Use a deterministic daytime clock in harness only")
     parser.add_argument("--db-dir", help="Isolated state directory for interactive mode")
     parser.add_argument("--port", type=int, default=8779)
     parser.add_argument("--stack", choices=tuple(live.STACKS), default="legacy-2026")
@@ -291,16 +333,24 @@ def main(argv=None):
     parser.add_argument("--interactive", action="store_true", help="缺少环境变量口令时交互式隐藏输入临时登录口令")
     args = parser.parse_args(argv)
 
+    if args.proactive_fixture and not args.harness:
+        parser.error("--proactive-fixture requires --harness")
     if args.harness:
         password = sys.stdin.readline().rstrip("\r\n")
         if len(password) < 16:
             raise SystemExit("harness_password_too_short")
+        fixture_now = datetime.now(timezone(timedelta(hours=8)))
+        if fixture_now.hour >= 21:
+            fixture_now = (fixture_now + timedelta(days=1)).replace(hour=8, minute=0, second=0, microsecond=0)
+        elif fixture_now.hour < 8:
+            fixture_now = fixture_now.replace(hour=8, minute=0, second=0, microsecond=0)
         with tempfile.TemporaryDirectory(prefix="amadeus-live-preview-") as tmp:
             root = Path(tmp)
             ca_crt, leaf_crt, leaf_key = _make_ca_and_leaf(root)
             with open_preview(
                 root / "state", password, leaf_crt, leaf_key,
                 port=0, stack=args.stack, context_mode=args.context_mode, persona=args.persona,
+                proactive_now_fn=(lambda: fixture_now) if args.proactive_fixture else None,
             ) as (server, avatar_hosted):
                 t = Thread(target=server.serve_forever, daemon=True, name="amadeus-live-preview")
                 t.start()
@@ -314,6 +364,7 @@ def main(argv=None):
                         "stack": args.stack,
                         "contextMode": args.context_mode,
                         "persona": args.persona,
+                        "proactiveFixtureDate": fixture_now.date().isoformat() if args.proactive_fixture else None,
                     }
                     print(json.dumps(info), flush=True)
                     while True:
@@ -326,7 +377,7 @@ def main(argv=None):
         return 0
 
     password = _resolve_preview_password(args)
-    db_dir = Path(args.db_dir) if args.db_dir else Path(tempfile.gettempdir()) / "Amadeus-Live-Preview"
+    db_dir = Path(args.db_dir) if args.db_dir else Path(tempfile.gettempdir()) / "Amadeus-Live-Preview-v122"
     with tempfile.TemporaryDirectory(prefix="amadeus-live-cert-") as cert_tmp:
         _, leaf_crt, leaf_key = _make_ca_and_leaf(cert_tmp)
         with open_preview(

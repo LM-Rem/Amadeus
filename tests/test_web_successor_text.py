@@ -107,7 +107,12 @@ class Product(unittest.TestCase):
         self.assertEqual(len(self.received),1)
     def test_cancel_in_flight_suppresses_old_answer_and_duplicate_send(self):
         self.behavior="stall";t=self.turn();self.assertTrue(self.wait.wait(4))
+        # The hub cancellation is polled asynchronously by its worker. First prove
+        # the worker observed it, then release the deliberately late synthetic response.
+        run=self.srv.compute.workers[0]._run
+        self.assertIsNotNone(run)
         self.c.api("current76/stop",{"turn":t});self.c.api("current76/show",{"turn":t},status=404)
+        waiting(lambda:run.cancel.is_set(),"worker did not observe cancellation")
         waiting(lambda:self.money.status()["unresolved"],"unconfirmed ticket")
         self.release.set()
         req=codec.prepare(workspace="ws-fixture",model=codec.MODEL,region=codec.REGION,current_text="取消",consent=codec.CONSENT)

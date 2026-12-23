@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Amadeus · 电脑副本</title><link rel="stylesheet" href="/style.css"><script src="/pc-stage.js" defer></script><script src="/pc-followup.js" defer></script><script src="/app.js" defer></script></head>
+<body><main><h1>Amadeus · 电脑副本</h1><p>断网时仍可查看普通对话、编辑日程。启用本机 Ollama 后，也可以直接在这台电脑上聊天。</p>
+<p id="notice" role="status" aria-live="polite"></p>
+<form id="login"><label>本机口令 <input id="password" type="password" autocomplete="current-password" required></label><button>登录本机</button></form>
+<section id="workspace" hidden><p id="syncstat"></p><button id="refresh">刷新数据</button> <button id="pause" hidden>暂停同步</button> <button id="logout">退出</button>
+<section id="dialogue" hidden><h2>本机对话</h2>
+<p id="modeInfo"></p><button type="button" id="switchMode">进入私密模式</button>
+<section aria-label="本机角色与语音"><h3>角色与朗读</h3>
+<p>可只聊天。要显示角色，请选本机私有 .av86 包后点击「显示角色」；不选择也可在角色窗口选择模型目录。文件不会上传。</p>
+<label>本机角色包 <input type="file" id="pc-pack133" accept=".av86"></label>
+<button type="button" id="pc-open133">显示角色</button> <button type="button" id="pc-hide133" disabled>卸载角色</button>
+<p id="pc-stage-note133" role="status">未加载角色。</p><div id="pc-stage133"></div>
+<label>本机声线 <select id="pc-voice133"></select></label>
+<label><input type="checkbox" id="pc-auto133">本次会话自动朗读新回答（只用电脑）</label>
+<label><input type="checkbox" id="pc-ahead139">连续朗读：首段开始播放后，提前合成下一段（本次会话）</label>
+<p>默认关闭。开启会在当前段播放时额外占用本机算力；关闭后不会提前请求新的段，已经开始的下一段可以继续使用。按 Esc 立即停播并丢弃缓冲。不使用云服务。</p>
+<button type="button" id="pc-read133" disabled>朗读本轮</button> <button type="button" id="pc-stop133" disabled>停止表现（Esc）</button>
+<p id="pc-no-voice133">未配置本机声线，仍可进行文字对话和角色表现。</p>
+<p id="pc-speech-note133" role="status"></p><p id="pc-sub-ja133" lang="ja"></p><p id="pc-sub-zh133" lang="zh"></p>
+<audio id="pc-audio133" preload="none"></audio></section>
+<div id="pc-asr134" hidden></div>
+<form id="chatForm" autocomplete="off"><label>本机模型 <select id="model"></select></label>
+<button type="button" id="reloadModels">刷新模型</button>
+<label>消息 <textarea id="prompt" maxlength="2000" rows="3" required></textarea></label>
+<button id="send" disabled>发送</button> <button type="button" id="interrupt" disabled>停止</button></form>
+<p id="chatNotice" role="status"></p><ol aria-label="仅在本页显示的私密对话" id="privateLog"></ol></section>
+<section id="ordinary"><aside id="pc-work148" aria-labelledby="work-title148"><h2 id="work-title148">工作侧栏</h2>
+<p>仅本页显示。开启后，依据电脑上今天、明天的日程，每个北京时间日最多提示一条；22:00–08:00 静默。不会发系统通知。</p>
+<button id="work-enable148" type="button">本次登录开启跟进</button> <button id="work-paused148" type="button" disabled>已暂停的跟进</button> <button id="work-diary148" type="button">查看今日变更</button> <button id="work-close148" type="button" hidden>收起列表</button>
+<p id="work-status148" role="status">跟进已关闭。</p><div id="work-card148"></div><ul id="work-list148" aria-label="本机日程来源"></ul></aside><h2>日程</h2><ul id="agendas"></ul><form id="editor"><label>名称 <input id="title" required maxlength="120"></label> <label>日期 <input id="day" type="date" required></label> <button id="save">新增日程</button> <button id="cancel" type="button">取消编辑</button></form>
+<h2>修改记录</h2><ul id="history"></ul><h2>普通对话</h2><ol id="chats"></ol></section></section></main></body></html>

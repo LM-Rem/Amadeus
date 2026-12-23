@@ -7,6 +7,8 @@
   <meta name="theme-color" content="#03040a">
   <title>Amadeus · Neural Interface</title>
   <link rel="stylesheet" href="/live.css">
+  <script src="/reflection127.js" defer></script>
+  <script src="/visual128.js" defer></script>
   <script src="/live.js" defer></script>
 </head>
 <body>
@@ -112,11 +114,12 @@
         </div>
       </div>
 
-      <form id="login-form" class="login-card" autocomplete="off">
+      <form id="login-form" class="login-card" method="post" action="/api/login" autocomplete="on">
         <div class="hairline"></div>
+        <input id="login-username" class="sr-only" type="text" name="username" value="amadeus" autocomplete="username" readonly tabindex="-1" aria-hidden="true">
         <div class="field-row">
           <label for="device-name">TERMINAL ID</label>
-          <input id="device-name" name="device_name" maxlength="64" required placeholder="My Desk / Phone">
+          <input id="device-name" name="device_name" maxlength="64" autocomplete="off" required placeholder="My Desk / Phone">
         </div>
         <div class="field-row">
           <label for="password">PASSKEY</label>
@@ -128,6 +131,7 @@
           </div>
         </div>
         <p id="login-status" class="gate-status" role="status" aria-live="polite"></p>
+        <p class="gate-hint">登录状态默认保持 30 天（服务重启不掉线），支持浏览器 / 手机密码管理器自动填充。</p>
       </form>
     </div>
   </section>
@@ -157,6 +161,9 @@
           <button id="btn-video" class="dock-btn" type="button" title="视频通话（需支持多模态视觉的模型）" aria-label="开启或关闭视频通话" aria-pressed="false">
             <svg class="icon"><use href="#i-video"/></svg>
           </button>
+          <button id="btn-screen" class="dock-btn" type="button" title="选择屏幕或窗口（每张图单独确认）" aria-label="选择共享屏幕或停止共享" aria-pressed="false">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+          </button>
           <button id="btn-avatar" class="dock-btn" type="button" title="角色与表情" aria-label="角色与表情">
             <svg class="icon"><use href="#i-avatar"/></svg>
           </button>
@@ -180,8 +187,9 @@
     <!-- Floating top-right video call PiP preview -->
     <aside id="video-pip" class="video-pip" aria-label="摄像头画面预览" hidden>
       <video id="video-preview" autoplay playsinline muted></video>
-      <span class="video-live-dot" title="发送消息时附带当前画面截图"><i></i>LIVE</span>
+      <span class="video-live-dot" id="video-badge" title="发送消息时附带当前画面截图"><i></i><span id="video-badge-label">LIVE</span></span>
       <div class="video-pip-actions">
+        <button id="btn-visual-recent" class="pip-orb" type="button" title="开启近期画面对照（仅本机观察，每次附图前确认）" aria-label="近期画面对照" aria-pressed="false">对照</button>
         <button id="btn-video-flip" class="pip-orb" type="button" title="切换前/后摄像头" aria-label="切换摄像头">
           <svg class="icon-sm"><use href="#i-flip"/></svg>
         </button>
@@ -224,10 +232,21 @@
 
       <p id="dock-notice" class="dock-notice" role="status" aria-live="polite" hidden></p>
 
+      <div id="file141-bar" class="file141-bar" hidden>
+        <img id="file141-thumb" alt="待确认的本机图片预览" hidden>
+        <span id="file141-label" role="status"></span>
+        <button id="file141-remove" type="button" class="mini-btn">移除</button>
+      </div>
       <form id="chat-form" class="composer" autocomplete="off">
         <button id="btn-mic" class="mic-orb" type="button" title="语音输入（点击开始/结束录音）" aria-label="语音输入" aria-pressed="false">
           <svg class="icon"><use href="#i-mic"/></svg>
         </button>
+        <button id="btn-file141" type="button" class="mic-orb" title="选择本机 PNG / JPEG 文件，发送前确认" aria-label="选择一张本机图片">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m4 17 5-5 4 4 3-3 4 4"/></svg>
+          </button>
+          <button id="btn-video147" type="button" class="mic-orb" title="从本机 MP4 手动选择一帧" aria-label="选择本机视频中的一帧">
+           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m10 8 6 4-6 4z"/></svg>
+         </button>
         <textarea id="chat-input" rows="1" placeholder="输入消息… (Enter 发送)" maxlength="2000"></textarea>
         <button id="chat-send" class="send-orb" type="submit" aria-label="发送消息">
           <svg class="icon"><use href="#i-send"/></svg>
@@ -255,15 +274,41 @@
 
       <div id="a-controls" class="control-group" hidden>
         <label class="toggle-row" for="auto-face">
-          <span>自动表情联动</span>
+          <span>自动表情与动作联动</span>
           <input id="auto-face" type="checkbox" checked>
         </label>
         <label class="group-label">表情姿态</label>
         <div class="chip-grid" id="face-chips">
           <button type="button" class="chip active" data-face="neutral">自然</button>
-          <button type="button" class="chip" data-face="smile">微笑</button>
+          <button type="button" class="chip" data-face="anger">生气</button>
+          <button type="button" class="chip" data-face="joy">喜悦</button>
+          <button type="button" class="chip" data-face="sadness">悲伤</button>
           <button type="button" class="chip" data-face="shy">害羞</button>
+          <button type="button" class="chip" data-face="shy2">害羞 2</button>
+          <button type="button" class="chip" data-face="smile1">微笑 1</button>
+          <button type="button" class="chip" data-face="smile2">微笑 2</button>
           <button type="button" class="chip" data-face="surprise">惊讶</button>
+          <button type="button" class="chip" data-face="unhappy">不悦</button>
+        </div>
+
+        <label class="group-label">单次动作</label>
+        <div class="chip-grid" id="motion-chips">
+          <button type="button" class="chip" data-motion="none">停止动作</button>
+          <button type="button" class="chip" data-motion="neutral">自然</button>
+          <button type="button" class="chip" data-motion="anger">生气</button>
+          <button type="button" class="chip" data-motion="joy">喜悦</button>
+          <button type="button" class="chip" data-motion="sadness">悲伤</button>
+          <button type="button" class="chip" data-motion="shy">害羞</button>
+          <button type="button" class="chip" data-motion="shy2">害羞 2</button>
+          <button type="button" class="chip" data-motion="smile1">微笑 1</button>
+          <button type="button" class="chip" data-motion="smile2">微笑 2</button>
+          <button type="button" class="chip" data-motion="surprise">惊讶</button>
+          <button type="button" class="chip" data-motion="unhappy">不悦</button>
+          <button type="button" class="chip" data-motion="random1">随机 1</button>
+          <button type="button" class="chip" data-motion="random2">随机 2</button>
+          <button type="button" class="chip" data-motion="random3">随机 3</button>
+          <button type="button" class="chip" data-motion="random4">随机 4</button>
+          <button type="button" class="chip" data-motion="random5">随机 5</button>
         </div>
 
         <label class="group-label" for="zoom-range">构图缩放 <span id="zoom-val">100%</span></label>
@@ -288,6 +333,18 @@
         </div>
       </form>
       <div id="agenda-list" class="list-stack"></div>
+      <section id="proactive-panel" class="memory-section">
+        <span class="group-label">Amadeus 主动跟进</span>
+        <p id="proactive-status" class="modal-note" role="status">本次会话默认关闭。开启后仅在普通网页会话内提示，不发送系统通知。</p>
+        <div class="row-actions">
+          <button id="proactive-toggle" type="button" class="btn-primary" aria-pressed="false">开启本次跟进</button>
+          <button id="proactive-check" type="button" class="btn-ghost" disabled>查看跟进</button>
+          <button id="proactive-diary" type="button" class="btn-ghost" disabled>今日回顾</button>
+          <button id="proactive-paused" type="button" class="btn-ghost" disabled>已暂停</button>
+        </div>
+        <div id="proactive-card" class="list-stack" aria-live="polite"></div>
+        <div id="proactive-entries" class="list-stack"></div>
+      </section>
       <div id="agenda-versions" class="versions-box" hidden>
         <div class="versions-head"><span>修订历史</span><button id="versions-close" class="mini-btn" type="button">收起</button></div>
         <ol id="versions-list" class="versions-list"></ol>
@@ -302,9 +359,10 @@
       <button class="icon-close" data-close="modal-history" type="button" aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button>
     </div>
     <div class="modal-body">
-      <div class="tab-bar" role="tablist" aria-label="记录视图">
+      <div class="tab-bar tri" role="tablist" aria-label="记录视图">
         <button id="tab-log" class="tab-btn active" type="button" role="tab" aria-selected="true">对话记录</button>
         <button id="tab-memory" class="tab-btn" type="button" role="tab" aria-selected="false">记忆溯源</button>
+        <button id="tab-reflection" class="tab-btn" type="button" role="tab" aria-selected="false">共同回顾</button>
       </div>
       <div id="panel-log" class="tab-panel" role="tabpanel">
         <input id="history-filter" class="search-input" type="search" placeholder="筛选已载入的对话原文…">
@@ -323,7 +381,25 @@
         <div class="memory-section">
           <span class="group-label">普通对话原文依据</span>
           <div id="memory-turns-list" class="history-stack"></div>
+          <button id="memory-more" class="btn-ghost" type="button" hidden>继续查找更早记录</button>
         </div>
+      </div>
+      <div id="panel-reflection" class="tab-panel" role="tabpanel" hidden>
+        <p class="modal-note">选择最近一段时间，核对她与自己的原文，再整理为有来源的日记草稿。不新增记忆、不调用模型。</p>
+        <form id="reflection-form" class="inline-form" autocomplete="off">
+          <div class="inline-form-row">
+            <label for="reflection-start">开始</label><input id="reflection-start" type="date" required>
+            <label for="reflection-end">结束</label><input id="reflection-end" type="date" required>
+          </div>
+          <button id="reflection-review" type="submit" class="btn-primary">查找可回顾的经历</button>
+        </form>
+        <p id="reflection-status" class="modal-note" role="status"></p>
+        <div id="reflection-sources" class="list-stack"></div>
+        <button id="reflection-draft" class="btn-primary" type="button" disabled>整理选中经历</button>
+        <section id="reflection-result" class="memory-section" hidden>
+          <span class="group-label">仅供核对的日记草稿</span>
+          <pre id="reflection-text" class="reflection-draft"></pre>
+        </section>
       </div>
     </div>
   </dialog>
@@ -378,6 +454,13 @@
             </button>
             <div id="combo-menu-voice" class="combo-menu" role="listbox" hidden></div>
           </div>
+        </div>
+        <div class="field-row" id="speech-prefetch-row" hidden>
+          <label class="toggle-row" for="speech-prefetch-optin">
+            <span>连续朗读：播放时提前合成下一段（仅本次登录）</span>
+            <input type="checkbox" id="speech-prefetch-optin" autocomplete="off">
+          </label>
+          <small class="modal-note">默认关闭。开启后最多提前一段；云语音请求一旦发出，即使按 Esc 也可能计费。单段手动播放不预取。</small>
         </div>
         <div class="field-row" id="set-lang-row" hidden>
           <label for="set-lang">识别语言（ASR）</label>

@@ -6,6 +6,56 @@
 
 |记录|分支|执行方|范围|
 |---|---|---|---|
+|[2026-12-23 · 独立电脑口令持久化 #163](2026-12-23-163-pc-password-persistence.md)|feat/plan-history|Dot|已完成：Windows DPAPI 4/4、实际入口检查|
+|[2026-12-23 · 共享 Web 成品候选 #162](2026-12-23-162-shared-product-candidate.md)|feat/plan-history|Dot|已完成：#162/r2 双平台、整仓、真实 PC 切换|
+|[2026-12-23 · 统一前端统筹](2026-12-23-157-shared-web-main.md)|feat/plan-history|Dot|已完成：四路、#162/r2 正式 PC 代码切换|
+|[2026-12-23 · 独立电脑共享 Web 外壳](2026-12-23-158-pc-shared-shell.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL24/24、跨槽#149兼容|
+|[2026-12-23 · 独立电脑共享 Web 业务控制](2026-12-23-159-pc-shared-controls.md)|feat/plan-history|Dot 子代理|已完成：Node7/7，视觉登录差修复|
+|[2026-12-23 · 独立电脑共享 Web 媒体](2026-12-23-160-pc-shared-media.md)|feat/plan-history|Dot 子代理|已完成：Node18/18、r2 清缓存复验|
+|[2026-12-23 · 共享 Web 跨端视觉验收](2026-12-23-161-pc-shared-validation.md)|feat/plan-history|Dot 子代理|已完成：20图、66项0px、真角色与缓存|
+|[2026-12-23 · #149 正式 AMF1 配对](2026-12-23-156-production-amf1-pair.md)|feat/plan-history|Dot|已完成：正式双库配对、普通历史同步、日程读写删除实机通过|
+|[2026-12-23 · Windows/ECS 独立 AMF1 合成跨机验收](2026-12-23-155-ssh-cross-host-replica.md)|feat/plan-history|Dot|已完成：真实 Windows/ECS mTLS、SSH断链合并、双方冷重开|
+|[2026-12-23 · #149 公网电脑算力与独立 PC](2026-12-23-154-pc-local-field.md)|feat/plan-history|Dot、用户|已完成：公网 PC LLM/TTS，独立网页本地对话/朗读/日程/今日变更|
+|[2026-12-23 · #149 实体手机云端对话与语音](2026-12-23-153-real-cloud-voice.md)|feat/plan-history|Dot、用户|已完成：移动网云端文字、语音、角色，非声学计时|
+|[2026-12-23 · #149 公网实体双端日程验收](2026-12-23-152-real-cross-device-agenda.md)|feat/plan-history|Dot、用户|已完成：移动网络日程双向及 Bridge 离线，未整机断电|
+|[2026-12-23 · ECS 正式切换 #149](2026-12-23-151-ecs-product149-release.md)|feat/plan-history|Dot|已完成：实际冷备、回退与 #149 上线，公网验证|
+|[2026-12-23 · #149 ECS SSH 隔离验收](2026-12-23-150-ecs-ssh-pilot.md)|feat/plan-history|Dot|已完成：真 ECS 回环与实际 #114 代码合成升退，线上未变|
+|[2026-12-23 · 第五轮独立成品候选](2026-12-23-149-product-candidate.md)|feat/plan-history|Dot|已完成：Win/WSL 同摘要、空槽业务和合成媒体验证|
+|[2026-12-23 · 独立电脑主动跟进](2026-12-23-148-pc-proactive-followup.md)|feat/plan-history|Dot 子代理|已完成：Win21+1跳过/WSL22、真Edge同库跟进|
+|[2026-12-23 · 日用 Web 主动视频文件取帧](2026-12-23-147-web-video-file-frame.md)|feat/plan-history|Dot 子代理|已完成：Node14/14、真Edge MP4单帧及旧感知回归|
+|[2026-12-23 · 独立电脑语音通话打断](2026-12-23-146-pc-voice-interrupt.md)|feat/plan-history|Dot 子代理|已完成：真实Edge合成声画/虚拟麦，Node5/5|
+|[2026-12-23 · 普通记忆 AMF2 安全迁移演练](2026-12-23-145-amf2-migration-rehearsal.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL13/13，隔离停写迁移及外部水位|
+|[2026-12-23 · 成品化迁移与实时感知统筹](2026-12-23-144-product-readiness-next.md)|feat/plan-history|Dot|已完成：1373整仓无失败（60环境跳过），#149双平台冻结|
+|[2026-12-23 · 日用主动跟进列表时序复核](2026-12-23-143-proactive-list-race.md)|feat/plan-history|Dot 子代理|已完成：真实乱序复现与新旧栈修复，专项4/4|
+|[2026-12-23 · 第四轮独立成品候选](2026-12-23-142-product-candidate.md)|feat/plan-history|Dot|已完成：初版与 r2 独立冻结，Win/WSL 同摘要及 AMF2 版本屏障|
+|[2026-12-23 · 日用 Web 手动图片文件](2026-12-23-141-web-image-file.md)|feat/plan-history|Dot 子代理|已完成：Node12/12，真实 Edge 选图/相机/屏幕|
+|[2026-12-23 · 普通对话撤回协议](2026-12-23-140-chat-withdrawal-contract.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL26/26，隔离 AMF2，新旧拒开；未迁移|
+|[2026-12-23 · 电脑独立连续语音](2026-12-23-139-pc-continuous-voice.md)|feat/plan-history|Dot 子代理|已完成：真 Edge 段间10/13ms，Node8/8|
+|[2026-12-23 · 电脑独立局域网准入](2026-12-23-138-pc-lan-admission.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL26/26，模拟 LAN 精确准入|
+|[2026-12-23 · 成品化第四轮统筹](2026-12-23-137-product-use-continuation.md)|feat/plan-history|Dot|已完成：#142/r2 双平台、真Edge双栈，整仓1359初次1旧包断言修复后专项17/17|
+|[2026-12-23 · 电脑独立成品候选](2026-12-23-136-pc-product-candidate.md)|feat/plan-history|Dot|已完成：Win/WSL 同摘要与空目录独立验收，121 文件|
+|[2026-12-23 · 日用 Web 主动屏幕感知](2026-12-23-135-web-screen-share.md)|feat/plan-history|Dot 子代理|已完成：真 Edge 单张屏幕与原摄像头，Node8/8、作用域8/8|
+|[2026-12-23 · 电脑本地语音输入](2026-12-23-134-pc-local-asr.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL8/8、Node3/3、真 Edge 音调草稿|
+|[2026-12-23 · 电脑独立 Live2D 与语音界面](2026-12-23-133-pc-live2d-stage.md)|feat/plan-history|Dot 子代理|已完成：真 Edge 独立 PC/私有角色/合成 PCM、Node4/4|
+|[2026-12-23 · 电脑本地分段语音](2026-12-23-132-pc-local-voice.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL18/18，真实回环 HTTPS 与合成本地引擎|
+|[2026-12-23 · 电脑独立成品化统筹](2026-12-23-131-pc-offline-product.md)|feat/plan-history|Dot|已完成：1340 项整仓（60 跳过），四路、#136 双平台冻结|
+|[2026-12-23 · 独立代码槽升级回退演练](2026-12-23-130-offline-code-slot-rehearsal.md)|feat/plan-history|Dot 子代理|已完成：非 root Linux 四次独立 HTTPS，升级/回退同库持久、撤回和注销不复活|
+|[2026-12-23 · 成品化第二轮独立候选](2026-12-23-129-product-candidate.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL11/11，新包独立重建逐字节一致、空目录实际入口|
+|[2026-12-23 · 日用Web视觉连续感知](2026-12-23-128-live-visual-continuity.md)|feat/plan-history|Dot 子代理|已完成：Node7/7、WSL20/20、真Edge对照和私密单张|
+|[2026-12-23 · 日用Web自主反思与认知](2026-12-23-127-live-reflection-cognition.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL24/24，真实 HTTPS 原文/草稿/轻量复核撤回|
+|[2026-12-23 · 日用Web连续语音](2026-12-23-126-live-continuous-speech.md)|feat/plan-history|Dot 子代理|已完成：前端6/6、真Edge段间18/16ms、TLS撤权1/1|
+|[2026-12-23 · 电脑副本独立离线对话](2026-12-23-125-pc-offline-dialogue.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL12/12，真实回环 HTTPS、Ollama替身及同步|
+|[2026-12-23 · 成品化第二轮统筹](2026-12-23-124-product-core-continuation.md)|feat/plan-history|Dot|已完成：#125–130 四路与回退、双栈真Edge、冻结候选、整仓三项时序夹具8/8定向复验|
+|[2026-12-23 · 日用 Web 离线更新包](2026-12-23-123-live-update-bundle.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL7/7，r2 逐字节一致及空目录 HTTPS 验收|
+|[2026-12-23 · 预览库独立目录保护](2026-12-23-122-preview-state-ownership.md)|feat/plan-history|Dot 子代理|已完成：Win9通过1跳过，WSL10/10|
+|[2026-12-23 · 日用 Live2D 表情动作完整接入](2026-12-23-121-live-stage-motion.md)|feat/plan-history|Dot 子代理|已完成：Node4/4、真 Core 10表情15动作|
+|[2026-12-23 · 日用 Web 生成来源冻结](2026-12-23-120-live-frozen-generation-context.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL26/26，生成中改期撤回拒写|
+|[2026-12-23 · 日用 Web 故障恢复](2026-12-23-119-web-recovery.md)|feat/plan-history|Dot 子代理|已完成：WSL23/23（组合），停机加密恢复与会话失效|
+|[2026-12-23 · 日用 Web 长期记忆完善](2026-12-23-118-web-memory-enrichment.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL11/11 含真实 HTTPS 分页与撤回|
+|[2026-12-23 · 日用 Web 主动行为](2026-12-23-117-web-proactive.md)|feat/plan-history|Dot 子代理|已完成：Win 12 通过 1 跳过、WSL 13/13；真实回环 TLS 双会话|
+|[2026-12-23 · 日用 Web 跨端数据同步](2026-12-23-116-web-real-replication.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL21/21，独立浏览器和 mTLS 回环|
+|[2026-12-23 · 四路核心系统统筹与集成](2026-12-23-115-parallel-core-coordination.md)|feat/plan-history|Dot|已完成：#116–123 集成、真实 Edge 双栈、跨平台验证及 r2 候选；整仓跨日夹具问题修复并29/29复验|
+|[2026-12-23 · 浏览器密码管理器自动填充与 30 天哈希持久化会话](2026-12-23-114-autofill-persistent-sessions.md)|feat/plan-history|Antigravity|已完成：已热更 ECS 并重启，Win/WSL 28/28、Edge 双栈与公网严格 TLS 全通|
 |[2026-12-23 · Live2D 深空星空背景修复、多模态视频通话、齿轮图标与自定义组合下拉菜单](2026-12-23-113-starfield-video-call-gear-combobox.md)|feat/plan-history|Antigravity|已完成：已热更 ECS 双服务，严格 TLS 与 401/403/421 全通|
 |[2026-12-22 · ECS 热更部署 #110/#111 与 pc-bridge.token 配置](2026-12-22-112-ecs-hotupdate-110-111-pc-bridge.md)|feat/plan-history|Antigravity|已完成：ECS双服务active，严格TLS与401/403/421/pc-bridge全通|
 |[2026-12-22 · 星空背景、语音识别、自定义多厂商模型、电脑端本地桥接、极简圆形 UI、自动朗读与 Live2D 缓存/布局优化](2026-12-22-111-starfield-asr-custom-pc-models-ui.md)|feat/plan-history|Antigravity|已完成：8项全部落地，Edge双栈+Win/WSL 23/23+全仓1220项通过|

@@ -18,6 +18,8 @@ GET = (
     *edge.GET,
     "/live.css",
     "/live.js",
+    "/visual128.js",
+    "/reflection127.js",
     "/live-stage-frame",
     "/api/live-avatar-pack",
     "/api/live/status",
@@ -34,6 +36,8 @@ POST = (
     "/api/current76/speak",
     "/api/current76/stop",
     "/api/live/memory/query",
+    "/api/live/reflection",
+    "/api/live/proactive",
     "/api/live/private/new",
     "/api/live/private/show",
     "/api/live/private/speak",
@@ -41,6 +45,7 @@ POST = (
     "/api/live/settings",
     "/api/live/asr",
     "/api/live/vision/frame",
+    "/api/live/vision/clear",
     "/api/live/pc-bridge/exchange",
 )
 

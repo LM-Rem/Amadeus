@@ -1,5 +1,6 @@
 """Opt-in, single-user PC HTTPS entry point. No peer, discovery or public bind."""
 import argparse
+from dataclasses import dataclass
 from functools import partial
 from ipaddress import IPv4Address, IPv4Network
 import os
@@ -35,6 +36,72 @@ def selected_address(bind=_LOOPBACK, *, allow_lan=False):
     if not allow_lan or str(ip) != bind or not _home(ip):
         raise ValueError("invalid_bind")
     return bind
+
+
+@dataclass(frozen=True)
+class ReplicaAdmission:
+    """Policy for the daily PC replica only. Do not weaken the isolated legacy preview."""
+    address: str
+    clients: frozenset
+
+    @property
+    def is_lan(self):
+        return self.address!=_LOOPBACK
+
+    def admits(self,remote):
+        return type(remote) is str and remote in self.clients
+
+
+def replica_admission(bind=_LOOPBACK, *, allow_lan=False, allowed_clients=()):
+    address=selected_address(bind,allow_lan=allow_lan)
+    if type(allowed_clients) not in (list,tuple) or len(allowed_clients)>8:
+        raise ValueError("invalid_lan_clients")
+    if not allow_lan:
+        if allowed_clients: raise ValueError("lan_opt_in_required")
+        return ReplicaAdmission(address,frozenset((_LOOPBACK,)))
+    # No DNS, CIDR, wildcard, remote discovery or automatic trust for router/PC/loopback.
+    # Without interface masks, conservatively reject ambiguous common /24 broadcast/network hosts.
+    def host(v):
+        if type(v) is not str: raise ValueError("invalid_lan_client")
+        ip=IPv4Address(v)
+        if str(ip)!=v or not _home(ip) or ip.packed[-1] in (0,255):
+            raise ValueError("invalid_lan_client")
+        return v
+    host(address)
+    clients=frozenset(host(v) for v in allowed_clients)
+    if not clients-{address} or len(clients)!=len(allowed_clients):
+        raise ValueError("explicit_remote_client_required")
+    return ReplicaAdmission(address,clients)
+
+
+def verify_replica_identity(server_tls,cert,address):
+    """Verify the actual loaded server identity with a standard IPv4 TLS handshake entirely in memory.
+
+    This one-use client trusts only the explicitly supplied server certificate/chain as its local
+    preflight anchor. It NEVER installs a CA or changes any real client's trust requirements.
+    """
+    try:
+        cctx=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        cctx.minimum_version=ssl.TLSVersion.TLSv1_2
+        cctx.hostname_checks_common_name=False
+        cctx.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+        cctx.load_verify_locations(cafile=os.fspath(cert))
+        ci,co,si,so=(ssl.MemoryBIO() for _ in range(4))
+        peers=((cctx.wrap_bio(ci,co,server_hostname=address),co,si),
+               (server_tls.wrap_bio(si,so,server_side=True),so,ci))
+        done=[False,False]
+        for _ in range(32):
+            for i,(peer,send,recv) in enumerate(peers):
+                if not done[i]:
+                    try:
+                        peer.do_handshake();done[i]=True
+                    except (ssl.SSLWantReadError,ssl.SSLWantWriteError):
+                        pass
+                if send.pending:recv.write(send.read())
+            if all(done):return
+    except (ssl.SSLError,OSError,ValueError,AttributeError) as exc:
+        raise ValueError("tls_identity_not_valid_for_lan_ip") from exc
+    raise ValueError("tls_identity_not_valid_for_lan_ip")
 
 
 class _LanHandler(web._Handler):

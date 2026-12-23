@@ -26,8 +26,9 @@ class Continuity(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name) / "synthetic.sqlite"
+        self.session = None
+        self.addCleanup(self.close)  # even a slow startup must release its temporary DB before cleanup
         self.open("kurisu-v3")
-        self.addCleanup(self.close)
 
     def open(self, card):
         self.provider = RecordingMock()
@@ -35,14 +36,18 @@ class Continuity(unittest.TestCase):
         self.take(None)
 
     def close(self):
-        self.session.request("exit")
-        self.session.worker.join(5)
+        if self.session is None:
+            return
+        if self.session.worker.is_alive():
+            self.session.request("exit")
+            self.session.worker.join(15)
         self.assertFalse(self.session.worker.is_alive())
+        self.session = None
 
     def take(self, token):
         events = []
         while True:
-            tag, data = self.session.events.get(timeout=7)
+            tag, data = self.session.events.get(timeout=20)
             self.assertNotEqual(tag, "fatal", str(data))
             if tag == "ready":
                 self.assertIs(data, token)

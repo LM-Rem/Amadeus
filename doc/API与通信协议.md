@@ -332,3 +332,26 @@ Windows P5 本机角色窗独立于对话协议：临时 127.0.0.1 HTTP、可忽
 - `POST /api/live/asr`：需已登录会话、Origin 与 CSRF，接收 `application/octet-stream`（16 kHz 单声道 signed 16-bit LE PCM，≤ 30s / 960,000 字节），按配置路由至电脑端 SenseVoice 桥接或百炼/硅基流动/OpenAI/Groq 等云端 ASR，不写数据库。
 - `POST /api/live/pc-bridge/exchange`：仅允许直连回环、需独立 `pc-bridge.token` 的 `Authorization: Bearer <token>`（未配置返回 `404`），供电脑端 [web_pc_bridge.py](../amadeus/web_pc_bridge.py) 出站轮询接入本地 Ollama LLM、Supertonic F1–F5 / LocalKurisu TTS 与 SenseVoice ASR（可选附带 `llm_vision_models` 列表）。
 - `POST /api/live/vision/frame`：需已登录会话、同源 `Origin`、CSRF 及 `X-Amadeus-Op` UUID 请求头，接收 `image/jpeg`（`128` 字节 ≤ 体积 ≤ `512 KiB`，校验 JPEG 魔数 `\xff\xd8\xff`）。仅当当前语言模型支持多模态视觉（`/api/live/status` 与 `/api/live/settings` 的 `llm_vision: true`，支持 `llm.vision: "auto"|"on"|"off"` 覆写）时放行，否则返回 `409 vision_not_supported`。画面仅存进程内存（30s TTL、上限 4 帧），绑定同操作号文本回合一次性消费后立即销毁，**不写数据库也不落盘**；退出登录（`/api/logout`）、设备撤销（`/api/revoke`）及会话过期扫描均立即擦除。`/` 响应头 `Permissions-Policy` 为 `camera=(self), microphone=(self), geolocation=()`。
+- **日用持久化会话与自动填充**：`amadeus/web_daily_live.py` 在不改冻结 `amadeus/web.py` 的前提下，将日用 Web 登录 Cookie（`__Host-amadeus_daily85_<port>`，`HttpOnly; SameSite=Strict; Secure; Path=/`）默认有效期从 8 小时延长至 30 天（`Max-Age=2592000`），并原子持久化至 `state/live_sessions.json`（POSIX `0600`，拒绝符号链接）。磁盘文件仅保存带域前缀的 SHA-256 会话令牌哈希（`token_hash`）、会话元数据（`id`/`name`/`csrf`/`expires_at` 墙钟过期时间）及登录口令校验标签（`pw_tag`），**绝不写入原始 Cookie 或明文口令**。服务重启自动恢复未过期会话；`/api/logout`、`/api/revoke` 与过期清理即时同步落盘；更换登录口令时，`pw_tag` 不匹配会在启动时自动清空旧会话。登录表单启用 `autocomplete="on"`、视觉隐藏固定 `username="amadeus"` 与 `current-password` 以适配浏览器/手机密码管理器，并在 `localStorage` 仅记住非敏感 `device_name`。
+
+
+## 日用 Web 四路核心接线（#115–#119）
+
+- `POST /api/live/proactive`：普通页显式启用本会话，登录、精确 Origin、CSRF 和 4 KiB JSON 限制；输入 `{action,mode}`，暂停/忽略加 `card` 不透明令牌，恢复加日程 `id,op_id`。`mode=private` 只清内存，不读库。返回 `enabled,reason,card,entries`，来源修订过期/回退返回 409，状态不可用返回 503。详细字段、静默与撤回边界见[日用主动跟进](日用Web主动跟进.md)。
+- `POST /api/live/memory/query` 向后兼容 `{query}`，可附上服务返回的 `cursor`；只在同业务修订下继续，修订改变返回 409 `stale_memory_cursor`，页面清旧结果。首页日程附有限 `timeline` 与 `linked_turns`，不将手动远期搜索写回模型记忆。私密输入不进入这一路。
+- 云 AMF1 服务可显式挂载独立回环 mTLS 副本监听，普通浏览器/算力桥/API Key 不具有复制权限，公网 Nginx 白名单无复制路由。[双向副本](日用Web双向副本.md)；[停机诊断及加密恢复](日用Web停机恢复.md)不暴露浏览器运维端点。
+
+
+### 同次生成输入依据与角色表现（#120–#121）
+
+- 普通生成任务内部 job 持有实际输入的日程来源版本（最多 8 项，包含传入历史的必要依赖）。回执绑定 job、模型、提示与答复，非客户端字段。在 AMF1 同一写事务复核仍有效版本，改期/撤回则不写入本次答复、不自动重试。记录为「模型输入可见依据」而非模型实际引用、判断或证实；不补造旧无源回复的关系。
+- 同一模型 JSON 仍要求 `ja,zh`；`face` 可选 `anger,joy,neutral,sadness,shy,shy2,smile1,smile2,surprise,unhappy`（旧 `smile` 兼容），`motion` 可选同 10 名、`random1`–`random5` 或 `none`。未知值分别回退 `neutral` 与 `none`，无额外请求。PC 桥旧二字段返回兼容，升级后返回 `motion`。
+- 日用阶段 iframe 的 `face` 与 `motion {name,revision}` 独立；重复 revision 不重播，`clear` 保留已作废版本水位。音频层 `level` 只控制 PCM 口型，不清除表情或动作。退出、私密切换、打断和新回合清表现；自然朗读完成后平滑回中性。
+
+
+## 日用 Web 成品化第二轮（#124–#129）
+
+- PC 同一 AMF1 副本可显式启用单独本机 Ollama 模型（`serve-pc --ollama-model <就绪名称>`）。正常生成使用完整本机可核对依据，提交时仍复核来源版本，防止断云时产生另一套冲突记忆；重连沿原 mTLS 事件复制。私密只在该会话 RAM 保留，不读普通历史、不落盘。未配置本机模型时不探测或模拟真实推理，入口仍可管理资料。
+- 日用连续朗读仍走原 `current76/speak` 或 `private/speak` 单段确认，不另增 provider 路由。默认关闭的「播放时提前合成下一段」为本次登录显式选择；从当前段已实际播放开始才发下一段，最多 1 个提前段，请求并发峰值 1。打断、切私密、切换当前回答或撤权停止旧音；已发出的云端合成仍可能计费。[连续朗读](日用Web连续朗读.md)
+- 日用 `POST /api/live/reflection`：登录+同源+CSRF；`review` 选 1–7 个北京时间日期，给出有效原文与推荐；`draft`、`source` 绑定 `revision,view` 和选定原文；`validate` 仅返回锁定视图的元数据，不返回原文、无模型请求。私密直接空；改期、撤回或检查点过旧返回 409；前端隐藏/离页/断网清除，显示期间低频仅复核视图。草稿供参考，非自动写记忆或模型自主判断。[共同回顾](日用Web共同回顾.md)
+- 视频仍只有一个 `POST /api/live/vision/frame` JPEG 上传，`X-Amadeus-Op` 与 `X-Amadeus-Vision-Lane: ordinary|private` 精确归属认证会话/操作。缺省 lane 仅兼容普通，不能由私密任务消费。内部在 job 发布前绑定、私密绑定服务生成 turn key，单次消费；不再按文本哈希配图。`POST /api/live/vision/clear` 接 `lane` 及可选 `op_id`，仅清当前登录会话未消费帧；无法撤回已送供应商的请求。模型 metadata 绑定具体已提交操作，而非同文本缓存。前台主动近期对照默认关闭，最多近期 3 样本，仅本机内存；有变化并经确认才生成单张标签对照，仍只有一个模型调用，允许发文字/取消；不假称连续录像。[近期画面对照](日用Web近期画面对照.md)

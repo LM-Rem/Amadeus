@@ -51,6 +51,7 @@ class PrivatePair(wire.ReplicaTransport):
     """A separately branded synthetic DB, W6's durable ledger and explicit TLS peer."""
 
     _store_type = _PairStore
+    _exchange_route = ROUTE
 
     def __init__(self, db_path, node, *, peer_port=None, tls=None):
         if node not in {"pc", "cloud"}:
@@ -89,6 +90,9 @@ class PrivatePair(wire.ReplicaTransport):
                 return self._summary(*self._vector())
 
     def _request(self, outgoing):
+        return wire._validate(self._post_peer(outgoing), "cloud", version=self._wire_version)
+
+    def _post_peer(self, outgoing):
         from . import web_private_tls
         raw = wire.dumps(outgoing)
         if len(raw) > wire.WIRE_LIMIT:
@@ -96,7 +100,7 @@ class PrivatePair(wire.ReplicaTransport):
         try:
             with closing(web_private_tls.connect(host=HOST, port=self.peer_port, timeout=1.25,
                                                  **self._client_tls)) as conn:
-                conn.request("POST", ROUTE, body=raw, headers={
+                conn.request("POST", self._exchange_route, body=raw, headers={
                     "Content-Type": "application/json", "Connection": "close"})
                 with closing(conn.getresponse()) as reply:
                     if reply.status in (401, 403):
@@ -106,7 +110,7 @@ class PrivatePair(wire.ReplicaTransport):
                         code = envelope.get("error") if isinstance(envelope, dict) else None
                         raise wire.TransportError(code if isinstance(code, str) and code in
                                                   _PROTOCOL_ERRORS else "peer_invalid")
-                    return wire._validate(envelope, "cloud")
+                    return envelope
         except wire.TransportError:
             raise
         except ssl.SSLError:
@@ -156,7 +160,7 @@ def _handler(pair):
         do_HEAD = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = do_GET
 
         def do_POST(self):
-            if self.path != ROUTE:
+            if self.path != pair._exchange_route:
                 return self.do_GET()
             if self.headers.get_all("Host", []) != [f"{HOST}:{self.server.server_port}"]:
                 return self._deny(403, "invalid_node_context")

@@ -72,3 +72,16 @@
   - 上传 `web_daily_live.py`、`web_live_providers.py`、`web_pc_bridge.py` 与 `live_ui/{index.html,live.css,live.js}` 至 `/opt/amadeus-daily79/live_override/`（无 BOM UTF-8 LF，`root:root 0644`），重启 `amadeus-daily79.service`。
   - `amadeus-daily79.service` 与 `amadeus-ip-edge.service` 均为 `active`；`journalctl` 正常启动 `https://127.0.0.1:18779/`。
   - 严格 TLS（`d:\Desktop\Amadeus-ECS-CA.crt`，零付费）：`GET /` → `200`（23636 bytes，含 `vision-snap-bar`/`modal-snap`）、`GET /live.css` → `200`（29967 bytes）、`GET /live.js` → `200`（58244 bytes，含 `maxEdge = 896`）、`POST /api/live/vision/frame`（匿名）→ `401`、`POST /api/live/pc-bridge/exchange`（无效令牌）→ `401`。
+
+## 追加改进：电脑桥接 DPAPI 加密一键启动配置
+
+- `amadeus/web_pc_bridge.py`：
+  - 新增纯标准库 Windows DPAPI 加解密（`_dpapi_protect` / `_dpapi_unprotect`，绑定当前 Windows 账户，`CRYPTPROTECT_UI_FORBIDDEN=0x1`，显式 `argtypes`/`restype` 与 `LocalFree`）。
+  - 交互输入完成后询问是否保存（默认 `Y`），将配置保存于**仓库外**用户本地目录（Windows：`%LOCALAPPDATA%\Amadeus\pc-bridge.json`，存 `token_dpapi_b64` 不存明文令牌；POSIX：`~/.config/amadeus/pc-bridge.json`，`0600` 权限）。
+  - 后续双击 `Amadeus-PC-Bridge.cmd` 自动加载并直接启动；新增 `--reconfigure`、`--clear-saved`、`--no-saved`、`--config`。
+- 单测：`tests/test_web_live_providers.py` 新增 `test_pc_bridge_saved_config_dpapi_roundtrip_and_clear`（验证密文不含明文令牌、二次启动零提示、`--reconfigure` 覆盖、`--clear-saved` 清除；所有测试使用临时目录不触碰真实配置）。
+- 验证：
+  - Windows：`python -B -X utf8 -m unittest -v tests.test_web_live_providers` → **Ran 11 tests in 0.341s — OK**；`cmd.exe /c "D:\Desktop\Project\Amadeus\Amadeus-PC-Bridge.cmd" --help` → `0`。
+  - WSL（非 root `irem`）：同测试 → **Ran 11 tests in 0.360s — OK**。
+  - `python tools/check_docs.py` → OK；`git diff --check` → `0`。
+- 边界：无需热更 ECS（ECS 不运行 `web_pc_bridge.main()`）；未提交/推送 Git。

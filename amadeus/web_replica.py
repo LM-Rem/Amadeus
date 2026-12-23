@@ -164,6 +164,9 @@ def _logical_next(ms, counter):
 
 
 class ReplicaStore:
+    _schema_version = _SCHEMA
+    _extra_tables = ()
+    _parse_event = staticmethod(_event)
     _application_id = _APP_ID
     """One isolated replica per file, short SQLite transactions, no implicit peer I/O.
 
@@ -189,11 +192,11 @@ class ReplicaStore:
                     "SELECT 1 FROM sqlite_schema LIMIT 1").fetchone():
                 raise ValueError("not_replica_database")
             else:
-                for sql in _TABLES:
+                for sql in (*_TABLES, *self._extra_tables):
                     db.execute(sql)
                 db.execute("INSERT INTO replica VALUES(1,?,?,0,0,0,0,0)", (str(uuid4()), node))
                 db.execute(f"PRAGMA application_id={self._application_id}")
-                db.execute(f"PRAGMA user_version={_SCHEMA}")
+                db.execute(f"PRAGMA user_version={self._schema_version}")
 
     def _open(self, *, create=False):
         mode = "rwc" if create else "rw"
@@ -207,7 +210,7 @@ class ReplicaStore:
     def _check(self, db):
         if db.execute("PRAGMA application_id").fetchone()[0] != self._application_id:
             raise ValueError("not_replica_database")
-        if db.execute("PRAGMA user_version").fetchone()[0] != _SCHEMA:
+        if db.execute("PRAGMA user_version").fetchone()[0] != self._schema_version:
             raise ValueError("unsupported_replica_schema")
         meta = db.execute("SELECT * FROM replica WHERE one=1").fetchone()
         if meta is None or meta["node"] != self.node:
@@ -272,6 +275,18 @@ class ReplicaStore:
             return (target,)
         return body["withdrawn"] if action == "chat" else ()
 
+    @staticmethod
+    def _complete_chat_body(db, body):
+        return body
+
+    def _on_replay(self, db, event):
+        changed = False
+        for target in self._proofs(event):
+            if db.execute("SELECT 1 FROM tombstones WHERE id=?", (target,)).fetchone() is None:
+                self._retire(db, target)
+                changed = True
+        return changed
+
     def _insert(self, db, event, limit):
         body = event["body"]
         held = int(event["unstable"] or event["modified_ms"] > limit)
@@ -317,7 +332,7 @@ class ReplicaStore:
         return sorted(items, key=lambda item: (item["date"], item["id"]))
 
     def _messages(self, db, agenda):
-        rows = db.execute("SELECT * FROM events WHERE action='chat' AND held=0 "
+        rows = db.execute("SELECT * FROM events WHERE action='chat' AND held=0 AND body IS NOT NULL "
                           "ORDER BY modified_ms,counter,node,op_id")
         selected = {}
         for row in rows:
@@ -385,9 +400,22 @@ class ReplicaStore:
 
     def apply(self, action, payload):
         generated = None
-        if action == "_computed_chat":
+        frozen = None
+        if action in ("_computed_chat", "_computed_chat_with_sources"):
             # Internal-only: the browser cannot submit an answer, route or source record.
-            model, request, answer = payload
+            if action == "_computed_chat_with_sources":
+                model, request, answer, frozen = payload
+                if (type(frozen) is not tuple or len(frozen) > 8
+                        or any(type(ref) is not tuple or len(ref) != 3 for ref in frozen)):
+                    raise ValueError("invalid_frozen_sources")
+                ids = set()
+                for target, node, source_op in frozen:
+                    if (_uuid(target, "invalid_frozen_sources") != target or node not in _NODES
+                            or _uuid(source_op, "invalid_frozen_sources") != source_op or target in ids):
+                        raise ValueError("invalid_frozen_sources")
+                    ids.add(target)
+            else:
+                model, request, answer = payload
             generated = _text(answer, 2000, "answer", multiline=True)
             action, payload = "chat", request
         op_id, data, wire_hash = _request(action, payload)
@@ -407,7 +435,14 @@ class ReplicaStore:
             if action == "chat":
                 agenda = self._view(db)
                 revision = self._check(db)["revision"]
-                result = ((generated, ()) if generated is not None else
+                if frozen is not None:
+                    # Validate in the SAME transaction that records the answer/receipt. A stale
+                    # or withdrawn source never becomes an unattributed ordinary answer.
+                    for source_id, source_node, source_op in frozen:
+                        current = agenda.get(source_id)
+                        if current is None or current["node"] != source_node or current["op_id"] != source_op:
+                            raise ValueError("stale_input_sources")
+                result = ((generated, tuple(ref[0] for ref in frozen or ())) if generated is not None else
                           _calendar_answer(self._display_agenda(agenda), revision, data["text"]))
                 if result is None:
                     recent = [{"role": row["role"], "text": row["text"][:500]}
@@ -416,6 +451,7 @@ class ReplicaStore:
                 answer, sources = result
                 body = {"text": payload["text"], "answer": answer.strip(), "withdrawn": [],
                         "sources": [[sid, agenda[sid]["node"], agenda[sid]["op_id"]] for sid in sources]}
+                body = self._complete_chat_body(db, body)
             elif action == "agenda":
                 body = {"title": data["title"], "date": data["date"]}
             else:
@@ -436,7 +472,7 @@ class ReplicaStore:
                 modified, counter = now, 0
             else:
                 modified, counter = _logical_next(meta["clock_ms"], meta["counter"])
-            event = _event({"node": self.node, "seq": meta["head"] + 1, "op_id": op_id,
+            event = self._parse_event({"node": self.node, "seq": meta["head"] + 1, "op_id": op_id,
                             "action": action, "id": target, "modified_ms": modified, "counter": counter,
                             "request_hash": wire_hash, "body_hash": _digest_json(body),
                             "unstable": now > limit, "body": body}, self.node)
@@ -463,7 +499,7 @@ class ReplicaStore:
     def ingest(self, events):
         if type(events) is not list or len(events) > _MAX_BATCH:
             raise ValueError("invalid_batch")
-        batch = sorted((_event(event, self.peer) for event in events), key=lambda ev: ev["seq"])
+        batch = sorted((self._parse_event(event, self.peer) for event in events), key=lambda ev: ev["seq"])
         with closing(self._open()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             received = start = self._check(db)["received"]
@@ -478,10 +514,7 @@ class ReplicaStore:
                         raise ValueError("event_conflict")
                     # Same envelope with new withdrawal proof is safe to replay.
                     # Replaying full bodies cannot restore purged text.
-                    for target in self._proofs(event):
-                        if db.execute("SELECT 1 FROM tombstones WHERE id=?", (target,)).fetchone() is None:
-                            self._retire(db, target)
-                            changed = True
+                    changed = self._on_replay(db, event) or changed
                     continue
                 if seq != received + 1:
                     raise ValueError("cursor_gap")

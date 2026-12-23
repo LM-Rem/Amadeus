@@ -194,8 +194,17 @@ class _Routing:
             state = self.hub.status(turn.job)
             status = state["status"]
             if status == "done":
-                self.server.replica.state("_computed_chat", (turn.model,
-                    {"op_id": op_id, "text": turn.text}, state["result"]))
+                payload = (turn.model, {"op_id": op_id, "text": turn.text}, state["result"])
+                inputs = getattr(self.server, "frozen_input_jobs", None)
+                if inputs is None:
+                    self.server.replica.state("_computed_chat", payload)
+                else:
+                    # Local-only, immutable per-job receipt; never accept source IDs from a client.
+                    refs = inputs.take(turn.job, turn.model, turn.text, state["result"])
+                    self.server.replica.state("_computed_chat_with_sources", (*payload, refs))
+                meta = getattr(self.server, "live_meta", None)
+                if meta is not None:
+                    meta.promote_job(turn.job, op_id, state["result"])
                 turn.finish("done")
             elif status in _TERMINAL:
                 turn.finish(status, state.get("error"))
@@ -206,6 +215,11 @@ class _Routing:
         except (_wire.TransportError, FileExistsError, sqlite3.Error, ValueError, KeyError, OSError):
             # No fallback and no orphan success displayed when the transaction fails.
             turn.finish("failed", "compute_not_saved")
+        finally:
+            if turn.status in _TERMINAL:
+                vision = getattr(self.server, "vision_frames", None)
+                if vision is not None:
+                    vision.cancel_job(turn.job)
 
     def cancel(self, turn):
         if turn.status not in _TERMINAL:
@@ -213,6 +227,9 @@ class _Routing:
                 self.hub.cancel(turn.job)
             except ValueError:
                 pass
+            vision = getattr(self.server, "vision_frames", None)
+            if vision is not None:
+                vision.cancel_job(turn.job)
             turn.finish("cancelled")
 
     def sweep(self):
@@ -255,7 +272,11 @@ class _Routing:
                     turn.finish("done")
                 else:
                     try:
-                        turn.job = self.hub.submit(model, clean["text"])
+                        vision = getattr(self.server, "vision_frames", None)
+                        if vision is None:
+                            turn.job = self.hub.submit(model, clean["text"])
+                        else:
+                            turn.job = self.hub.submit(model, clean["text"], before_publish=lambda job: vision.bind_job(owner, op, job))
                     except ValueError as err:
                         code = err.args[0] if err.args else ""
                         if code == "model_offline":

@@ -6,6 +6,7 @@ over verified HTTPS with a dedicated Bearer token (`pc-bridge.token`).
 import argparse
 from array import array
 from base64 import b64decode, b64encode
+import ctypes
 from dataclasses import dataclass, field
 import getpass
 from http.client import HTTPConnection, HTTPSConnection
@@ -14,7 +15,9 @@ import os
 from pathlib import Path
 import re
 import ssl
+import stat
 import sys
+import tempfile
 from threading import Event, Lock, Thread
 import time
 from urllib.parse import urlsplit
@@ -192,7 +195,10 @@ class PCBridgeHub:
             with self._lock:
                 self._jobs.pop(job.id, None)
 
-    def run_llm(self, model, messages, cancel_event, *, timeout=90.0, image_b64=None):
+    def run_llm_motion(self, model, messages, cancel_event, *, image_b64=None):
+        return self.run_llm(model, messages, cancel_event, image_b64=image_b64, include_motion=True)
+
+    def run_llm(self, model, messages, cancel_event, *, timeout=90.0, image_b64=None, include_motion=False):
         from . import web_daily_live as live
         payload = {"model": model, "messages": list(messages)}
         if image_b64:
@@ -204,7 +210,8 @@ class PCBridgeHub:
             answer = res["answer"]
         else:
             raise ValueError("pc_invalid_llm_result")
-        return answer, live_ctx.parse_face(res.get("face"))
+        face = live_ctx.parse_face(res.get("face"))
+        return (answer, face, live_ctx.parse_motion(res.get("motion"))) if include_motion else (answer, face)
 
     def run_tts(self, voice, ja, cancel_event, *, timeout=42.0):
         res = self._dispatch("tts", {"voice": voice, "text": ja}, cancel_event, timeout)
@@ -372,7 +379,10 @@ class LocalPCExecutor:
             "asr_models": list(data["asr_models"]),
         }
 
-    def run_llm(self, model, messages, cancel_event, *, image_b64=None):
+    def run_llm_motion(self, model, messages, cancel_event, *, image_b64=None):
+        return self.run_llm(model, messages, cancel_event, image_b64=image_b64, include_motion=True)
+
+    def run_llm(self, model, messages, cancel_event, *, image_b64=None, include_motion=False):
         from . import web_daily_live as live
         conn = HTTPConnection("127.0.0.1", self.ollama_port, timeout=75.0)
         try:
@@ -395,9 +405,10 @@ class LocalPCExecutor:
             content = doc.get("message", {}).get("content", "")
             from .web_live_providers import _strip_json_fences
             pair_obj = json.loads(_strip_json_fences(content))
-            ja_raw, zh_raw, face_raw = live._extract_bilingual_fields(pair_obj)
+            ja_raw, zh_raw, face_raw, motion_raw = live._extract_bilingual_fields(pair_obj, include_motion=True)
             face = live_ctx.parse_face(face_raw)
-            return live._normalize_bilingual(ja_raw, zh_raw), face
+            answer = live._normalize_bilingual(ja_raw, zh_raw)
+            return (answer, face, live_ctx.parse_motion(motion_raw)) if include_motion else (answer, face)
         finally:
             conn.close()
 
@@ -478,12 +489,12 @@ class LocalPCExecutor:
         kind = job["kind"]
         payload = job["payload"]
         if kind == "llm":
-            answer, face = self.run_llm(
+            answer, face, motion = self.run_llm_motion(
                 payload["model"], payload["messages"], cancel_event,
                 image_b64=payload.get("image_b64"),
             )
             ja, zh = answer.split("｜", 1) if "｜" in answer else (answer, answer)
-            return {"ja": ja, "zh": zh, "face": face}
+            return {"ja": ja, "zh": zh, "face": face, "motion": motion}
         if kind == "tts":
             wav = self.run_tts(payload["voice"], payload["text"], cancel_event)
             return {"wav_b64": b64encode(wav).decode("ascii")}
@@ -525,9 +536,167 @@ def _post_exchange(server_url, token, packet, ca_file=None, timeout=15.0):
         conn.close()
 
 
-def _resolve_cli_config(args, *, input_fn=input, secret_fn=getpass.getpass, env=None):
+def _dpapi_protect(raw_bytes):
+    """Encrypt bytes with Windows DPAPI scoped to the current user account."""
+    from ctypes import wintypes
+
+    class _DATA_BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    crypt32.CryptProtectData.argtypes = [
+        ctypes.POINTER(_DATA_BLOB), wintypes.LPCWSTR, ctypes.POINTER(_DATA_BLOB),
+        ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(_DATA_BLOB),
+    ]
+    crypt32.CryptProtectData.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
+
+    buf = ctypes.create_string_buffer(raw_bytes, len(raw_bytes))
+    blob_in = _DATA_BLOB(len(raw_bytes), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    blob_out = _DATA_BLOB()
+    # CRYPTPROTECT_UI_FORBIDDEN = 0x1
+    if not crypt32.CryptProtectData(ctypes.byref(blob_in), "AmadeusPCBridge", None, None, None, 0x1, ctypes.byref(blob_out)):
+        raise OSError(ctypes.get_last_error(), "dpapi_protect_failed")
+    try:
+        return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        if blob_out.pbData:
+            kernel32.LocalFree(ctypes.cast(blob_out.pbData, ctypes.c_void_p))
+
+
+def _dpapi_unprotect(cipher_bytes):
+    """Decrypt bytes previously protected with Windows DPAPI for the current user account."""
+    from ctypes import wintypes
+
+    class _DATA_BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    crypt32.CryptUnprotectData.argtypes = [
+        ctypes.POINTER(_DATA_BLOB), ctypes.POINTER(wintypes.LPWSTR), ctypes.POINTER(_DATA_BLOB),
+        ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(_DATA_BLOB),
+    ]
+    crypt32.CryptUnprotectData.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
+
+    buf = ctypes.create_string_buffer(cipher_bytes, len(cipher_bytes))
+    blob_in = _DATA_BLOB(len(cipher_bytes), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    blob_out = _DATA_BLOB()
+    if not crypt32.CryptUnprotectData(ctypes.byref(blob_in), None, None, None, None, 0x1, ctypes.byref(blob_out)):
+        raise OSError(ctypes.get_last_error(), "dpapi_unprotect_failed")
+    try:
+        return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        if blob_out.pbData:
+            kernel32.LocalFree(ctypes.cast(blob_out.pbData, ctypes.c_void_p))
+
+
+def _default_config_path(env=None):
     env = os.environ if env is None else env
+    if os.name == "nt":
+        base = env.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(base) / "Amadeus" / "pc-bridge.json"
+    base = env.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / "amadeus" / "pc-bridge.json"
+
+
+def _save_bridge_config(path, server, token, ca):
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if os.name == "posix":
+        try:
+            os.chmod(target.parent, 0o700)
+        except OSError:
+            pass
+        doc = {"version": 1, "server": server, "ca": ca or "", "token": token}
+    else:
+        cipher = _dpapi_protect(token.encode("utf-8"))
+        doc = {
+            "version": 1,
+            "server": server,
+            "ca": ca or "",
+            "token_dpapi_b64": b64encode(cipher).decode("ascii"),
+        }
+    fd, tmp = tempfile.mkstemp(prefix=".pc-bridge-", suffix=".tmp", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fp:
+            json.dump(doc, fp, ensure_ascii=False, indent=2)
+            fp.flush()
+            os.fsync(fp.fileno())
+        if os.name == "posix":
+            os.chmod(tmp, 0o600)
+        os.replace(tmp, target)
+        if os.name == "posix":
+            os.chmod(target, 0o600)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return target
+
+
+def _load_bridge_config(path):
+    target = Path(path)
+    if not target.is_file():
+        return None
+    if os.name == "posix":
+        try:
+            if stat.S_IMODE(target.stat().st_mode) & 0o077:
+                return None
+        except OSError:
+            return None
+    try:
+        doc = json.loads(target.read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+    if type(doc) is not dict or doc.get("version") != 1:
+        return None
+    server = doc.get("server")
+    ca = doc.get("ca") or ""
+    if not isinstance(server, str) or not isinstance(ca, str):
+        return None
+    if os.name == "nt":
+        b64_cipher = doc.get("token_dpapi_b64")
+        if not isinstance(b64_cipher, str) or not b64_cipher:
+            return None
+        try:
+            token = _dpapi_unprotect(b64decode(b64_cipher.encode("ascii"), validate=True)).decode("utf-8").strip()
+        except Exception:
+            return None
+    else:
+        raw_tok = doc.get("token")
+        if not isinstance(raw_tok, str):
+            return None
+        token = raw_tok.strip()
+    if not server.strip() or len(token) < 24:
+        return None
+    return {"server": server.strip(), "token": token, "ca": ca.strip()}
+
+
+def _clear_bridge_config(path):
+    target = Path(path)
+    if not target.exists():
+        return False
+    target.unlink()
+    return True
+
+
+def _resolve_cli_config(args, *, input_fn=input, secret_fn=getpass.getpass, env=None, config_path=None):
+    env = os.environ if env is None else env
+    reconfigure = bool(getattr(args, "reconfigure", False))
+    no_saved = bool(getattr(args, "no_saved", False))
+    cfg_arg = getattr(args, "config", None)
+    cfg_path = Path(config_path) if config_path else (Path(cfg_arg) if cfg_arg else _default_config_path(env))
+    saved = None if (reconfigure or no_saved) else _load_bridge_config(cfg_path)
     banner_shown = False
+    used_saved = False
+    prompted_any = False
 
     def _show_banner():
         nonlocal banner_shown
@@ -536,8 +705,12 @@ def _resolve_cli_config(args, *, input_fn=input, secret_fn=getpass.getpass, env=
             banner_shown = True
 
     server = (args.server or "").strip() or env.get("AMADEUS_PC_BRIDGE_SERVER", "").strip()
-    if not server and args.interactive:
+    if not server and saved:
+        server = saved["server"]
+        used_saved = True
+    if not server and (args.interactive or reconfigure):
         _show_banner()
+        prompted_any = True
         server = input_fn("请输入服务器 HTTPS 地址 (例如 https://<服务器地址>:18443): ").strip()
     server = server.rstrip("/")
     if not server:
@@ -546,19 +719,42 @@ def _resolve_cli_config(args, *, input_fn=input, secret_fn=getpass.getpass, env=
         raise SystemExit("服务器地址必须以 https:// 开头。")
 
     token = env.get(args.token_env, "").strip()
-    if not token and args.interactive:
+    if not token and saved:
+        token = saved["token"]
+        used_saved = True
+    if not token and (args.interactive or reconfigure):
         _show_banner()
+        prompted_any = True
         token = secret_fn("请输入 pc-bridge.token 桥接令牌（输入不回显，粘贴后回车）: ").strip()
     if len(token) < 24:
         raise SystemExit(f"请设置至少 24 位的环境变量 {args.token_env}，或在交互模式下输入至少 24 位令牌。")
 
     ca = (args.ca or "").strip() or env.get("AMADEUS_PC_BRIDGE_CA", "").strip()
-    if not ca and args.interactive:
+    if not ca and saved and saved.get("ca"):
+        ca = saved["ca"]
+        used_saved = True
+    elif not ca and not saved and (args.interactive or reconfigure):
         _show_banner()
+        prompted_any = True
+        ca = input_fn("可选 CA 证书路径（可直接拖入 .crt 文件，留空使用系统信任）: ")
+    elif not ca and reconfigure:
+        _show_banner()
+        prompted_any = True
         ca = input_fn("可选 CA 证书路径（可直接拖入 .crt 文件，留空使用系统信任）: ")
     ca = ca.strip().strip('"').strip("'").strip()
     if ca and not Path(ca).is_file():
         raise SystemExit(f"找不到 CA 证书文件：{ca}")
+
+    if used_saved and not prompted_any:
+        label = "已加载本机加密保存的桥接配置" if os.name == "nt" else "已加载本机保存的桥接配置（0600）"
+        print(f"{label}（如需修改请加 --reconfigure，清除请加 --clear-saved）", flush=True)
+
+    if prompted_any and (args.interactive or reconfigure):
+        ans = input_fn("是否加密保存到本机用户目录（不进入代码仓库），下次打开直接启动？[Y/n]: ").strip().lower()
+        if ans == "" or ans.startswith("y") or ans.startswith("是"):
+            out_path = _save_bridge_config(cfg_path, server, token, ca)
+            mode_tip = "Windows DPAPI 当前用户加密" if os.name == "nt" else "POSIX 0600 仅当前用户可读"
+            print(f"已保存配置到 {out_path}（{mode_tip}，不包含于 Git 仓库）。", flush=True)
 
     return server, token, ca or None
 
@@ -571,9 +767,21 @@ def main(argv=None):
     parser.add_argument("--ollama-port", type=int, default=11434)
     parser.add_argument("--node-name", default=os.environ.get("COMPUTERNAME") or "My-PC")
     parser.add_argument("--interactive", action="store_true", help="缺少参数时交互式输入服务器地址、桥接令牌和可选 CA 证书")
+    parser.add_argument("--reconfigure", action="store_true", help="重新输入并更新本机保存的桥接配置")
+    parser.add_argument("--clear-saved", action="store_true", help="删除本机已保存的桥接配置并退出")
+    parser.add_argument("--no-saved", action="store_true", help="本次忽略本机已保存配置")
+    parser.add_argument("--config", help="自定义配置文件路径（默认存在用户本地数据目录，不在仓库内）")
     args = parser.parse_args(argv)
 
-    server, token, ca_file = _resolve_cli_config(args)
+    cfg_path = Path(args.config) if args.config else _default_config_path()
+    if args.clear_saved:
+        removed = _clear_bridge_config(cfg_path)
+        print(f"已删除本机保存的桥接配置：{cfg_path}" if removed else f"未找到已保存的桥接配置：{cfg_path}", flush=True)
+        return 0
+    if args.reconfigure:
+        args.interactive = True
+
+    server, token, ca_file = _resolve_cli_config(args, config_path=cfg_path)
 
     executor = LocalPCExecutor(ollama_port=args.ollama_port)
     instance = uuid4().hex

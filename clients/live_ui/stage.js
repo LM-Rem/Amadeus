@@ -1,6 +1,153 @@
 // Opaque-sandbox fullscreen Live2D renderer. Parallel SHA-256 + parallel runtime load + locked resize.
 (() => {
   "use strict";
+  // All recordings are read from the already verified bundle; no names become URLs.
+  const FACES = Object.freeze(["anger", "joy", "neutral", "sadness", "shy", "shy2", "smile1", "smile2", "surprise", "unhappy"]);
+  const MOTIONS = Object.freeze([...FACES, "random1", "random2", "random3", "random4", "random5"]);
+  const JAW = "ParamMouthOpenY";
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const smooth = t => { t = clamp(t, 0, 1); return t*t*(3-2*t); };
+  const bezier = (a,b,c,d,t) => lerp(lerp(lerp(a,b,t),lerp(b,c,t),t),lerp(lerp(b,c,t),lerp(c,d,t),t),t);
+
+  // Cubism motion3: Bezier X is not necessarily linear. Respect stepped,
+  // inverse-stepped and unrestricted Beziers, like the Windows viewer.
+  function compileCurve(points, restricted) {
+    if (!Array.isArray(points) || points.length < 2 || !points.every(Number.isFinite)) throw Error("curve");
+    let start = points.slice(0,2);
+    const first = start, segments = [];
+    for (let i=2; i<points.length;) {
+      const type = points[i++], count = type===1 ? 6 : 2;
+      if (![0,1,2,3].includes(type) || i+count>points.length) throw Error("curve");
+      const values=points.slice(i,i+count), end=values.slice(-2);
+      if (end[0]<=start[0]) throw Error("curve");
+      segments.push({type, start, end, values}); start=end; i+=count;
+    }
+    return time => {
+      if (time<first[0]) return first[1];
+      const s=segments.find(p => time<p.end[0]);
+      if (!s) return start[1];
+      const [x,y]=s.start, [xx,yy]=s.end;
+      if (s.type===2) return y;
+      if (s.type===3) return yy;
+      let t=(time-x)/(xx-x);
+      if (s.type===0) return lerp(y,yy,t);
+      const [bx,by,cx,cy]=s.values;
+      if (!restricted) {
+        let lo=0, hi=1;
+        for (let k=0;k<16;k++) {
+          t=(lo+hi)/2;
+          if (bezier(x,bx,cx,xx,t)<time) lo=t; else hi=t;
+        }
+      }
+      return bezier(y,by,cy,yy,t);
+    };
+  }
+
+  function loadPerformance(assets) {
+    const d=new TextDecoder(), parse=name=>JSON.parse(d.decode(assets.get(name)));
+    const refs=parse("红莉栖.model3.json").FileReferences;
+    const faces=new Map(), motions=new Map();
+    for (const name of FACES) {
+      const ref=refs.Expressions.find(e=>e.Name===name);
+      if (ref?.File?.replace(/^\.\//,"") !== name+".exp3.json") throw Error("face reference");
+      faces.set(name,parse(name+".exp3.json").Parameters.filter(p=>p.Id!==JAW && Number.isFinite(p.Value) && ["Add","Multiply","Overwrite"].includes(p.Blend)));
+    }
+    for (const name of MOTIONS) {
+      const ref=refs.Motions[name];
+      if (ref?.length!==1 || ref[0].File.replace(/^\.\//,"")!==name+".motion3.json") throw Error("motion reference");
+      const m=parse(name+".motion3.json"), duration=m.Meta.Duration;
+      if (!Number.isFinite(duration)||duration<=0||duration>12) throw Error("motion duration");
+      motions.set(name,{duration,curves:m.Curves.filter(p=>p.Target==="Parameter" && p.Id!==JAW)
+        .map(p=>({id:p.Id,sample:compileCurve(p.Segments,m.Meta.AreBeziersRestricted===true)}))});
+    }
+    return {faces,motions};
+  }
+
+  class Performance121 {
+    constructor(tables, core) {
+      this.tables=tables; this.core=core; this.ranges=new Map();
+      const ids=new Set([JAW]);
+      for (const list of tables.faces.values()) for (const p of list) ids.add(p.Id);
+      for (const {curves} of tables.motions.values()) for (const p of curves) ids.add(p.id);
+      for (const id of ids) {
+        const i=core.getParameterIndex(id);
+        if (i>=0 && i<core.getParameterCount()) this.ranges.set(id,[i,core.getParameterMinimumValue(i),core.getParameterMaximumValue(i)]);
+      }
+      if (!this.ranges.has(JAW)) throw Error("no jaw");
+      this.rev=-1; this.reset(); this.diagnostics=false;
+    }
+    reset() {
+      this.face="neutral"; this.prev={}; this.faceAt=-Infinity;
+      this.motion="none"; this.motionAt=-Infinity; this.level=0; this.levelAt=-Infinity;
+    }
+    weights(now) {
+      const t=smooth((now-this.faceAt)/180), result={};
+      for (const k of FACES) {
+        const w=(this.prev[k]||0)*(1-t)+(k===this.face?t:0);
+        if (w>1e-5) result[k]=w;
+      }
+      return result;
+    }
+    setFace(name,now) {
+      if (name==="smile") name="smile1";
+      if (!this.tables.faces.has(name)||name===this.face) return;
+      this.prev=this.weights(now); this.face=name; this.faceAt=now;
+    }
+    setMotion(value,now) {
+      if (!value || !Number.isSafeInteger(value.revision) || value.revision<0 || value.revision<=this.rev
+          || !(value.name==="none" || this.tables.motions.has(value.name))) return;
+      this.rev=value.revision; this.motion=value.name; this.motionAt=now;
+    }
+    setLevel(v,now) {
+      if (!Number.isFinite(v)) return;
+      this.level=clamp(v,0,1); this.levelAt=now;
+    }
+    frame(now,active) {
+      const c=this.core, mix=(id, value, gain, operation) => {
+        const range=this.ranges.get(id);
+        if (!range) return 0;
+        const [i,lo,hi]=range, base=c.getParameterValueByIndex(i);
+        const target=operation==="Add"?base+value:operation==="Multiply"?base*value:value;
+        c.setParameterValueByIndex(i,clamp(lerp(base,target,gain),lo,hi));
+        return c.getParameterValueByIndex(i)-base;
+      };
+      const faceTracks=new Map();
+      if (active) for (const [label,w] of Object.entries(this.weights(now))) {
+        for (const p of this.tables.faces.get(label)) {
+          const range=this.ranges.get(p.Id); if (!range) continue;
+          const base=c.getParameterValueByIndex(range[0]);
+          const delta=p.Blend==="Add"?p.Value:p.Blend==="Multiply"?base*(p.Value-1):p.Value-base;
+          faceTracks.set(p.Id,(faceTracks.get(p.Id)||0)+delta*w);
+        }
+      }
+      const clip=active && this.tables.motions.get(this.motion);
+      const t=(now-this.motionAt)/1000;
+      const playing=Boolean(clip && t>=0 && t<clip.duration);
+      let peak=0;
+      if (playing) {
+        const gain=smooth(t/.18)*smooth((clip.duration-t)/.26);
+        for (const p of clip.curves) if (!faceTracks.has(p.id)) {
+          const d=mix(p.id,p.sample(t),gain,"Overwrite");
+          if (this.diagnostics) peak=Math.max(peak,Math.abs(d));
+        }
+      }
+      for (const [id,delta] of faceTracks) mix(id,delta,1,"Add");
+      // Core restores its saved baseline after rendering; these authored layers
+      // never accumulate and no recorded jaw keyframe is allowed to overwrite PCM.
+      const [jaw,lo,hi]=this.ranges.get(JAW);
+      c.setParameterValueByIndex(jaw,clamp(active && now-this.levelAt<220?this.level:0,lo,hi));
+      if (this.diagnostics) {
+        const p=(this.tables.faces.get(this.face)||[]).find(q=>q.Id!=="ParamMouthForm"&&this.ranges.has(q.Id));
+        return {face:active?this.face:"neutral",faceReadback:p?c.getParameterValueByIndex(this.ranges.get(p.Id)[0]):0,
+          motion:playing?this.motion:"none",motionRev:this.rev,motionAge:playing?t:0,motionDelta:peak,jaw:c.getParameterValueByIndex(jaw)};
+      }
+    }
+  }
+
+  if (typeof document==="undefined" && typeof module!=="undefined" && module.exports) {
+    module.exports={compileCurve,loadPerformance,Performance121,FACES,MOTIONS}; return;
+  }
   const pins = __PINS__, $ = id => document.getElementById(id);
   const parentOrigin = new URL(location.href).origin;
   const root = document.body;
@@ -8,7 +155,7 @@
   const tell = (state, extra) => parent.postMessage({ type: "avatar86-state", state, ...(extra || {}) }, parentOrigin);
 
   let started = false, dead = false, app = null, model = null, baseBounds = null;
-  let allowed = true, last = 0, level = 0, face = "neutral", zoom = 1, tables = {};
+  let allowed = true, zoom = 1, performer = null;
   // Stable viewport lock prevents mobile virtual-keyboard height collapse from magnifying the character.
   let lockedW = 0, lockedH = 0, resizeRaf = 0;
 
@@ -99,11 +246,6 @@
       Object.defineProperty(f, "webkitRelativePath", { value: "role/" + alias });
       out.push(f);
     }
-    for (const [label, fn] of Object.entries({ smile: "smile1.exp3.json", shy: "shy.exp3.json", surprise: "surprise.exp3.json" })) {
-      tables[label] = JSON.parse(d.decode(files.get(fn))).Parameters.filter(
-        x => ["Param3", "Param4", "Param8", "ParamMouthForm"].includes(x.Id) && x.Blend === "Add" && Number.isFinite(x.Value)
-      );
-    }
     return out;
   }
 
@@ -184,13 +326,9 @@
     model = await PIXI.live2d.Live2DModel.from(source, { autoHitTest: false, autoFocus: false, autoUpdate: false });
     permission();
     const c = model.internalModel.coreModel;
-    const ids = new Map(["ParamMouthOpenY", "Param3", "Param4", "Param8", "ParamMouthForm"].map(k => [k, c.getParameterIndex(k)]));
-    const set = (k, v) => {
-      const i = ids.get(k);
-      if (i >= 0 && i < c.getParameterCount()) {
-        c.setParameterValueByIndex(i, Math.max(c.getParameterMinimumValue(i), Math.min(c.getParameterMaximumValue(i), v)));
-      }
-    };
+    performer = new Performance121(loadPerformance(assets), c);
+    root.dataset.faceCount = String(performer.tables.faces.size);
+    root.dataset.motionCount = String(performer.tables.motions.size);
     baseBounds = model.getLocalBounds();
     if (!(baseBounds.width > 0 && baseBounds.height > 0)) throw Error("bounds");
     model.anchor.set(0.5, 0.5);
@@ -201,9 +339,8 @@
       new ResizeObserver(scheduleSync).observe(document.documentElement);
     }
     model.internalModel.on("beforeModelUpdate", () => {
-      for (const k of ["Param3", "Param4", "Param8", "ParamMouthForm"]) set(k, 0);
-      if (allowed && !document.hidden) for (const p of tables[face] || []) set(p.Id, p.Value);
-      set("ParamMouthOpenY", allowed && !document.hidden && performance.now() - last < 220 ? level : 0);
+      const sampled = performer.frame(performance.now(), allowed && !document.hidden);
+      if (sampled) root.dataset.performance121 = JSON.stringify(sampled);
     });
     app.ticker.maxFPS = 45;
     app.ticker.add(() => { if (!dead) model.update(app.ticker.deltaMS); });
@@ -260,20 +397,27 @@
     }
   }
   $("load").addEventListener("click", load);
-  addEventListener("keydown", e => { if (e.key === "Escape") tell("escape"); });
+  const hardClear = () => { performer?.reset(); delete root.dataset.performance121; };
+  addEventListener("keydown", e => { if (e.key === "Escape") { hardClear(); tell("escape"); } });
+  addEventListener("visibilitychange", () => { if (document.hidden) hardClear(); });
+  addEventListener("pagehide", hardClear);
   addEventListener("message", e => {
-    if (e.source !== parent) return;
+    if (e.source !== parent || e.origin !== parentOrigin) return;
     if (e.data?.type === "avatar86-pack" && e.data.buffer instanceof ArrayBuffer) {
       loadFromBuffer(e.data.buffer);
       return;
     }
     if (e.data?.type !== "avatar86-control") return;
     const { action, value } = e.data;
-    if (action === "level" && typeof value === "number" && Number.isFinite(value)) {
-      level = Math.max(0, Math.min(1, value));
-      last = performance.now();
-    } else if (action === "face" && ["neutral", "smile", "shy", "surprise"].includes(value)) {
-      face = value;
+    if (action === "level") {
+      if (allowed && !document.hidden) performer?.setLevel(value, performance.now());
+    } else if (action === "face") {
+      if (allowed && !document.hidden) performer?.setFace(value, performance.now());
+    } else if (action === "motion") {
+      if (allowed && !document.hidden) performer?.setMotion(value, performance.now());
+    } else if (action === "diagnostics" && performer && typeof value === "boolean") {
+      performer.diagnostics = value;
+      if (!value) delete root.dataset.performance121;
     } else if (action === "zoom" && typeof value === "number" && Number.isFinite(value)) {
       zoom = Math.max(0.75, Math.min(1.4, value));
       if (lockedW && lockedH) applyLayout(lockedW, lockedH);
@@ -281,9 +425,9 @@
     } else if (action === "viewport" && value && typeof value.w === "number" && typeof value.h === "number") {
       syncViewport(false, value);
     } else if (action === "clear") {
-      level = 0; face = "neutral";
+      hardClear();
     } else if (action === "pause") {
-      allowed = false;
+      allowed = false; hardClear();
     } else if (action === "resume") {
       allowed = true;
     }

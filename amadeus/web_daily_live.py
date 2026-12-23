@@ -22,9 +22,11 @@ from hashlib import sha256
 import hmac
 from http.client import HTTPSConnection
 import json
+import math
 import os
 from pathlib import Path
 import re
+import secrets
 import sqlite3
 import ssl
 import stat
@@ -41,6 +43,7 @@ from . import (
     web_cloud_text,
     web_current_speech as current,
     web_live_context as live_ctx,
+    web_live_proactive as proactive,
     web_live_providers as providers,
     web_pc_bridge as pc_bridge,
     web_provider_profile85 as profile,
@@ -55,6 +58,7 @@ from .web_dashscope_tts import DashScopeTTSBackend
 from .web_store import _text, _uuid
 
 PORT = 18779
+SESSION_TTL_SECONDS = 30 * 24 * 3600  # 30 days (2592000s) for single-user live web convenience.
 _MAX_TEXT_BATCH = 1000
 _MAX_TTS_BATCH = 100
 _MAX_AVATAR_BYTES = 12 * 1024 * 1024
@@ -76,9 +80,11 @@ STACKS = {
     },
 }
 CONTEXT_MODES = ("memory", "stateless")
-_LIVE_GET = ("/live.css", "/live.js", "/live-stage-frame", "/api/live-avatar-pack", "/api/live/status", "/api/live/settings")
+_LIVE_GET = ("/live.css", "/live.js", "/visual128.js", "/reflection127.js", "/live-stage-frame", "/api/live-avatar-pack", "/api/live/status", "/api/live/settings")
 _LIVE_POST = (
     "/api/live/memory/query",
+    "/api/live/reflection",
+    "/api/live/proactive",
     "/api/live/private/new",
     "/api/live/private/show",
     "/api/live/private/speak",
@@ -86,6 +92,7 @@ _LIVE_POST = (
     "/api/live/settings",
     "/api/live/asr",
     "/api/live/vision/frame",
+    "/api/live/vision/clear",
 )
 _PC_BRIDGE_PATH = "/api/live/pc-bridge/exchange"
 _AVATAR_ETAG_CACHE = {}
@@ -93,90 +100,187 @@ _MAX_VISION_BYTES = 512 * 1024
 _MAX_VISION_FRAMES = 4
 _VISION_TTL = 30.0
 _VISION_SYSTEM_NOTE = (
-    "【实时画面授权】用户本轮主动开启了视频通话并随消息附上了一张当前摄像头画面截图，"
-    "请结合画面内容自然回应，但不要编造画面里看不到的细节。"
+    "【本轮图片授权】用户本轮随消息确认附上一张图片，可能来自本机图片文件、摄像头或共享屏幕；不要自行推断拍摄地点、时间或来源。"
+    "通常只有一张静态图片；若图像明确标为 EARLIER / NOW，则分别是同一会话的近期与当前画面，"
+    "只能描述实际可见差异，不能推断中间过程、时间、原因或假装看过连续视频。"
+    "请结合可见内容自然回应，但不要编造画面里看不到的细节。"
 )
+_HEX64 = re.compile(r"[0-9a-f]{64}\Z")
+_HEX32 = re.compile(r"[0-9a-f]{32}\Z")
 
 
-class _VisionFrameStore:
-    """Ephemeral RAM-only JPEG frame buffer for one-shot multimodal chat turns.
+def _hash_session_token(token):
+    return sha256(b"amadeus-live-session-v1:" + token.encode("ascii")).hexdigest()
 
-    Frames are never written to disk or SQLite and are wiped immediately on consume,
-    logout, device revoke, or TTL expiry.
+
+def _password_tag(password_bytes):
+    return sha256(b"amadeus-live-pw-v1:" + password_bytes).hexdigest()[:24]
+
+
+class _LiveSessionStore:
+    """Persist active live sessions atomically using SHA-256 cookie hashes only.
+
+    Neither raw cookie tokens nor plaintext passwords are ever written to disk.
+    Changing the login password invalidates all persisted sessions on startup.
     """
 
-    def __init__(self, *, max_frames=_MAX_VISION_FRAMES, ttl=_VISION_TTL, clock=time.monotonic):
-        self._max = max_frames
-        self._ttl = ttl
-        self._clock = clock
+    def __init__(self, path, password_bytes, *, ttl_seconds=SESSION_TTL_SECONDS):
+        self.path = Path(path)
+        self.pw_tag = _password_tag(password_bytes)
+        self.ttl_seconds = int(ttl_seconds)
         self._lock = Lock()
-        self._staged = OrderedDict()     # (owner, op_id) -> (expires, bytes)
-        self._by_prompt = OrderedDict()  # prompt_hash -> (expires, owner, bytes)
 
-    def _prune_locked(self, now):
-        for k in [k for k, (exp, _) in self._staged.items() if now >= exp]:
-            self._staged.pop(k, None)
-        for k in [k for k, (exp, _, _) in self._by_prompt.items() if now >= exp]:
-            self._by_prompt.pop(k, None)
+    def _is_symlink_or_nonregular(self):
+        try:
+            info = self.path.lstat()
+        except FileNotFoundError:
+            return False, None
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+            return True, info
+        return False, info
 
-    def stage(self, owner, op_id, jpeg_bytes):
-        if (type(jpeg_bytes) is not bytes
-                or not 128 <= len(jpeg_bytes) <= _MAX_VISION_BYTES
-                or not jpeg_bytes.startswith(b"\xff\xd8\xff")):
-            raise ValueError("invalid_jpeg_frame")
-        with self._lock:
-            now = self._clock()
-            self._prune_locked(now)
-            key = (owner, op_id)
-            self._staged[key] = (now + self._ttl, jpeg_bytes)
-            self._staged.move_to_end(key)
-            while len(self._staged) > self._max:
-                self._staged.popitem(last=False)
-
-    def attach_prompt(self, owner, op_id, prompt):
-        if not isinstance(op_id, str) or not isinstance(prompt, str):
+    def _write_locked(self, records):
+        bad, _ = self._is_symlink_or_nonregular()
+        if bad:
             return False
-        ph = live_ctx._prompt_hash(prompt)
-        with self._lock:
-            now = self._clock()
-            self._prune_locked(now)
-            item = self._staged.pop((owner, op_id), None)
-            if item is None:
-                return False
-            exp, data = item
-            self._by_prompt[ph] = (exp, owner, data)
-            self._by_prompt.move_to_end(ph)
-            while len(self._by_prompt) > self._max:
-                self._by_prompt.popitem(last=False)
+        payload = json.dumps(
+            {"version": 1, "pw_tag": self.pw_tag, "sessions": records},
+            separators=(",", ":"),
+            ensure_ascii=True,
+            allow_nan=False,
+        ).encode("ascii")
+        tmp = self.path.with_name(f".{self.path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+        try:
+            if os.name == "posix":
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "wb") as fp:
+                    fp.write(payload)
+                    fp.flush()
+                    os.fsync(fp.fileno())
+                os.replace(tmp, self.path)
+                os.chmod(self.path, 0o600)
+            else:
+                tmp.write_bytes(payload)
+                os.replace(tmp, self.path)
             return True
+        except OSError:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return False
 
-    def take_for_prompt(self, prompt):
-        if not isinstance(prompt, str):
-            return None
-        ph = live_ctx._prompt_hash(prompt)
+    def save(self, sessions_dict, *, now_mono=None, now_wall=None):
+        now_m = time.monotonic() if now_mono is None else now_mono
+        now_w = time.time() if now_wall is None else now_wall
+        records = []
+        for token_hash, session in sessions_dict.items():
+            if not isinstance(token_hash, str) or not _HEX64.fullmatch(token_hash):
+                continue
+            remaining = session.expires - now_m
+            if remaining <= 0 or not math.isfinite(remaining):
+                continue
+            remaining = min(float(remaining), float(self.ttl_seconds))
+            records.append({
+                "token_hash": token_hash,
+                "id": session.id,
+                "name": session.name,
+                "csrf": session.csrf,
+                "expires_at": round(now_w + remaining, 3),
+            })
+            if len(records) >= web._MAX_SESSIONS:
+                break
         with self._lock:
-            now = self._clock()
-            self._prune_locked(now)
-            item = self._by_prompt.pop(ph, None)
-            if item is None:
-                return None
-            return item[2]
+            return self._write_locked(records)
 
-    def drop_owner(self, owner):
+    def load_into(self, sessions_dict, *, now_mono=None, now_wall=None):
+        now_m = time.monotonic() if now_mono is None else now_mono
+        now_w = time.time() if now_wall is None else now_wall
         with self._lock:
-            for k in [k for k in self._staged if k[0] == owner]:
-                self._staged.pop(k, None)
-            for k in [k for k, (_, ow, _) in self._by_prompt.items() if ow == owner]:
-                self._by_prompt.pop(k, None)
+            bad, info = self._is_symlink_or_nonregular()
+            if bad or info is None:
+                return 0
+            try:
+                raw = self.path.read_bytes()
+                doc = json.loads(raw.decode("utf-8"))
+            except (OSError, ValueError):
+                self._write_locked([])
+                return 0
+            if (not isinstance(doc, dict)
+                    or doc.get("version") != 1
+                    or not isinstance(doc.get("pw_tag"), str)
+                    or not hmac.compare_digest(doc["pw_tag"], self.pw_tag)
+                    or not isinstance(doc.get("sessions"), list)):
+                self._write_locked([])
+                return 0
+            loaded = 0
+            dirty = False
+            for item in doc["sessions"]:
+                if loaded >= web._MAX_SESSIONS:
+                    dirty = True
+                    break
+                if not isinstance(item, dict):
+                    dirty = True
+                    continue
+                token_hash = item.get("token_hash")
+                sid = item.get("id")
+                name = item.get("name")
+                csrf = item.get("csrf")
+                expires_at = item.get("expires_at")
+                if (not isinstance(token_hash, str) or not _HEX64.fullmatch(token_hash)
+                        or not isinstance(sid, str) or not _HEX32.fullmatch(sid)
+                        or not isinstance(name, str) or not 1 <= len(name.strip()) <= 64 or not name.isprintable()
+                        or not isinstance(csrf, str) or not web._TOKEN.fullmatch(csrf)
+                        or type(expires_at) not in (int, float) or not math.isfinite(expires_at)):
+                    dirty = True
+                    continue
+                remaining = float(expires_at) - now_w
+                if remaining <= 0:
+                    dirty = True
+                    continue
+                if remaining > self.ttl_seconds:
+                    remaining = float(self.ttl_seconds)
+                    dirty = True
+                if token_hash in sessions_dict:
+                    dirty = True
+                    continue
+                sessions_dict[token_hash] = web._Session(sid, name.strip(), csrf, now_m + remaining)
+                loaded += 1
+            if dirty:
+                records = [
+                    {
+                        "token_hash": th,
+                        "id": sess.id,
+                        "name": sess.name,
+                        "csrf": sess.csrf,
+                        "expires_at": round(now_w + min(float(sess.expires - now_m), float(self.ttl_seconds)), 3),
+                    }
+                    for th, sess in sessions_dict.items()
+                    if isinstance(th, str) and _HEX64.fullmatch(th) and sess.expires > now_m
+                ][:web._MAX_SESSIONS]
+                self._write_locked(records)
+            return loaded
 
-    def sweep(self, alive_owners):
-        alive = set(alive_owners)
-        with self._lock:
-            self._prune_locked(self._clock())
-            for k in [k for k in self._staged if k[0] not in alive]:
-                self._staged.pop(k, None)
-            for k in [k for k, (_, ow, _) in self._by_prompt.items() if ow not in alive]:
-                self._by_prompt.pop(k, None)
+
+def _attach_session_persistence(server, state_dir, *, ttl_seconds=SESSION_TTL_SECONDS):
+    store = _LiveSessionStore(Path(state_dir) / "live_sessions.json", server.password, ttl_seconds=ttl_seconds)
+    server.live_session_ttl = int(ttl_seconds)
+    server.live_sessions = store
+    with server.gate:
+        store.load_into(server.sessions, now_mono=time.monotonic(), now_wall=time.time())
+    prev_prune = server.prune
+
+    def _prune_and_persist(now):
+        before = len(server.sessions)
+        prev_prune(now)
+        if len(server.sessions) != before:
+            store.save(server.sessions, now_mono=now, now_wall=time.time())
+
+    server.prune = _prune_and_persist
+    return store
+
+
+from .web_live_vision_scope import VisionScopeStore as _VisionFrameStore
 
 
 @dataclass(frozen=True)
@@ -250,7 +354,7 @@ def _strip_json_fences(text):
     return m.group(1) if m else text
 
 
-def _extract_bilingual_fields(pair_obj):
+def _extract_bilingual_fields(pair_obj, *, include_motion=False):
     if type(pair_obj) is not dict:
         raise ValueError("bad_bilingual_json")
     if not ("ja" in pair_obj and "zh" in pair_obj) and len(pair_obj) == 1:
@@ -265,7 +369,8 @@ def _extract_bilingual_fields(pair_obj):
             return "".join(val)
         raise ValueError("bad_bilingual_json")
 
-    return _as_str(pair_obj.get("ja")), _as_str(pair_obj.get("zh")), pair_obj.get("face")
+    fields = (_as_str(pair_obj.get("ja")), _as_str(pair_obj.get("zh")), pair_obj.get("face"))
+    return (*fields, pair_obj.get("motion")) if include_motion else fields
 
 
 def _sanitize_zh_kana(zh):
@@ -366,7 +471,7 @@ def _normalize_bilingual(ja, zh):
     return candidate
 
 
-def _decode_bilingual_payload(raw, expected_model, token, *, allow_face=True):
+def _decode_bilingual_payload(raw, expected_model, token, *, allow_face=True, include_motion=False):
     if type(raw) is not bytes or not 0 < len(raw) <= web_cloud_text._LIMIT:
         raise ValueError("bad_size")
     doc = json.loads(raw.decode("utf-8"))
@@ -384,10 +489,11 @@ def _decode_bilingual_payload(raw, expected_model, token, *, allow_face=True):
     if not isinstance(content, str) or token in content:
         raise ValueError("bad_content")
     pair_obj = json.loads(_strip_json_fences(content))
-    ja_raw, zh_raw, face_raw = _extract_bilingual_fields(pair_obj)
+    ja_raw, zh_raw, face_raw, motion_raw = _extract_bilingual_fields(pair_obj, include_motion=True)
     face = live_ctx.parse_face(face_raw) if allow_face else "neutral"
+    motion = live_ctx.parse_motion(motion_raw) if allow_face else "none"
     answer = _normalize_bilingual(ja_raw, zh_raw)
-    return answer, face
+    return (answer, face, motion) if include_motion else (answer, face)
 
 
 def _format_parse_diag(raw, expected_model, exc):
@@ -448,10 +554,9 @@ class _LiveText(DashScopeTextBackend):
         self._context_mode = getattr(p, "context_mode", "memory")
         self._persona = getattr(p, "persona", live_ctx.DEFAULT_PERSONA)
         self._target_model = STACKS[self._stack]["text_model"]
-        self._context_provider = context_provider
+        self.input_jobs = live_ctx.FrozenInputJobs(context_provider) if callable(context_provider) else None
+        self._context_provider = self.input_jobs.context_for if self.input_jobs is not None else None
         self._meta_store = meta_store
-        self._active_ctx = None
-        self._active_prompt = None
         # DashScopeTextBackend.__init__ validates qwen-flash/qwen-plus; initialize safely then override target model.
         super().__init__(
             endpoint="https://" + p.host + "/compatible-mode/v1/chat/completions",
@@ -541,7 +646,7 @@ class _LiveText(DashScopeTextBackend):
         if image_b64:
             sys_text = sys_text.replace(
                 "无相机、工具、文件或联网检索权限。",
-                "无工具、文件或联网检索权限（本轮仅可见用户主动附上的单张摄像头画面）。",
+                "无工具、文件或联网检索权限（本轮仅可见用户确认的单张图片）。",
             )
             sys_text = sys_text + "\n" + _VISION_SYSTEM_NOTE
         messages = [{"role": "system", "content": sys_text}]
@@ -558,21 +663,14 @@ class _LiveText(DashScopeTextBackend):
             messages.append({"role": "user", "content": prompt})
         return messages
 
-    def _take_vision_b64(self, prompt):
-        store = getattr(self, "_vision_frames", None)
-        if store is None:
-            return None
-        raw = store.take_for_prompt(prompt)
-        if raw:
+    @staticmethod
+    def _image_b64(raw):
+        if raw is not None:
             print(f"live_vision_consumed bytes={len(raw)}", file=sys.stderr, flush=True)
             return b64encode(raw).decode("ascii")
         return None
 
-    def _request(self, model, prompt):
-        ctx = self._context_provider(prompt) if callable(self._context_provider) else None
-        self._active_ctx = ctx
-        self._active_prompt = prompt
-        image_b64 = getattr(self, "_active_image_b64", None)
+    def _request_from_context(self, model, prompt, ctx, image_b64):
         if ctx is not None:
             messages = self._build_messages(ctx, prompt, image_b64=image_b64)
         else:
@@ -599,10 +697,15 @@ class _LiveText(DashScopeTextBackend):
             req["max_tokens"] = self._tokens
         return req
 
-    def _meta_from_ctx(self, ctx, face):
+    def _request(self, model, prompt):
+        ctx = self._context_provider(prompt) if callable(self._context_provider) else None
+        return self._request_from_context(model, prompt, ctx, None)
+
+    def _meta_from_ctx(self, ctx, face, motion="none"):
         if ctx is None:
             return {
                 "face": face,
+                "motion": live_ctx.parse_motion(motion),
                 "scene": None,
                 "history_turns": 0,
                 "agenda_count": 0,
@@ -614,6 +717,7 @@ class _LiveText(DashScopeTextBackend):
             }
         return {
             "face": face,
+            "motion": live_ctx.parse_motion(motion),
             "scene": ctx.scene,
             "history_turns": ctx.history_turns,
             "agenda_count": ctx.agenda_count,
@@ -625,107 +729,13 @@ class _LiveText(DashScopeTextBackend):
         }
 
     def _answer(self, raw):
-        try:
-            answer, face = _decode_bilingual_payload(raw, self._model, self._token, allow_face=True)
-            if self._meta_store is not None and self._active_prompt is not None:
-                self._meta_store.put(self._active_prompt, answer, self._meta_from_ctx(self._active_ctx, face))
-            return answer
-        except Exception as exc:
-            print(f"live_text_parse_error {_format_parse_diag(raw, self._model, exc)}", file=sys.stderr, flush=True)
-            raise
+        return _decode_bilingual_payload(raw, self._model, self._token, allow_face=True)[0]
 
-    def generate(self, model, prompt, cancel_event):
-        with self._slot:
-            self._left = _MAX_TEXT_BATCH
-            self._active_ctx = None
-            self._active_prompt = None
-            self._active_image_b64 = None
-        image_b64 = self._take_vision_b64(prompt)
-        settings_store = getattr(self, "_settings_store", None)
-        if settings_store is not None:
-            cfg = settings_store.get()["llm"]
-            prov = cfg.get("provider", "server_default")
-            if prov != "server_default":
-                ctx = self._context_provider(prompt) if callable(self._context_provider) else None
-                if ctx is not None:
-                    messages = self._build_messages(ctx, prompt, image_b64=image_b64, for_ollama=(prov == "pc_local"))
-                elif image_b64 and prov != "pc_local":
-                    messages = [
-                        {"role": "system", "content": _VISION_SYSTEM_NOTE},
-                        {"role": "user", "content": [
-                            {"type": "text", "text": prompt},
-                            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}},
-                        ]},
-                    ]
-                elif image_b64:
-                    messages = [{"role": "system", "content": _VISION_SYSTEM_NOTE}, {"role": "user", "content": prompt}]
-                else:
-                    messages = [{"role": "user", "content": prompt}]
-                answer, face = self._dispatch_override(prov, cfg, messages, cancel_event, image_b64=image_b64)
-                if self._meta_store is not None:
-                    meta = self._meta_from_ctx(ctx, face)
-                    meta["model"] = cfg.get("model") or prov
-                    meta["provider"] = prov
-                    meta["vision"] = bool(image_b64)
-                    self._meta_store.put(prompt, answer, meta)
-                return answer
-        self._active_image_b64 = image_b64
-        try:
-            return super().generate(model, prompt, cancel_event)
-        finally:
-            self._active_image_b64 = None
-
-    def _dispatch_override(self, prov, cfg, messages, cancel_event, *, image_b64=None):
-        if prov == "pc_local":
-            model = cfg.get("model", "")
-            local_exec = getattr(self, "_local_pc_executor", None)
-            if local_exec is not None:
-                return local_exec.run_llm(model, messages, cancel_event, image_b64=image_b64)
-            hub = getattr(self, "_pc_bridge", None)
-            if hub is None:
-                raise ValueError("pc_offline")
-            return hub.run_llm(model, messages, cancel_event, image_b64=image_b64)
-        base_url = cfg.get("base_url") or providers.PROVIDER_PRESETS["llm"].get(prov, {}).get("base_url", "")
-        model = cfg.get("model") or providers.PROVIDER_PRESETS["llm"].get(prov, {}).get("model", "")
-        api_key = cfg.get("api_key", "")
-        transport = getattr(self, "_custom_transport", None)
-        return providers.call_openai_chat(
-            base_url, model, api_key, messages, cancel_event,
-            max_tokens=self._tokens, timeout=self._timeout, image_b64=image_b64, transport=transport,
-        )
-
-    def generate_ephemeral(self, prompt, ephemeral_turns, cancel_event):
-        """Generate a RAM-only private reply without touching ReplicaStore or TurnMetaStore."""
+    def _call_default(self, req, cancel_event, *, private=False):
+        # Request/response and decoded metadata are local to this invocation.
+        body = json.dumps(req, ensure_ascii=False).encode("utf-8")
         if cancel_event.is_set():
             raise ValueError("cancelled")
-        image_b64 = self._take_vision_b64(prompt)
-        ctx = live_ctx.build_private_context(ephemeral_turns, prompt, persona_version=self._persona)
-        settings_store = getattr(self, "_settings_store", None)
-        if settings_store is not None:
-            cfg = settings_store.get()["llm"]
-            prov = cfg.get("provider", "server_default")
-            if prov != "server_default":
-                msgs = self._build_messages(ctx, prompt, image_b64=image_b64, for_ollama=(prov == "pc_local"))
-                answer, face = self._dispatch_override(prov, cfg, msgs, cancel_event, image_b64=image_b64)
-                meta = self._meta_from_ctx(ctx, face)
-                meta["model"] = cfg.get("model") or prov
-                meta["provider"] = prov
-                meta["vision"] = bool(image_b64)
-                return answer, meta
-        req = {
-            "model": self._model,
-            "stream": False,
-            "enable_thinking": False,
-            "enable_search": False,
-            "n": 1,
-            "response_format": {"type": "json_object"},
-            "messages": self._build_messages(ctx, prompt, image_b64=image_b64),
-        }
-        if self._stack == "successor-2027":
-            req["max_completion_tokens"] = self._tokens
-        else:
-            req["max_tokens"] = self._tokens
-        body = json.dumps(req, ensure_ascii=False).encode("utf-8")
         if not self._slot.acquire(False):
             raise ValueError("worker_busy")
         guard, done, outcome = web_cloud_text._Guard(cancel_event, self._timeout), Event(), {}
@@ -736,11 +746,11 @@ class _LiveText(DashScopeTextBackend):
                 raw = self._post(self._host, self._path, body, self._token, guard)
                 guard.left()
                 try:
-                    answer, face = _decode_bilingual_payload(raw, self._model, self._token, allow_face=True)
+                    outcome["result"] = _decode_bilingual_payload(raw, self._model, self._token, allow_face=True, include_motion=True)
                 except Exception as exc:
-                    print(f"live_private_text_parse_error {_format_parse_diag(raw, self._model, exc)}", file=sys.stderr, flush=True)
+                    tag = "live_private_text_parse_error" if private else "live_text_parse_error"
+                    print(f"{tag} {_format_parse_diag(raw, self._model, exc)}", file=sys.stderr, flush=True)
                     raise
-                outcome["result"] = (answer, self._meta_from_ctx(ctx, face))
             except TimeoutError:
                 outcome["error"] = "timeout"
             except Exception:
@@ -750,7 +760,7 @@ class _LiveText(DashScopeTextBackend):
                 done.set()
 
         try:
-            Thread(target=work, daemon=True, name="amadeus-live-private-text").start()
+            Thread(target=work, daemon=True, name="amadeus-live-text").start()
         except RuntimeError:
             self._slot.release()
             raise ValueError("generation_failed") from None
@@ -768,6 +778,100 @@ class _LiveText(DashScopeTextBackend):
                     return outcome["result"]
                 raise ValueError(outcome.get("error", "generation_failed"))
             done.wait(min(0.04, wait))
+
+    def generate_for_job(self, job, model, prompt, cancel_event):
+        store = getattr(self, "_vision_frames", None)
+        if cancel_event.is_set():
+            if store is not None:
+                store.cancel_job(job)
+            raise ValueError("cancelled")
+        raw = store.take_job(job) if store is not None else None
+        runner = lambda m, p, c: self.generate(m, p, c, image_bytes=raw, job=job)
+        if self.input_jobs is None:
+            return runner(model, prompt, cancel_event)
+        return self.input_jobs.generate(job, model, prompt, cancel_event, runner)
+
+    def generate(self, model, prompt, cancel_event, *, image_bytes=None, job=None):
+        if type(model) is not str or model != self._model:
+            raise ValueError("model_offline")
+        prompt = web_cloud_text._text(prompt)
+        if cancel_event.is_set():
+            raise ValueError("cancelled")
+        image_b64 = self._image_b64(image_bytes)
+        ctx = self._context_provider(prompt) if callable(self._context_provider) else None
+        settings_store = getattr(self, "_settings_store", None)
+        cfg = settings_store.get()["llm"] if settings_store is not None else {}
+        prov = cfg.get("provider", "server_default")
+        if prov != "server_default":
+            if ctx is not None:
+                messages = self._build_messages(ctx, prompt, image_b64=image_b64, for_ollama=(prov == "pc_local"))
+            elif image_b64 and prov != "pc_local":
+                messages = [{"role":"system", "content":_VISION_SYSTEM_NOTE}, {"role":"user", "content":[{"type":"text", "text":prompt}, {"type":"image_url", "image_url":{"url":f"data:image/jpeg;base64,{image_b64}"}}]}]
+            elif image_b64:
+                messages = [{"role":"system", "content":_VISION_SYSTEM_NOTE}, {"role":"user", "content":prompt}]
+            else:
+                messages = [{"role":"user", "content":prompt}]
+            answer, face, motion = self._dispatch_override(prov, cfg, messages, cancel_event, image_b64=image_b64)
+        else:
+            req = self._request_from_context(model, prompt, ctx, image_b64)
+            answer, face, motion = self._call_default(req, cancel_event)
+        if cancel_event.is_set():
+            raise ValueError("cancelled")
+        if self._meta_store is not None:
+            meta = self._meta_from_ctx(ctx, face, motion)
+            meta["provider"] = prov
+            if prov != "server_default":
+                meta["model"] = cfg.get("model") or prov
+            meta["vision"] = bool(image_b64)
+            if job is not None:
+                self._meta_store.put_job(job, answer, meta)
+            else:
+                self._meta_store.put(prompt, answer, meta)
+        return answer
+
+    def _dispatch_override(self, prov, cfg, messages, cancel_event, *, image_b64=None):
+        if prov == "pc_local":
+            model = cfg.get("model", "")
+            local_exec = getattr(self, "_local_pc_executor", None)
+            executor = local_exec if local_exec is not None else getattr(self, "_pc_bridge", None)
+            if executor is None:
+                raise ValueError("pc_offline")
+            if callable(getattr(executor, "run_llm_motion", None)):
+                return executor.run_llm_motion(model, messages, cancel_event, image_b64=image_b64)
+            answer, face = executor.run_llm(model, messages, cancel_event, image_b64=image_b64)
+            return answer, face, "none"
+        base_url = cfg.get("base_url") or providers.PROVIDER_PRESETS["llm"].get(prov, {}).get("base_url", "")
+        model = cfg.get("model") or providers.PROVIDER_PRESETS["llm"].get(prov, {}).get("model", "")
+        api_key = cfg.get("api_key", "")
+        transport = getattr(self, "_custom_transport", None)
+        return providers.call_openai_chat(
+            base_url, model, api_key, messages, cancel_event,
+            max_tokens=self._tokens, timeout=self._timeout, image_b64=image_b64, transport=transport, include_motion=True,
+        )
+
+    def generate_ephemeral(self, prompt, ephemeral_turns, cancel_event, *, image_bytes=None):
+        """Private replies have no persistent or ordinary-job context."""
+        if cancel_event.is_set():
+            raise ValueError("cancelled")
+        image_b64 = self._image_b64(image_bytes)
+        ctx = live_ctx.build_private_context(ephemeral_turns, prompt, persona_version=self._persona)
+        settings_store = getattr(self, "_settings_store", None)
+        cfg = settings_store.get()["llm"] if settings_store is not None else {}
+        prov = cfg.get("provider", "server_default")
+        if prov != "server_default":
+            msgs = self._build_messages(ctx, prompt, image_b64=image_b64, for_ollama=(prov == "pc_local"))
+            answer, face, motion = self._dispatch_override(prov, cfg, msgs, cancel_event, image_b64=image_b64)
+        else:
+            req = self._request_from_context(self._model, prompt, ctx, image_b64)
+            answer, face, motion = self._call_default(req, cancel_event, private=True)
+        if cancel_event.is_set():
+            raise ValueError("cancelled")
+        meta = self._meta_from_ctx(ctx, face, motion)
+        if prov != "server_default":
+            meta["model"] = cfg.get("model") or prov
+        meta["provider"] = prov
+        meta["vision"] = bool(image_b64)
+        return answer, meta
 
 
 class _LiveSpeech(DashScopeTTSBackend):
@@ -1003,7 +1107,7 @@ def _live_status_payload(server, avatar_pack):
     revision, agenda_count, history_turns = None, 0, 0
     try:
         if p.context_mode == "memory":
-            info = live_ctx.query_memory_evidence(server.replica, "", max_agenda=128, max_turns=128)
+            info = live_ctx.query_memory_evidence(server.replica, "", max_agenda=128, max_turns=128, details=False)
             revision = info["revision"]
             agenda_count = len(info["agenda"])
             history_turns = len(info["turns"])
@@ -1050,26 +1154,15 @@ def _live_status_payload(server, avatar_pack):
     }
 
 
-def _record_prompt(server, op_id, prompt):
-    store = server.live_prompts
-    with server.gate:
-        store[op_id] = prompt
-        store.move_to_end(op_id)
-        while len(store) > 64:
-            store.popitem(last=False)
-
-
 def _lookup_meta(server, op_id):
-    prompt = server.live_prompts.get(op_id)
-    if prompt is None:
-        return None
     mid = str(uuid5(NAMESPACE_URL, "amadeus:w6:" + op_id + ":assistant"))
     try:
         messages = server.replica.state()["messages"]
     except Exception:
         return None
-    if messages and messages[-1]["id"] == mid and messages[-1]["role"] == "assistant":
-        return server.live_meta.get(prompt, messages[-1]["text"])
+    for msg in reversed(messages):
+        if msg["id"] == mid and msg["role"] == "assistant":
+            return server.live_meta.get_completed(op_id, msg["text"])
     return None
 
 
@@ -1079,9 +1172,54 @@ def _label_handler(base_cls, *, avatar_pack=None):
         "/": ("index.html", "text/html; charset=utf-8"),
         "/live.css": ("live.css", "text/css; charset=utf-8"),
         "/live.js": ("live.js", "text/javascript; charset=utf-8"),
+        "/visual128.js": ("visual128.js", "text/javascript; charset=utf-8"),
+        "/reflection127.js": ("reflection127.js", "text/javascript; charset=utf-8"),
     }
 
     class _LiveHandler(base_cls):
+        def _session(self):
+            token = self._token()
+            if not token:
+                raise web._Problem(401, "unauthorized")
+            key = _hash_session_token(token)
+            s = self.server.sessions.get(key)
+            if s is None:
+                raise web._Problem(401, "unauthorized")
+            return key, s
+
+        def _login(self, data, now):
+            s = self.server
+            if len(s.failures) >= web._LOGIN_LIMIT:
+                raise web._Problem(429, "rate_limited")
+            if set(data) != {"password", "device_name"}:
+                raise web._Problem(400, "invalid_login")
+            name, password = data["device_name"], data["password"]
+            if not isinstance(name, str) or not 1 <= len(name.strip()) <= 64 or not name.isprintable():
+                raise web._Problem(400, "invalid_device_name")
+            if not isinstance(password, str):
+                raise web._Problem(400, "invalid_login")
+            try:
+                candidate = password.encode("utf-8")
+            except UnicodeEncodeError:
+                raise web._Problem(400, "invalid_login") from None
+            if len(candidate) > 1024 or not hmac.compare_digest(candidate, s.password):
+                s.failures.append(now)
+                raise web._Problem(401, "invalid_credentials")
+            old = self._token()
+            old_key = _hash_session_token(old) if old else None
+            if old_key not in s.sessions and len(s.sessions) >= web._MAX_SESSIONS:
+                raise web._Problem(429, "device_limit")
+            s.sessions.pop(old_key, None)
+            raw_token = secrets.token_urlsafe(32)
+            key = _hash_session_token(raw_token)
+            ttl = getattr(s, "live_session_ttl", SESSION_TTL_SECONDS)
+            session = web._Session(secrets.token_hex(16), name.strip(), secrets.token_urlsafe(32), now + ttl)
+            s.sessions[key] = session
+            store = getattr(s, "live_sessions", None)
+            if store is not None:
+                store.save(s.sessions, now_mono=now, now_wall=time.time())
+            return session.public(s.node), raw_token
+
         def _headers_ok(self):
             if self.command == "GET" and self.path in _LIVE_GET:
                 web._Handler._headers_ok(self)
@@ -1204,11 +1342,31 @@ def _label_handler(base_cls, *, avatar_pack=None):
                 if self._owner() != owner:
                     raise web._Problem(401, "unauthorized")
                 try:
-                    self.server.vision_frames.stage(owner, op_id, raw)
+                    lanes = self.headers.get_all("X-Amadeus-Vision-Lane", [])
+                    if lanes and (len(lanes) != 1 or lanes[0] not in ("ordinary", "private")):
+                        raise ValueError("invalid_vision_scope")
+                    self.server.vision_frames.stage(owner, op_id, raw, lane=lanes[0] if lanes else "ordinary")
                 except ValueError as exc:
                     raise web._Problem(400, str(exc)) from None
             print(f"live_vision_staged bytes={len(raw)}", file=sys.stderr, flush=True)
             return self._json(200, {"staged": True, "bytes": len(raw)})
+
+        def _post_live_vision_clear(self):
+            with self.server.gate:
+                owner = self._owner()
+            data = self._body(limit=1024)
+            if (type(data) is not dict or set(data) not in ({"lane"}, {"lane", "op_id"})
+                    or data.get("lane") not in ("ordinary", "private")):
+                raise web._Problem(400, "invalid_vision_scope")
+            with self.server.gate:
+                if self._owner() != owner:
+                    raise web._Problem(401, "unauthorized")
+                if "op_id" in data:
+                    op = _uuid(data["op_id"], "invalid_op_id")
+                    self.server.vision_frames.cancel_op(owner, op, lane=data["lane"])
+                else:
+                    self.server.vision_frames.drop_lane(owner, data["lane"])
+            return self._json(200, {"cleared": True})
 
         def _post_live_asr(self):
             with self.server.gate:
@@ -1301,17 +1459,51 @@ def _label_handler(base_cls, *, avatar_pack=None):
             with self.server.gate:
                 self._owner()
             data = self._body(limit=4096)
-            if type(data) is not dict or set(data) != {"query"}:
+            if type(data) is not dict or set(data) not in ({"query"}, {"query", "cursor"}):
                 raise web._Problem(400, "invalid_payload")
             with self.server.gate:
                 self._owner()
                 try:
-                    out = live_ctx.query_memory_evidence(self.server.replica, data["query"])
+                    out = live_ctx.query_memory_evidence(self.server.replica, data["query"], cursor=data.get("cursor"))
                 except ValueError as exc:
-                    if str(exc) == "stale_local_context":
-                        raise web._Problem(409, "stale_local_context") from None
+                    if str(exc) in ("stale_local_context", "stale_memory_cursor"):
+                        raise web._Problem(409, str(exc)) from None
                     raise web._Problem(400, "invalid_query") from None
             return self._json(200, out)
+
+        def _post_live_reflection(self):
+            from . import web_live_reflection
+            with self.server.gate:
+                owner = self._owner()
+            data = self._body(limit=4096)
+            with self.server.gate:
+                if self._owner() != owner:
+                    raise web._Problem(401, "unauthorized")
+                try:
+                    result = web_live_reflection.handle(self.server.replica, data)
+                except ValueError as exc:
+                    code = str(exc)
+                    if code in ("stale_local_context", "stale_reflection", "stale_reflection_revision", "stale_sources"):
+                        raise web._Problem(409, code) from None
+                    raise web._Problem(400, "invalid_reflection") from None
+            return self._json(200, result)
+
+        def _post_live_proactive(self):
+            with self.server.gate:
+                owner = self._owner()
+            data = self._body(limit=4096)
+            with self.server.gate:
+                if self._owner() != owner:
+                    raise web._Problem(401, "unauthorized")
+                try:
+                    result = self.server.live_proactive.handle(owner, data)
+                except ValueError as exc:
+                    code = str(exc)
+                    if code not in {"stale_card", "stale_local_context", "state_unavailable", "invalid_payload", "not_enabled"}:
+                        code = "invalid_payload"
+                    status = 503 if code == "state_unavailable" else (400 if code == "invalid_payload" else 409)
+                    raise web._Problem(status, code) from None
+            return self._json(200, result)
 
         def _post_live_private(self):
             act = self.path[len("/api/live/private/"):]
@@ -1324,18 +1516,16 @@ def _label_handler(base_cls, *, avatar_pack=None):
                     raise web._Problem(401, "unauthorized")
                 try:
                     if act == "new":
-                        if isinstance(data, dict) and isinstance(data.get("op_id"), str) and isinstance(data.get("text"), str):
-                            try:
-                                self.server.vision_frames.attach_prompt(owner, _uuid(data["op_id"], "invalid_op_id"), data["text"].strip())
-                            except ValueError:
-                                pass
-                        reply = mgr.new(owner, data, self.server.live_text.generate_ephemeral)
+                        self.server.live_proactive.drop_session(owner)
+                        self.server.vision_frames.drop_lane(owner, "ordinary")
+                        reply = mgr.new(owner, data, self.server.live_text.generate_ephemeral, vision=self.server.vision_frames)
                     elif act == "show":
                         if type(data) is not dict or set(data) != {"turn"}:
                             raise web._Problem(400, "invalid_payload")
                         reply = mgr.show(owner, data["turn"])
                     elif act == "stop":
                         reply = mgr.stop(owner, data)
+                        self.server.vision_frames.drop_lane(owner, "private")
                     elif act == "speak":
                         if type(data) is not dict or set(data) != {"turn", "index", "consent"}:
                             raise web._Problem(403, "segment_consent_required")
@@ -1387,14 +1577,19 @@ def _label_handler(base_cls, *, avatar_pack=None):
                 try:
                     old = self.server.store.compute_committed(op, self.server.store.compute_key(model, words))
                 except (ValueError, FileExistsError):
+                    self.server.vision_frames.cancel_op(owner, op)
                     raise web._Problem(409, "previous_turn") from None
                 if old or op in self.server.compute.turns:
+                    self.server.vision_frames.cancel_op(owner, op)
                     raise web._Problem(409, "previous_turn")
                 c.drop(owner)
-                self.server.vision_frames.attach_prompt(owner, op, words)
-                self.server.compute.command("compute/start", {"op_id": op, "text": words, "model": model}, owner)
+                self.server.vision_frames.drop_lane(owner, "private")
+                try:
+                    self.server.compute.command("compute/start", {"op_id": op, "text": words, "model": model}, owner)
+                except Exception:
+                    self.server.vision_frames.cancel_op(owner, op)
+                    raise
                 t = c.by_owner[owner] = current.Turn(owner, op, time.monotonic() + current.TTL)
-                _record_prompt(self.server, op, words)
             return self._json(200, {"turn": t.key})
 
         def _post_current76_show_with_meta(self):
@@ -1427,41 +1622,18 @@ def _label_handler(base_cls, *, avatar_pack=None):
                 return self._post_live_asr()
             if self.path == "/api/live/vision/frame":
                 return self._post_live_vision_frame()
+            if self.path == "/api/live/vision/clear":
+                return self._post_live_vision_clear()
             if self.path == "/api/live/memory/query":
                 return self._post_live_memory()
+            if self.path == "/api/live/reflection":
+                return self._post_live_reflection()
+            if self.path == "/api/live/proactive":
+                return self._post_live_proactive()
             if self.path.startswith("/api/live/private/"):
                 return self._post_live_private()
             if self.path == "/api/current76/new":
-                if self.server.live_policy.text_model != "qwen-flash":
-                    return self._post_current76_new_successor()
-                # Peek op/text via buffered body so prompt metadata and one-shot vision frame attach work for legacy-2026 too.
-                orig_body = self._body
-                captured = {}
-
-                def _capture(limit=web._MAX_BODY):
-                    parsed = orig_body(limit=limit)
-                    if isinstance(parsed, dict):
-                        captured.update(parsed)
-                        if isinstance(parsed.get("op_id"), str) and isinstance(parsed.get("text"), str):
-                            try:
-                                with self.server.gate:
-                                    owner = self._owner()
-                                self.server.vision_frames.attach_prompt(owner, _uuid(parsed["op_id"], "invalid_op_id"), parsed["text"].strip())
-                            except (ValueError, web._Problem):
-                                pass
-                    return parsed
-
-                self._body = _capture
-                try:
-                    res = super()._post()
-                    if isinstance(captured.get("op_id"), str) and isinstance(captured.get("text"), str):
-                        try:
-                            _record_prompt(self.server, _uuid(captured["op_id"], "invalid_op_id"), captured["text"].strip())
-                        except ValueError:
-                            pass
-                    return res
-                finally:
-                    self._body = orig_body
+                return self._post_current76_new_successor()
             if self.path == "/api/current76/show":
                 return self._post_current76_show_with_meta()
             if self.path == "/api/logout":
@@ -1475,28 +1647,48 @@ def _label_handler(base_cls, *, avatar_pack=None):
                 try:
                     return super()._post()
                 finally:
+                    with self.server.gate:
+                        store = getattr(self.server, "live_sessions", None)
+                        if store is not None:
+                            store.save(self.server.sessions, now_mono=time.monotonic(), now_wall=time.time())
                     if owner is not None:
                         self.server.live_private.drop_session(owner)
+                        self.server.live_proactive.drop_session(owner)
                         self.server.vision_frames.drop_owner(owner)
             if self.path == "/api/revoke":
                 try:
                     return super()._post()
                 finally:
                     with self.server.gate:
+                        store = getattr(self.server, "live_sessions", None)
+                        if store is not None:
+                            store.save(self.server.sessions, now_mono=time.monotonic(), now_wall=time.time())
                         alive = {s.id for s in self.server.sessions.values()}
                     self.server.live_private.sweep(alive)
+                    self.server.live_proactive.sweep(alive)
                     self.server.vision_frames.sweep(alive)
             return super()._post()
 
         def send_header(self, name, value):
+            if (name.lower() == "set-cookie"
+                    and value.startswith(self.server.cookie_name + "=")
+                    and f"; Max-Age={web._SESSION_AGE}" in value):
+                ttl = getattr(self.server, "live_session_ttl", SESSION_TTL_SECONDS)
+                value = value.replace(f"; Max-Age={web._SESSION_AGE}", f"; Max-Age={ttl}", 1)
             if getattr(self, "_frame_policy", None):
                 if name.lower() == "content-security-policy":
                     value = self._frame_policy
                 elif name.lower() == "x-frame-options":
                     value = "SAMEORIGIN"
             elif getattr(self, "path", None) == "/":
-                if name.lower() == "content-security-policy" and "frame-src" not in value:
-                    value += "; frame-src 'self'"
+                if name.lower() == "content-security-policy":
+                    # Same-document local JPEG previews need blob images; no other scheme/origin is added.
+                    value = value.replace("img-src 'self' data:;", "img-src 'self' data: blob:;")
+                    if "frame-src" not in value:
+                        value += "; frame-src 'self'"
+                    # Local video-file frame selection uses only a browser-owned blob URL.
+                    if "media-src" not in value:
+                        value += "; media-src blob:"
                 elif name.lower() == "permissions-policy":
                     value = "camera=(self), microphone=(self), geolocation=()"
             elif getattr(self, "path", None) == "/api/live-avatar-pack" and getattr(self, "_avatar_etag", None):
@@ -1562,7 +1754,7 @@ def _read_optional_bridge_token(creds):
 @contextmanager
 def open_live_service(statedir, credentialdir, *, port=PORT, text_transport=None, speech_transport=None,
                       verify_dns=True, local_avatar=False, stack_override=None, context_mode_override=None,
-                      persona_override=None):
+                      persona_override=None, replica_link=None):
     state = gate.protected_dir(statedir, state=True)
     creds = gate.protected_dir(credentialdir)
     if state == creds or state in creds.parents or creds in state.parents:
@@ -1573,6 +1765,10 @@ def open_live_service(statedir, credentialdir, *, port=PORT, text_transport=None
         lock_fd = os.open(state, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     try:
+        if os.path.lexists(state / "preview122.owner"):
+            raise ValueError("preview_state_not_live")
+        from .web_live_recovery import guard_live_start
+        guard_live_start(state)
         p = _read_workspace_policy(creds)
         if stack_override is not None or context_mode_override is not None or persona_override is not None:
             new_stack = p.stack if stack_override is None else stack_override
@@ -1628,6 +1824,8 @@ def open_live_service(statedir, credentialdir, *, port=PORT, text_transport=None
                     text_api=text, budget=budget, local_memory=False,
                 )
             )
+            # Drain in-flight browser handlers before releasing the owning state lock.
+            server.daemon_threads = False
             server.provider_enabled = True
             server.cookie_name = "__Host-amadeus_daily85_" + str(server.server_port)
             server.RequestHandlerClass = gate._Handler
@@ -1635,9 +1833,10 @@ def open_live_service(statedir, credentialdir, *, port=PORT, text_transport=None
             server.current76.speech = speech
             server.live_policy = p
             server.live_text = text
+            server.frozen_input_jobs = text.input_jobs
             server.live_meta = meta_store
-            server.live_prompts = OrderedDict()
             server.live_private = live_ctx.PrivateTurnManager(server.current76.slot)
+            server.live_proactive = proactive.LiveProactive(pair, state)
             server.live_settings = settings_store
             server.pc_bridge = bridge_hub
             server.pc_bridge_token = bridge_token
@@ -1652,6 +1851,7 @@ def open_live_service(statedir, credentialdir, *, port=PORT, text_transport=None
                 with server.gate:
                     alive = {s.id for s in server.sessions.values()}
                 server.live_private.sweep(alive)
+                server.live_proactive.sweep(alive)
                 server.vision_frames.sweep(alive)
 
             server.service_actions = _tick
@@ -1662,6 +1862,13 @@ def open_live_service(statedir, credentialdir, *, port=PORT, text_transport=None
                 server.RequestHandlerClass,
                 avatar_pack=state / "private_avatar" / "role.av86",
             )
+            _attach_session_persistence(server, state)
+            if replica_link is not None:
+                from .web_live_replication import mount_cloud
+                if type(replica_link) is not dict or set(replica_link) != {"port", "tls"}:
+                    raise ValueError("invalid_replica_link")
+                stack.enter_context(mount_cloud(server.replica, **replica_link,
+                                                browser_cert=creds / "cert.pem", browser_key=creds / "key.pem"))
             yield server
     finally:
         if lock_fd is not None:
