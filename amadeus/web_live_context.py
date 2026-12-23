@@ -700,6 +700,11 @@ class PrivateTurnManager:
         self._histories = {}    # owner -> list[(user_text, assistant_zh)]
         self._seen_ops = {}     # owner -> set[op_id]
 
+    def private_present(self):
+        """Body-free signal to suppress unsolicited delivery during private use."""
+        with self._lock:
+            return bool(self._active or self._histories)
+
     def sweep(self, alive_owners):
         alive = set(alive_owners)
         now = time.monotonic()

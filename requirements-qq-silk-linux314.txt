@@ -1,0 +1,5 @@
+# Optional QQ voice codec ONLY, Linux x86_64 / CPython 3.14 (non-free-threaded).
+# Fixed public PyPI wheels. Never install automatically or into the system interpreter.
+silk-python==0.2.9 --hash=sha256:2341787b542ca2c7f267fed4fea587d8039ad7ec78f2605c9c3fe602adffe06c
+cffi==2.0.0 --hash=sha256:afb8db5439b81cf9c9d0c80404b60c3cc9c3add93e114dcae767f1477cb53775
+pycparser==2.23 --hash=sha256:e5c6e8d3fbad53479cab09ac03729e0a9faf2bee3db8208a550daf5af81a5934

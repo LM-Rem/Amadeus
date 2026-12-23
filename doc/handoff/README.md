@@ -6,6 +6,30 @@
 
 |记录|分支|执行方|范围|
 |---|---|---|---|
+|[2026-12-23 · #189 QQ 每日额度正式更新 #190](2026-12-23-190-qq-budget-release.md)|feat/plan-history|Dot|已完成：#189 正式上线，两个日额度生效|
+|[2026-12-23 · QQ 日额度独立集成审查 #188](2026-12-23-188-qq-cloud-audit.md)|feat/plan-history|Dot 子代理|已完成：双平台7/7|
+|[2026-12-23 · QQ 固定云文字与主动判断路由 #187](2026-12-23-187-qq-cloud-route.md)|feat/plan-history|Dot 子代理|已完成：双平台11/11及相关回归|
+|[2026-12-23 · QQ 云端共享日额度 #186](2026-12-23-186-qq-cloud-budget.md)|feat/plan-history|Dot 子代理|已完成：WSL13/13、Win12+1环境跳过|
+|[2026-12-23 · QQ 主动策略日额度 #185](2026-12-23-185-qq-daily-policy.md)|feat/plan-history|Dot 子代理|已完成：Windows/WSL34/34|
+|[2026-12-23 · QQ 自主行为与云端日额度统筹 #184](2026-12-23-184-qq-daily-budget-main.md)|feat/plan-history|Dot|已完成：#189 双平台冻结及整仓1561无失败|
+|[2026-12-23 · QQ 常驻自主消息与个人跟进 #183](2026-12-23-183-qq-proactive-enable.md)|feat/plan-history|Dot|已完成：常驻主动与个人跟进授权、服务复核|
+|[2026-12-23 · #181 日用 QQ 正式更新 #182](2026-12-23-182-qq-daily-release.md)|feat/plan-history|Dot|已完成：#181 正式上线与真实自动媒体验收|
+|[2026-12-23 · QQ Bridge 一次媒体意图 #177](2026-12-23-177-qq-bridge-intent.md)|feat/plan-history|Dot 子代理|已完成：双平台各 38 项|
+|[2026-12-23 · QQ 核心媒体侧车 #178](2026-12-23-178-qq-core-intent.md)|feat/plan-history|Dot 子代理|已完成：双平台各20/20|
+|[2026-12-23 · QQ 私人表情包管理 #179](2026-12-23-179-qq-sticker-catalog.md)|feat/plan-history|Dot 子代理|已完成：Win15/15、WSL14+1可选Pillow跳过|
+|[2026-12-23 · QQ 日用有据主动候选 #180](2026-12-23-180-qq-proactive-daily.md)|feat/plan-history|Dot 子代理|已完成：Windows/WSL28/28|
+|[2026-12-23 · QQ 日用自主媒体与行为统筹 #176](2026-12-23-176-qq-daily-main.md)|feat/plan-history|Dot|已完成：#181 冻结双平台、1524回归无失败|
+|[2026-12-23 · QQ 单次表情包实机 #175](2026-12-23-175-qq-sticker-field.md)|feat/plan-history|Dot|已完成：实际表情包上传/发送 200，本人收到|
+|[2026-12-23 · QQ 单次主动消息实机 #174](2026-12-23-174-qq-proactive-field.md)|feat/plan-history|Dot|已完成：主动消息 HTTP 200，本人收到|
+|[2026-12-23 · QQ 真实语音验收 #173](2026-12-23-173-qq-voice-field.md)|feat/plan-history|Dot|已完成：实际 QQ 语音上传/发送 200，本人收到|
+|[2026-12-23 · QQ 正式文字通道 #172](2026-12-23-172-qq-production-release.md)|feat/plan-history|Dot|已完成：真实 QQ 文字收发及 Web 同库验收|
+|[2026-12-23 · QQ ECS 隔离配对 #171](2026-12-23-171-qq-ecs-pair.md)|feat/plan-history|Dot|已完成：真实 QQ 本人配对，通讯默认关闭|
+|[2026-12-23 · QQ 通讯渠道统筹 #165](2026-12-23-165-qq-channel-main.md)|feat/plan-history|Dot|已完成：#170 双平台冻结、1451回归无失败|
+|[2026-12-23 · QQ 官方网关 #166](2026-12-23-166-qq-transport.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL14/14与真WSS|
+|[2026-12-23 · QQ 对话与统一记忆 #167](2026-12-23-167-qq-core.md)|feat/plan-history|Dot 子代理|已完成：Win11/11、WSL28含回归|
+|[2026-12-23 · QQ 语音及表情包 #168](2026-12-23-168-qq-media.md)|feat/plan-history|Dot 子代理|已完成：双平台17项、Linux真实SILK|
+|[2026-12-23 · QQ 自主行为 #169](2026-12-23-169-qq-proactive.md)|feat/plan-history|Dot 子代理|已完成：新增17/17双平台、PC自主判断|
+|[2026-12-23 · 清理过时构建产物 #164](2026-12-23-164-build-cleanup.md)|feat/plan-history|Dot|已完成：逻辑清理43.43 GiB，实际释放28.69 GiB|
 |[2026-12-23 · 独立电脑口令持久化 #163](2026-12-23-163-pc-password-persistence.md)|feat/plan-history|Dot|已完成：Windows DPAPI 4/4、实际入口检查|
 |[2026-12-23 · 共享 Web 成品候选 #162](2026-12-23-162-shared-product-candidate.md)|feat/plan-history|Dot|已完成：#162/r2 双平台、整仓、真实 PC 切换|
 |[2026-12-23 · 统一前端统筹](2026-12-23-157-shared-web-main.md)|feat/plan-history|Dot|已完成：四路、#162/r2 正式 PC 代码切换|

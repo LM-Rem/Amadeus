@@ -198,12 +198,32 @@ class PCBridgeHub:
     def run_llm_motion(self, model, messages, cancel_event, *, image_b64=None):
         return self.run_llm(model, messages, cancel_event, image_b64=image_b64, include_motion=True)
 
+    def run_llm_qq(self, model, messages, cancel_event, *, qq_options, image_b64=None):
+        from .qq_intent import normalize_options, parse_action
+        if cancel_event.is_set():
+            raise ValueError("cancelled")
+        options = normalize_options(qq_options)
+        payload = {"model": model, "messages": list(messages)}
+        if options and (options["allow_voice"] or options["sticker_ids"]):
+            payload["qq_options"] = options
+        if image_b64:
+            payload["image_b64"] = image_b64
+        # Old workers still see a normal llm job and return their ordinary reply.
+        res = self._dispatch("llm", payload, cancel_event, 90.0)
+        if cancel_event.is_set():
+            raise ValueError("cancelled")
+        return (*self._decode_llm(res, True), parse_action(res.get("qq"), options))
+
     def run_llm(self, model, messages, cancel_event, *, timeout=90.0, image_b64=None, include_motion=False):
-        from . import web_daily_live as live
         payload = {"model": model, "messages": list(messages)}
         if image_b64:
             payload["image_b64"] = image_b64
         res = self._dispatch("llm", payload, cancel_event, timeout)
+        return self._decode_llm(res, include_motion)
+
+    @staticmethod
+    def _decode_llm(res, include_motion):
+        from . import web_daily_live as live
         if isinstance(res.get("ja"), str) and isinstance(res.get("zh"), str):
             answer = live._normalize_bilingual(res["ja"], res["zh"])
         elif isinstance(res.get("answer"), str):
@@ -383,10 +403,23 @@ class LocalPCExecutor:
         return self.run_llm(model, messages, cancel_event, image_b64=image_b64, include_motion=True)
 
     def run_llm(self, model, messages, cancel_event, *, image_b64=None, include_motion=False):
+        return self._request_llm(model, messages, cancel_event, image_b64, include_motion)
+
+    def run_llm_qq(self, model, messages, cancel_event, *, qq_options, image_b64=None):
+        from .qq_intent import normalize_options
+        if cancel_event.is_set():
+            raise ValueError("cancelled")
+        opts = normalize_options(qq_options) or {"allow_voice": False, "sticker_ids": []}
+        return self._request_llm(model, messages, cancel_event, image_b64, True, opts)
+
+    def _request_llm(self, model, messages, cancel_event, image_b64, include_motion, qq_options=None):
         from . import web_daily_live as live
         conn = HTTPConnection("127.0.0.1", self.ollama_port, timeout=75.0)
         try:
             msg_list = [dict(m) for m in messages]
+            if qq_options is not None:
+                from .qq_intent import extend_prompt, parse_action
+                extend_prompt(msg_list, qq_options)
             if image_b64 and msg_list and msg_list[-1].get("role") == "user":
                 msg_list[-1]["images"] = [image_b64]
             body = json.dumps({
@@ -405,9 +438,16 @@ class LocalPCExecutor:
             content = doc.get("message", {}).get("content", "")
             from .web_live_providers import _strip_json_fences
             pair_obj = json.loads(_strip_json_fences(content))
+            if qq_options is not None:
+                action = parse_action(pair_obj.pop("qq", None) if type(pair_obj) is dict else None,
+                                      qq_options)
             ja_raw, zh_raw, face_raw, motion_raw = live._extract_bilingual_fields(pair_obj, include_motion=True)
             face = live_ctx.parse_face(face_raw)
             answer = live._normalize_bilingual(ja_raw, zh_raw)
+            if qq_options is not None:
+                if cancel_event.is_set():
+                    raise ValueError("cancelled")
+                return answer, face, live_ctx.parse_motion(motion_raw), action
             return (answer, face, live_ctx.parse_motion(motion_raw)) if include_motion else (answer, face)
         finally:
             conn.close()
@@ -489,12 +529,16 @@ class LocalPCExecutor:
         kind = job["kind"]
         payload = job["payload"]
         if kind == "llm":
-            answer, face, motion = self.run_llm_motion(
-                payload["model"], payload["messages"], cancel_event,
-                image_b64=payload.get("image_b64"),
-            )
+            args = payload["model"], payload["messages"], cancel_event
+            if "qq_options" in payload:
+                answer, face, motion, action = self.run_llm_qq(
+                    *args, qq_options=payload["qq_options"], image_b64=payload.get("image_b64"))
+                extra = {"qq": action}
+            else:
+                answer, face, motion = self.run_llm_motion(*args, image_b64=payload.get("image_b64"))
+                extra = {}
             ja, zh = answer.split("｜", 1) if "｜" in answer else (answer, answer)
-            return {"ja": ja, "zh": zh, "face": face, "motion": motion}
+            return {"ja": ja, "zh": zh, "face": face, "motion": motion, **extra}
         if kind == "tts":
             wav = self.run_tts(payload["voice"], payload["text"], cancel_event)
             return {"wav_b64": b64encode(wav).decode("ascii")}
