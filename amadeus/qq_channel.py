@@ -215,7 +215,9 @@ class QQChannel:
                         "cloud_quota_exhausted":"QQ 云端文字授权次数已用完，本次没有调用模型。",
                         "cloud_clock_rollback":"QQ 云端计时状态异常，本次没有调用模型。",
                         "cloud_budget_unavailable":"QQ 云端额度无法核验，本次没有调用模型。",
-                        "cloud_request_already_spent":"本次请求已保留过云端额度，不重复调用。"}.get(answer.get("status")) if isinstance(answer,dict) else None
+                        "cloud_request_already_spent":"本次请求已保留过云端额度，不重复调用。",
+                        "memory_plan_stale":"记忆规划或来源已变化，本轮未保存。",
+                        "persona_revision_conflict":"人格已更新，本轮旧版本回复未保存。"}.get(answer.get("status")) if isinstance(answer,dict) else None
                 if notice and self._allowed():
                     receipt=self.transport.send(self.owner,reply_to=message_id,kind="text",content=notice,msg_seq=1)
                     uncertain=receipt.status=="unknown"

@@ -1,0 +1,95 @@
+{
+  "format": "amadeus-s5-operator-launch-v1",
+  "purpose": "formal-plan",
+  "pair": "10000000-0000-4000-8000-000000000001",
+  "epoch": "10000000-0000-4000-8000-000000000002",
+  "node": "cloud",
+  "platform": "linux",
+  "fixture_root": null,
+  "witness_mode": "dual-node-mutual",
+  "target": {
+    "state": "/srv/amadeus-s5-example/state",
+    "floor": "/srv/amadeus-s5-example/floor/native.floor",
+    "witness": "/srv/amadeus-s5-example/peer-witness/peer.db",
+    "browser_cert": "/srv/amadeus-s5-example/credentials/browser.pem",
+    "browser_key": "/srv/amadeus-s5-example/credentials/browser.key",
+    "browser_port": 18443
+  },
+  "sync": {
+    "receipt": "/srv/amadeus-s5-example/receipt/peer.db",
+    "ca": "/srv/amadeus-s5-example/credentials/sync-ca.pem",
+    "cert": "/srv/amadeus-s5-example/credentials/sync.pem",
+    "key": "/srv/amadeus-s5-example/credentials/sync.key",
+    "local_pin": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "peer_pin": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "port": 18444,
+    "poll_seconds": null
+  },
+  "legacy": {
+    "directory": "/srv/amadeus-s5-example/old",
+    "business": "/srv/amadeus-s5-example/old/web-state.sqlite3",
+    "sync": "/srv/amadeus-s5-example/old/sync.sqlite3",
+    "cold_business": "/srv/amadeus-s5-example/cold/web-state.sqlite3",
+    "cold_sync": "/srv/amadeus-s5-example/cold/sync.sqlite3",
+    "freeze": "/srv/amadeus-s5-example/old/OLD_WRITERS_FENCED_277.json"
+  },
+  "qq": {
+    "policy": "preserve-held-no-send",
+    "files": {
+      "inbox": "/srv/amadeus-s5-example/old/qq-inbox.sqlite3",
+      "dialogue": "/srv/amadeus-s5-example/old/qq-dialogue.sqlite3",
+      "proactive": "/srv/amadeus-s5-example/old/qq-proactive.sqlite3",
+      "daily_cloud": "/srv/amadeus-s5-example/old/qq-daily_cloud.sqlite3"
+    },
+    "cold": {
+      "inbox": "/srv/amadeus-s5-example/cold/qq-inbox.sqlite3",
+      "dialogue": "/srv/amadeus-s5-example/cold/qq-dialogue.sqlite3",
+      "proactive": "/srv/amadeus-s5-example/cold/qq-proactive.sqlite3",
+      "daily_cloud": "/srv/amadeus-s5-example/cold/qq-daily_cloud.sqlite3"
+    }
+  },
+  "release": {
+    "artifact": "/srv/amadeus-s5-example/reviewed-release.zip",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "selection": {
+    "policy": "all_eligible",
+    "classification_sha256": null,
+    "selection_sha256": null,
+    "manifest": null
+  },
+  "activation": {
+    "record": "/srv/amadeus-s5-example/approval/record.json",
+    "cold_backup_manifest": "/srv/amadeus-s5-example/approval/cold_backup_manifest.json",
+    "peer_readiness": "/srv/amadeus-s5-example/approval/peer_readiness.json",
+    "old_writer_proof": "/srv/amadeus-s5-example/approval/old_writer_proof.json"
+  },
+  "capabilities": {
+    "llm": {
+      "kind": "pc-bridge",
+      "model": "gemma4:12b-it-q4_K_M"
+    },
+    "speech": {
+      "kind": "pc-bridge-voice",
+      "voice": "kurisu"
+    },
+    "asr": {
+      "kind": "pc-bridge-sensevoice",
+      "model": "sensevoice-int8"
+    },
+    "vision": {
+      "kind": "disabled"
+    },
+    "avatar": {
+      "kind": "disabled",
+      "path": null,
+      "sha256": null
+    },
+    "memory": {
+      "planner": true,
+      "summary": true,
+      "semantic": false,
+      "token_meter": true
+    }
+  }
+}

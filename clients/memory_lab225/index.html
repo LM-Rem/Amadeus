@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Amadeus · 记忆实验室</title><link rel="stylesheet" href="/admin-base.css"><link rel="stylesheet" href="/lab.css"><script src="/lab.js" defer></script></head>
+<body>
+<div id="login" class="lab-login">
+  <section class="lab-login-box"><span class="lab-kicker">AMADEUS / MEMORY LAB</span><h1>下一代记忆实验室</h1><p>只使用临时合成资料，不连接日用记忆、真实模型或云服务。</p>
+  <form id="login-form"><label for="password">本次独立口令</label><input type="password" id="password" autocomplete="off" minlength="16" required><button type="submit" class="lab-primary">进入实验室</button><p id="login-error" role="alert"></p></form>
+  <small>关闭启动器后临时资料清除。请从启动器控制台获取本次口令。</small></section>
+</div>
+<div id="app" hidden>
+  <aside id="sidebar"><div class="brand"><span class="lab-logo">A</span><div><strong>Amadeus</strong><span>MEMORY LAB / S5</span></div></div>
+    <nav aria-label="实验室导航"><div class="nav-group"><h2>实验</h2>
+      <button class="tab active" data-page="overview">◈　概览与合成对话</button><button class="tab" data-page="context">▤　模型实际输入</button><button class="tab" data-page="window">▣　短期 / 工作摘要</button>
+      </div><div class="nav-group"><h2>长期认知</h2><button class="tab" data-page="recall">⌕　检索与主动资格</button><button class="tab" data-page="review">✓　认知审核</button><button class="tab" data-page="agenda">▦　日程版本</button></div>
+      <div class="nav-group"><h2>资料与控制</h2><button class="tab" data-page="sources">◇　来源与撤回</button></div>
+    </nav>
+    <div class="rail-foot"><p class="lab-muted">独立回环 HTTPS<br>合成模型 · 无网络调用</p><button id="logout" class="lab-button" type="button">退出实验室</button></div>
+  </aside>
+  <div class="workspace"><header class="topbar"><div class="lab-top"><button id="drawer-toggle" class="lab-button" aria-label="打开导航">☰</button><span class="lab-muted">实验室 /</span><strong id="page-title">概览与合成对话</strong></div>
+      <div class="lab-top"><span class="lab-badge"><span class="lab-dot"></span> 合成模式</span><span id="revision" class="lab-muted"></span></div>
+    </header>
+    <main id="main" class="lab-main">
+      <p id="notice" class="lab-notice" role="status" aria-live="polite"></p>
+      <section data-panel="overview" id="overview"><div class="lab-heading"><div><span class="lab-kicker">01 / SANDBOX</span><h1>下一代记忆系统</h1><p>亲手查看一条信息如何变成原文、可审核认知、上下文引用与可撤回的回答。所有内容是合成材料。</p></div><button class="lab-button" data-action="reset">重置合成场景</button></div>
+        <div class="lab-metrics"><article><span>合成资料年龄</span><strong id="age">0 天</strong><small>只改变资格时钟</small></article><article><span>上次输入预算</span><strong id="input-metric">—</strong><small>估算 Token</small></article><article><span>当前回答</span><strong id="answer-state">未生成</strong><small>受来源撤回约束</small></article></div>
+        <div class="lab-card"><h2>合成对话</h2><p>通过下一代真实上下文编排运行一次确定性合成生成。检索词是显式给出的，不由真实模型推断。</p>
+          <form id="ask-form"><div class="lab-field"><label for="prompt">当前提问</label><textarea id="prompt" maxlength="600" rows="3" required>旧云纹扳手放在哪里？</textarea></div><div class="lab-field"><label for="query">原文检索词（可选）</label><input id="query" maxlength="64" value="旧云纹扳手"></div><div class="lab-actions"><button class="lab-primary" type="submit">生成合成回复</button><button class="lab-button" type="button" id="go-context">查看实际输入</button></div></form>
+          <div class="lab-output"><span class="lab-kicker">最新合成回答 / 非真实 AI</span><div id="reply">尚未生成。</div></div>
+        </div>
+        <section class="lab-card"><h2>快速演练</h2><div class="lab-steps"><button data-preset="lamp"><b>01　旧记忆检索</b><small>先看远期扳手原文，核对实际证据</small></button><button data-go="window"><b>02　窗口挤压</b><small>生成可折叠、可撤回的工作摘要</small></button><button data-go="review"><b>03　人工审核</b><small>审核原话、撤回派生答案</small></button></div></section>
+      </section>
+      <section data-panel="context" hidden><div class="lab-heading"><div><span class="lab-kicker">02 / MODEL INPUT</span><h1>模型实际看到什么</h1><p>从真实运行时送给合成生成器的 <code>messages</code> 统计，不另行猜测。撤回后旧正文不再显示。</p></div></div>
+        <div id="budget-detail" class="lab-card"><p>请先在概览生成合成回复。</p></div>
+        <div class="lab-card"><h2>分层占用</h2><div id="layers"></div><p class="lab-muted">正文分层估算，合计含角色和模板开销；不是实际分词器精确值。</p></div>
+        <div class="lab-card"><h2>实际序列化消息</h2><details id="messages-fold"><summary>展开本轮 messages JSON</summary><pre id="messages">尚无。</pre></details></div>
+        <div class="lab-card"><h2>依赖的原始来源</h2><div id="trace-sources"></div></div>
+      </section>
+      <section data-panel="window" hidden><div class="lab-heading"><div><span class="lab-kicker">03 / WORKING MEMORY</span><h1>短期与工作摘要</h1><p>近况由完整对话滑窗装入；明确的决定滑出后可成为有原始依据的工作分量，原文并不被改写。</p></div></div>
+        <div class="lab-card"><h2>模拟短期窗口挤压</h2><p>先实际选择一个任务轮，再加入长合成记录挤压预算，下一轮只检查带来源的工作材料。</p><button class="lab-primary" data-action="evict">运行窗口挤压演练</button></div>
+        <div class="lab-card"><h2>可用工作摘要</h2><div id="summary"></div></div>
+        <div class="lab-card"><h2>近期完整问答</h2><p class="lab-muted">这里是库中最近有效完整轮，而不是全部会进入模型的轮数。实际入模见「模型实际输入」。</p><div id="recent"></div></div>
+      </section>
+      <section data-panel="recall" hidden><div class="lab-heading"><div><span class="lab-kicker">04 / LIFETIME</span><h1>长期检索与主动资格</h1><p>能回答明确回忆，不代表应主动提及。此处调用真实认知资格筛选，不发送消息。</p></div><button class="lab-button" data-action="age" id="age-toggle">快进 366 天</button></div>
+        <div class="lab-card"><h2>认知资格预览</h2><form id="recall-form"><div class="lab-field"><label for="recall-query">主题（例如：旧观测灯、观测草图、拼图）</label><input id="recall-query" required maxlength="80" value="旧观测灯"></div>
+          <label class="lab-check"><input type="checkbox" id="proactive-allowed" checked> 在此次合成资格检查中允许主动行为</label><button class="lab-primary" type="submit">比较显式回忆和主动资格</button></form><p class="lab-muted">年龄为 <strong id="age-recall">0 天</strong>。时钟快进不会修改原话及日期。</p></div>
+        <div class="lab-two"><div class="lab-card"><h2>显式回忆</h2><div id="explicit-result">尚未检查。</div></div><div class="lab-card"><h2>主动资格</h2><div id="proactive-result">尚未检查。</div></div></div>
+      </section>
+      <section data-panel="review" hidden><div class="lab-heading"><div><span class="lab-kicker">05 / HUMAN REVIEW</span><h1>认知审核</h1><p>候选、已批准原话和角色承诺来自实际组件。一次性偏好不会自动变成长期事实。</p></div></div><div id="review-items"></div></section>
+      <section data-panel="agenda" hidden><div class="lab-heading"><div><span class="lab-kicker">06 / TIME</span><h1>日程原定与现定</h1><p>旧版本只用于核对；检索实际只允许当前有效版本。</p></div><button class="lab-button" data-action="reschedule">改期到 2031-04-15</button></div><div class="lab-card" id="agenda-list"></div><button class="lab-button" data-preset="agenda">提问当前日程并查看实际引用</button></section>
+      <section data-panel="sources" hidden><div class="lab-heading"><div><span class="lab-kicker">07 / PROVENANCE</span><h1>资料依据与撤回</h1><p>撤回只影响当前实验室。依赖原文或审核授权的回答会失效，但无关、独立的用户原话保留。</p></div></div>
+        <div id="source-list"></div><div class="lab-card"><h2>最新回答状态</h2><div id="withdraw-status"></div></div>
+      </section>
+    </main>
+  </div>
+</div>
+</body></html>

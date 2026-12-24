@@ -17,6 +17,8 @@ import zipfile
 
 from amadeus import web_cost_reservation as strict,web_soft_budget as soft
 from tests.test_web_soft_budget import BASE,TTS,CHARS,voice
+from tests.test_daily85_packaged import frozen85
+from tools import build_daily_credential81 as reviewed79
 from tools import build_daily_service79 as old,daily_bundle85 as rt
 from tools import build_web_host_candidate as base
 
@@ -25,24 +27,36 @@ S="cost-strict.sqlite3";A="cost-soft.sqlite3"
 DATE=date(2026,12,22)
 
 
-@unittest.skipUnless(sys.platform.startswith("linux") and os.geteuid()!=0 and old.old.FROZEN.is_file(),"nonroot Linux staged CLI fixture")
+@unittest.skipUnless(sys.platform.startswith("linux") and os.geteuid()!=0,"nonroot Linux staged CLI fixture")
 class CostFloor88(unittest.TestCase):
     def setUp(self):
         self.h=Path(self.enterContext(TemporaryDirectory())).resolve();self.app=self.h/"app";self.st=self.h/"state"
         self.anc=self.h/"anchors";self.creds=self.h/"creds"; self.copies=self.h/"backups"
         for f in (self.app,self.st,self.anc,self.creds):f.mkdir(mode=0o700)
-        pack,self.oldsha=old.package()
-        with zipfile.ZipFile(io.BytesIO(pack)) as z:z.extractall(self.app)
-        for f in ("ops88.py","service88.py","cost_floor88.py"):
-            shutil.copyfile(ROOT/"deploy"/"daily-service88"/f,self.app/f)
-        shutil.copyfile(ROOT/"tools/daily_bundle85.py",self.app/"tools/daily_bundle85.py")
+        # Both source slots are actual independently archived reviewed releases.
+        # Rebuilding historical #79 or mixing #85 with today's shared sources
+        # would not exercise the claimed old-to-new compatibility contract.
+        if not reviewed79.SOURCE.is_file():self.skipTest("historical reviewed #79 fixture missing: "+str(reviewed79.SOURCE.relative_to(ROOT)))
+        pack=base._read(reviewed79.SOURCE,base.MAX_ZIP);self.oldsha=reviewed79.RUNTIME
+        self.assertEqual(base._sha(pack),reviewed79.OUTER,"historical #79 archive changed")
+        with zipfile.ZipFile(io.BytesIO(pack)) as z:
+            self.assertEqual(base._sha(z.read(old.rt.BUNDLE)),self.oldsha,"historical #79 runtime changed")
+            self.assertEqual(z.read("runtime.sha256"),(self.oldsha+"  "+old.rt.BUNDLE+"\n").encode("ascii"))
+            z.extractall(self.app)
+        package85,sha85=frozen85(self)
+        with zipfile.ZipFile(io.BytesIO(package85)) as z:
+            for f in ("ops88.py","service88.py","cost_floor88.py","tools/daily_bundle85.py"):
+                (self.app/f).write_bytes(z.read(f))
+            with zipfile.ZipFile(io.BytesIO(z.read(rt.BUNDLE))) as archive:
+                self.files={n:archive.read(n) for n in rt.MEMBERS}
         (self.app/"releases").mkdir();(self.app/"maintenance.lock").touch(mode=0o600)
         self.anchor=self.anc/"latest.json"
         self.anchor.write_text('{"format":"amadeus-daily79-initial-floor"}');self.anchor.chmod(0o600)
         self.env=dict(os.environ,STATE_DIRECTORY=str(self.st),CREDENTIALS_DIRECTORY=str(self.creds),DAILY79_TEST_ROOT=str(self.h))
-        # Real allowlisted product sources, synthetic CSS patch only for the second switchable slot.
-        self.files={n:base._source_text((ROOT/n).read_bytes()) for n in rt.MEMBERS}
+        # The first stage must be byte-exact #85; a synthetic CSS patch is still
+        # used later to produce a second switchable code-only slot.
         self.sha=self.stage(self.files)
+        self.assertEqual(self.sha,sha85,"historical #85 stage must be byte-exact")
         self.ops("activate","--sha",self.sha,"--expect","none")
         self.svc("init")
         # check only needs mock credential metadata; never construct a provider or read a real key.

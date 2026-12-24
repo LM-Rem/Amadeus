@@ -1,0 +1,132 @@
+# #306 formal loopback browser candidate: render only, no old edge mutation.
+# Operator must separately approve the already-existing literal IPv4 authority,
+# distinct TLS identities, and the exact selected owner-signed backend mount.
+worker_processes 1;
+pid edge.pid;
+error_log stderr crit;
+events { worker_connections 128; }
+http {
+    access_log off;
+    gzip off;
+    server_tokens off;
+    client_body_temp_path client-temp;
+    proxy_temp_path proxy-temp;
+    fastcgi_temp_path fastcgi-temp;
+    uwsgi_temp_path uwsgi-temp;
+    scgi_temp_path scgi-temp;
+    client_header_timeout 8s;
+    client_body_timeout 8s;
+    client_max_body_size 32k;
+    client_body_buffer_size 64k;
+    large_client_header_buffers 2 8k;
+    keepalive_timeout 10s;
+    send_timeout 15s;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_tickets off;
+    ssl_early_data off;
+
+    map $request $approved_route {
+        default 0;
+@ROUTES@
+    }
+    map $http_host $approved_host {
+        default 0;
+        @HOST@:@PORT@ 1;
+    }
+    map $http_origin $origin_state {
+        default 2;
+        "" 0;
+        "~^https://@HOST_PATTERN@:@PORT@$" 1;
+    }
+    map "$request_method:$origin_state:$request_uri" $approved_origin {
+        default 0;
+@WORKER_ORIGIN@
+        "~^GET:[01]:" 1;
+        "~^POST:1:" 1;
+    }
+    map $http_origin $upstream_origin {
+        default "";
+        "~^https://@HOST_PATTERN@:@PORT@$" "https://127.0.0.1:@UP@";
+    }
+    # Browser cookies are host-wide (not port-isolated). Pass only this
+    # service's current __Host session, never old daily85/foreign cookies.
+    # Reject duplicated session names even if one cookie token is invalid.
+    map $http_cookie $edge_cookie {
+        default "";
+        "~(?:^|;[[:blank:]]*)__Host-amadeus_pc_@UP@=[^;]*;[[:blank:]]*(?:[^;]+;[[:blank:]]*)*__Host-amadeus_pc_@UP@=" "";
+        "~(?:^|;[[:blank:]]*)__Host-amadeus_pc_@UP@=(?<session_token>[A-Za-z0-9_-]{43})(?:;|$)" "__Host-amadeus_pc_@UP@=$session_token";
+    }
+    # The proxy never forwards ANY unlisted request header. These common
+    # spoofed routing/identity headers are moreover rejected before routing.
+    map "$http_forwarded/$http_x_forwarded_for/$http_x_forwarded_host/$http_x_forwarded_proto/$http_x_forwarded_port/$http_x_forwarded_server/$http_x_forwarded_prefix/$http_x_real_ip/$http_x_original_url/$http_x_rewrite_url/$http_via/$http_proxy_authorization" $proxy_header_spoof {
+        default 1;
+        "///////////" 0;
+    }
+    # Worker authentication is deliberately not interchangeable with a
+    # browser session, including if cookies/Origin are otherwise same-site.
+    map "$http_cookie/$http_origin/$http_referer/$http_x_csrf_token/$http_sec_fetch_site/$http_sec_fetch_mode/$http_sec_fetch_dest/$http_sec_fetch_user/$http_x_amadeus_avatar_lease/$http_x_amadeus_asr_consent" $browserless {
+        default 0;
+        "/////////" 1;
+    }
+    map $http_authorization $worker_bearer {
+        default 0;
+        "~^Bearer [A-Za-z0-9_-]{32,505}$" 1;
+    }
+    map "$request_method:$content_length" $valid_length {
+        default 0;
+        "GET:" 1;
+        "GET:0" 1;
+        "~^POST:[1-9][0-9]{0,7}$" 1;
+    }
+    map "$request_method:$request_uri:$http_content_type" $valid_content {
+        default 0;
+@ASR_CONTENT@
+        "~^GET:" 1;
+        "~*^POST:[^:]+:application/json(?:;[[:blank:]]*charset=utf-8)?$" 1;
+    }
+    # Only the exact signed backend permission for the top-level home page can
+    # enable its own microphone. Never enable camera/geolocation or embedded pages.
+    map "$request_uri:$upstream_http_permissions_policy" $edge_permissions {
+        default "camera=(), microphone=(), geolocation=()";
+@ASR_PERMISSIONS@
+    }
+    map $request_uri $login_key {
+        default "";
+        /api/login $binary_remote_addr;
+    }
+    limit_req_zone $binary_remote_addr zone=browser_ip:1m rate=30r/s;
+    limit_req_zone $binary_remote_addr zone=worker_ip:1m rate=20r/s;
+    limit_req_zone $login_key zone=login_ip:1m rate=6r/m;
+    limit_conn_zone $binary_remote_addr zone=browser_conns:1m;
+    limit_conn_zone $binary_remote_addr zone=worker_conns:1m;
+
+    server {
+        listen @BIND@:@PORT@ ssl default_server;
+        server_name @HOST@;
+        ssl_certificate edge.crt;
+        ssl_certificate_key edge.key;
+        if ($approved_host = 0) { return 421; }
+        if ($approved_route = 0) { return 404; }
+        if ($approved_origin = 0) { return 403; }
+        if ($proxy_header_spoof = 1) { return 400; }
+        if ($http_transfer_encoding != "") { return 400; }
+        if ($http_content_encoding != "") { return 400; }
+        if ($http_expect != "") { return 417; }
+        if ($valid_length = 0) { return 400; }
+        if ($valid_content = 0) { return 415; }
+@LOCATIONS@
+        # Preserve the backend CSP, X-Frame-Options (including stage SAMEORIGIN), ETag
+        # and its Secure HttpOnly SameSite=Strict __Host session cookie.
+        proxy_hide_header Server;
+        proxy_hide_header X-Powered-By;
+        proxy_hide_header Location;
+        proxy_hide_header Cache-Control;
+        proxy_hide_header Referrer-Policy;
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header Permissions-Policy;
+        add_header Cache-Control "no-store" always;
+        add_header Referrer-Policy "no-referrer" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Permissions-Policy $edge_permissions always;
+    }
+}

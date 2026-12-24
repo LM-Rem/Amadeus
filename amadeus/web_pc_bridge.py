@@ -9,7 +9,7 @@ from base64 import b64decode, b64encode
 import ctypes
 from dataclasses import dataclass, field
 import getpass
-from http.client import HTTPConnection, HTTPSConnection
+from http.client import HTTPConnection, HTTPSConnection, HTTPException
 import json
 import os
 from pathlib import Path
@@ -36,6 +36,7 @@ class _BridgeJob:
     kind: str  # "llm" | "tts" | "asr"
     payload: dict
     cancel: Event
+    required_instance: str = ""  # expanded-history disclosure must not move to a replacement PC
     done: Event = field(default_factory=Event)
     claim: str = ""
     status: str = "queued"
@@ -57,6 +58,9 @@ class PCBridgeHub:
         self._llm_models = []
         self._llm_vision_models = []
         self._bridge_vision_ready = False
+        self._memory_plan_models = []
+        self._history_window_models = []
+        self._history_weights = {}
         self._tts_voices = []
         self._asr_models = []
         self._jobs = {}   # id -> _BridgeJob
@@ -74,16 +78,24 @@ class PCBridgeHub:
                 "llm_models": list(self._llm_models) if online else [],
                 "llm_vision_models": list(self._llm_vision_models) if online else [],
                 "bridge_vision_ready": self._bridge_vision_ready if online else False,
+                "memory_plan_ready": bool(self._memory_plan_models) and online,
+                "history_window_models": list(self._history_window_models) if online else [],
+                "memory_plan_models": list(self._memory_plan_models) if online else [],
                 "tts_voices": list(self._tts_voices) if online else [],
                 "asr_models": list(self._asr_models) if online else [],
             }
+
+    def history_window_ticket(self, model):
+        with self._lock:
+            digest=self._history_weights.get(model)
+            return (self._instance,digest) if self._online_locked(self._clock()) and digest else None
 
     def exchange(self, packet):
         """Process one poll/heartbeat/result packet from the authenticated PC worker."""
         required_keys = {"version", "instance", "seq", "node_name",
                          "llm_models", "tts_voices", "asr_models",
                          "active", "finish", "pull"}
-        allowed_keys = required_keys | {"llm_vision_models"}
+        allowed_keys = required_keys | {"llm_vision_models", "memory_plan_models", "history_window_models", "history_window_weights"}
         if (type(packet) is not dict
                 or not required_keys.issubset(packet)
                 or not set(packet).issubset(allowed_keys)
@@ -96,6 +108,21 @@ class PCBridgeHub:
             vals = packet[key]
             if type(vals) is not list or len(vals) > 32 or any(type(x) is not str or not 1 <= len(x) <= 128 for x in vals):
                 raise ValueError("invalid_bridge_catalog")
+        memory_models = packet.get("memory_plan_models", [])
+        if type(memory_models) is not list or len(memory_models) > 16:
+            raise ValueError("invalid_bridge_catalog")
+        if memory_models:
+            from .web_memory_plan import local_model
+            if any(not local_model(m) or m not in packet["llm_models"] for m in memory_models):
+                raise ValueError("invalid_bridge_catalog")
+        history_models = packet.get("history_window_models", [])
+        if (type(history_models) is not list or len(history_models)>16
+                or any(type(m) is not str or m not in memory_models for m in history_models)):
+            raise ValueError("invalid_bridge_catalog")
+        weights=packet.get("history_window_weights",{})
+        if (type(weights) is not dict or any(m not in history_models or type(d) is not str
+                or not re.fullmatch("[0-9a-f]{64}",d) for m,d in weights.items())):
+            raise ValueError("invalid_bridge_catalog")
         vis_raw = packet.get("llm_vision_models", [])
         if type(vis_raw) is not list or len(vis_raw) > 32 or any(type(x) is not str or not 1 <= len(x) <= 128 for x in vis_raw):
             raise ValueError("invalid_bridge_catalog")
@@ -111,6 +138,9 @@ class PCBridgeHub:
             self._node_name = node_name
             self._llm_models = list(dict.fromkeys(packet["llm_models"]))
             self._bridge_vision_ready = "llm_vision_models" in packet
+            self._memory_plan_models = list(dict.fromkeys(memory_models))
+            self._history_weights = dict(weights)
+            self._history_window_models = list(weights)
             self._llm_vision_models = list(dict.fromkeys(m for m in vis_raw if m in self._llm_models))
             self._tts_voices = list(dict.fromkeys(packet["tts_voices"]))
             self._asr_models = list(dict.fromkeys(packet["asr_models"]))
@@ -126,7 +156,13 @@ class PCBridgeHub:
             if type(active) is dict and set(active) == {"id", "claim"}:
                 job = self._jobs.get(active["id"])
                 if job is not None and job.claim == active["claim"]:
-                    if type(finish) is dict:
+                    if job.kind=="local_history_llm" and (job.cancel.is_set()
+                            or self._instance!=job.required_instance
+                            or self._history_weights.get(job.payload["model"])!=job.payload["expected_weight"]):
+                        job.status,job.error="failed","cancelled" if job.cancel.is_set() else "pc_model_offline"
+                        self._jobs.pop(job.id,None)
+                        job.done.set()
+                    elif type(finish) is dict:
                         if "error" in finish and isinstance(finish["error"], str):
                             job.error = finish["error"][:64]
                             job.status = "failed"
@@ -152,6 +188,18 @@ class PCBridgeHub:
                         self._jobs.pop(jid, None)
                         continue
                     if job.status == "queued":
+                        if job.kind == "local_history_llm" and (
+                                job.required_instance != self._instance or
+                                self._history_weights.get(job.payload["model"]) != job.payload["expected_weight"]):
+                            job.status, job.error = "failed", "pc_model_offline"
+                            job.done.set()
+                            self._jobs.pop(jid, None)
+                            continue
+                        if job.kind == "memory_plan" and job.payload["model"] not in self._memory_plan_models:
+                            job.status, job.error = "failed", "memory_plan_unavailable"
+                            job.done.set()
+                            self._jobs.pop(jid, None)
+                            continue
                         job.claim = uuid4().hex
                         job.status = "running"
                         next_job = {
@@ -162,12 +210,19 @@ class PCBridgeHub:
                         }
                         break
 
-            return {"keep": keep, "finished": finished, "job": next_job}
+            return {"keep": keep, "finished": finished, "job": next_job,
+                    "accept_memory_plan_catalog": True, "accept_local_window_catalog": True, "accept_local_window_weights": True}
 
-    def _dispatch(self, kind, payload, cancel_event, timeout):
+    def _dispatch(self, kind, payload, cancel_event, timeout, *, history_ticket=None):
         with self._lock:
             if not self._online_locked(self._clock()):
                 raise ValueError("pc_offline")
+            if kind == "local_history_llm" and (not history_ticket or not self._history_weights.get(payload["model"])
+                    or history_ticket != (self._instance,self._history_weights[payload["model"]])
+                    or payload["expected_weight"] != history_ticket[1]):
+                raise ValueError("pc_model_offline")
+            if kind == "memory_plan" and payload.get("model") not in self._memory_plan_models:
+                raise ValueError("memory_plan_unavailable")
             if kind == "llm" and payload.get("model") not in self._llm_models:
                 raise ValueError("pc_model_offline")
             if kind == "tts" and payload.get("voice") not in self._tts_voices:
@@ -177,6 +232,8 @@ class PCBridgeHub:
             if len(self._jobs) >= 16:
                 raise ValueError("pc_queue_full")
             job = _BridgeJob(id=uuid4().hex, kind=kind, payload=payload, cancel=cancel_event)
+            if kind == "local_history_llm":
+                job.required_instance = self._instance
             self._jobs[job.id] = job
         deadline = self._clock() + timeout
         try:
@@ -194,6 +251,29 @@ class PCBridgeHub:
         finally:
             with self._lock:
                 self._jobs.pop(job.id, None)
+
+    def run_llm_local_history(self, model, messages, cancel_event, *, qq_options=None, history_ticket=None):
+        """Only a worker explicitly advertising the new draw/execute gate may receive this text."""
+        from .qq_intent import normalize_options, parse_action
+        if cancel_event.is_set():raise ValueError("cancelled")
+        options=normalize_options(qq_options)
+        if not history_ticket or len(history_ticket)!=2:raise ValueError("pc_model_offline")
+        payload={"model":model,"messages":list(messages),"expected_weight":history_ticket[1]}
+        if options is not None:payload["qq_options"]=options
+        res=self._dispatch("local_history_llm",payload,cancel_event,90.0,history_ticket=history_ticket)
+        if cancel_event.is_set():raise ValueError("cancelled")
+        base=self._decode_llm(res,True)
+        return (*base,parse_action(res.get("qq"),options)) if qq_options is not None else base
+
+    def run_memory_plan(self, model, prompt, cancel_event, *, timeout=25.0):
+        from . import web_memory_plan as plan
+        if cancel_event.is_set() or not plan.local_model(model) or not plan.valid_prompt(prompt):
+            return plan.empty()
+        try:
+            result = self._dispatch("memory_plan", {"model":model,"prompt":prompt}, cancel_event, timeout)
+            return plan.empty() if cancel_event.is_set() else plan.parse_plan(result, prompt)
+        except (ValueError, OSError, TimeoutError):
+            return plan.empty()
 
     def run_llm_motion(self, model, messages, cancel_event, *, image_b64=None):
         return self.run_llm(model, messages, cancel_event, image_b64=image_b64, include_motion=True)
@@ -287,6 +367,8 @@ class LocalPCExecutor:
         self._tts_cache = {}
         self._asr_cache = {}
         self._vision_caps = {}
+        self._weight_candidates = {}
+        self._weight_proofs = {}
         self._cat_cache = None
         self._cat_ts = 0.0
         self._cat_ttl = float(catalog_ttl)
@@ -327,6 +409,11 @@ class LocalPCExecutor:
         supported = None
         doc = self._ollama_post("/api/show", {"name": model})
         if isinstance(doc, dict):
+            info = doc.get("model_info")
+            if (model in self._weight_candidates and type(info) is dict
+                    and isinstance(info.get("general.architecture"), str) and info["general.architecture"]
+                    and not any(doc.get(k) for k in ("remote_model","remote_host","remote"))):
+                self._weight_proofs[model] = self._weight_candidates[model]
             caps = doc.get("capabilities")
             if isinstance(caps, list):
                 supported = any(str(c).lower() == "vision" for c in caps)
@@ -342,6 +429,33 @@ class LocalPCExecutor:
         tags = self._ollama_get("/api/tags")
         ps = self._ollama_get("/api/ps")
         names = []
+        # Existing discovery already reads tags, ps and show. The optional planning
+        # feature only advertises verified, locally stored GGUF weights, not remote aliases.
+        candidates = {}
+        remote = set()
+        rows = (tags or {}).get("models") if isinstance(tags,dict) else None
+        for rec in rows if type(rows) is list else ():
+            if type(rec) is not dict:
+                continue
+            name, digest, details = rec.get("name"), rec.get("digest"), rec.get("details")
+            if type(name) is not str:
+                continue
+            if any(rec.get(k) for k in ("remote_model","remote_host","remote")):
+                remote.add(name)
+            if (type(digest) is str and re.fullmatch("[0-9a-f]{64}",digest) and type(details) is dict
+                    and details.get("format") == "gguf" and type(rec.get("size")) is int and rec["size"] > 1024*1024):
+                candidates[name] = digest
+        for rec in (ps.get("models") or ()) if isinstance(ps,dict) else ():
+            if type(rec) is dict and type(rec.get("name")) is str and any(
+                    rec.get(k) for k in ("remote_model","remote_host","remote")):
+                remote.add(rec["name"])
+        for name in remote:
+            candidates.pop(name,None)
+        for name in set(candidates) | set(self._weight_candidates):
+            if candidates.get(name) != self._weight_candidates.get(name):
+                self._weight_proofs.pop(name,None)
+                self._vision_caps.pop(name,None)
+        self._weight_candidates = candidates
         for doc in (ps, tags):
             if isinstance(doc, dict) and isinstance(doc.get("models"), list):
                 for row in doc["models"]:
@@ -377,12 +491,18 @@ class LocalPCExecutor:
                 "node_name": node_name,
                 "llm_models": list(self._cat_cache["llm_models"]),
                 "llm_vision_models": list(self._cat_cache["llm_vision_models"]),
+                "memory_plan_models": list(self._cat_cache["memory_plan_models"]),
+                "memory_plan_ready": bool(self._cat_cache["memory_plan_models"]),
+                "history_window_models": list(self._cat_cache["memory_plan_models"]),
                 "tts_voices": list(self._cat_cache["tts_voices"]),
                 "asr_models": list(self._cat_cache["asr_models"]),
             }
         llms = self.discover_llm()
         vision_llms = [m for m in llms if self._check_ollama_vision(m)]
+        from .web_memory_plan import local_model
         data = {
+            "memory_plan_models": [m for m in llms if local_model(m) and self._weight_proofs.get(m)
+                                   and self._weight_proofs[m] == self._weight_candidates.get(m)],
             "llm_models": llms,
             "llm_vision_models": vision_llms,
             "tts_voices": self.discover_tts(),
@@ -395,12 +515,60 @@ class LocalPCExecutor:
             "node_name": node_name,
             "llm_models": list(data["llm_models"]),
             "llm_vision_models": list(data["llm_vision_models"]),
+            "memory_plan_models": list(data["memory_plan_models"]),
+            "memory_plan_ready": bool(data["memory_plan_models"]),
+            "history_window_models": list(data["memory_plan_models"]),
             "tts_voices": list(data["tts_voices"]),
             "asr_models": list(data["asr_models"]),
         }
 
     def run_llm_motion(self, model, messages, cancel_event, *, image_b64=None):
         return self.run_llm(model, messages, cancel_event, image_b64=image_b64, include_motion=True)
+
+    def history_window_ticket(self, model):
+        # The reference is frozen before constructing the wider history; never include message content.
+        if self._cat_cache is None or self._clock()-self._cat_ts>=self._cat_ttl:return None
+        digest=self._weight_proofs.get(model)
+        if digest and digest==self._weight_candidates.get(model) and model in (self._cat_cache or {}).get("memory_plan_models",()):
+            return ("local",digest)
+        return None
+
+    def run_memory_plan(self, model, prompt, cancel_event, *, timeout=25.0):
+        """One independent loopback Ollama chat. Never discover/load/pull or fall back here."""
+        from . import web_memory_plan as plan
+        cache = self._cat_cache or {}
+        if (cancel_event.is_set() or not plan.valid_prompt(prompt) or not plan.local_model(model)
+                or model not in cache.get("memory_plan_models", ())
+                or self._clock() - self._cat_ts >= self._cat_ttl):
+            return plan.empty()
+        body = json.dumps({"model":model, "stream":False, "think":False, "format":"json",
+            "messages":[{"role":"system","content":plan.SYSTEM},{"role":"user","content":prompt}],
+            "options":{"num_predict":200}}, ensure_ascii=False).encode("utf8")
+        conn = HTTPConnection("127.0.0.1", self.ollama_port, timeout=timeout)
+        try:
+            if cancel_event.is_set():
+                return plan.empty()
+            conn.request("POST","/api/chat",body=body,headers={"Content-Type":"application/json","Connection":"close"})
+            resp = conn.getresponse()
+            if resp.status != 200 or cancel_event.is_set():
+                return plan.empty()
+            raw = resp.read(16385)
+            if len(raw)>16384 or cancel_event.is_set():
+                return plan.empty()
+            doc = plan.strict_json(raw.decode("utf8"))
+            if (type(doc) is not dict or doc.get("model") != model or doc.get("done") is not True
+                    or doc.get("done_reason","stop") != "stop" or doc.get("error")):
+                return plan.empty()
+            msg = doc.get("message")
+            if (type(msg) is not dict or msg.get("role") != "assistant" or msg.get("tool_calls")
+                    or type(msg.get("content")) is not str or len(msg["content"])>4096):
+                return plan.empty()
+            out = plan.parse_plan(plan.strict_json(msg["content"]),prompt)
+            return plan.empty() if cancel_event.is_set() else out
+        except (OSError, ValueError, RecursionError, HTTPException):
+            return plan.empty()
+        finally:
+            conn.close()
 
     def run_llm(self, model, messages, cancel_event, *, image_b64=None, include_motion=False):
         return self._request_llm(model, messages, cancel_event, image_b64, include_motion)
@@ -412,7 +580,24 @@ class LocalPCExecutor:
         opts = normalize_options(qq_options) or {"allow_voice": False, "sticker_ids": []}
         return self._request_llm(model, messages, cancel_event, image_b64, True, opts)
 
-    def _request_llm(self, model, messages, cancel_event, image_b64, include_motion, qq_options=None):
+    def run_llm_local_history(self, model, messages, cancel_event, *, qq_options=None, history_ticket=None):
+        from .web_memory_window import local_weight_identity
+        # Metadata only; never pull weights or infer from conversation data in the preflight.
+        if (cancel_event.is_set() or model not in (self._cat_cache or {}).get("memory_plan_models",())
+                or self._clock()-self._cat_ts>=self._cat_ttl or not self._weight_proofs.get(model)
+                or self._weight_proofs[model]!=self._weight_candidates.get(model)
+                or history_ticket != ("local",self._weight_proofs[model])):
+            raise ValueError("pc_model_offline")
+        actual=local_weight_identity(model,self._ollama_get("/api/tags"),self._ollama_get("/api/ps"),
+                                     self._ollama_post("/api/show",{"model":model,"verbose":False}))
+        if actual!=history_ticket[1] or cancel_event.is_set():
+            raise ValueError("pc_model_offline")
+        from .web_memory_window import CONTEXT_LIMIT
+        from .qq_intent import normalize_options
+        opts=None if qq_options is None else normalize_options(qq_options) or {"allow_voice":False,"sticker_ids":[]}
+        return self._request_llm(model,messages,cancel_event,None,True,opts,context_limit=CONTEXT_LIMIT)
+
+    def _request_llm(self, model, messages, cancel_event, image_b64, include_motion, qq_options=None, *, context_limit=None):
         from . import web_daily_live as live
         conn = HTTPConnection("127.0.0.1", self.ollama_port, timeout=75.0)
         try:
@@ -428,8 +613,9 @@ class LocalPCExecutor:
                 "think": False,
                 "format": "json",
                 "messages": msg_list,
-                "options": {"num_predict": 320},
+                "options": {"num_predict":320,**({"num_ctx":context_limit} if context_limit else {})},
             }, ensure_ascii=False).encode("utf-8")
+            if cancel_event.is_set():raise ValueError("cancelled")
             conn.request("POST", "/api/chat", body=body, headers={"Content-Type": "application/json", "Connection": "close"})
             resp = conn.getresponse()
             if resp.status != 200 or cancel_event.is_set():
@@ -528,6 +714,19 @@ class LocalPCExecutor:
     def execute_job(self, job, cancel_event):
         kind = job["kind"]
         payload = job["payload"]
+        if kind == "local_history_llm":
+            if type(payload) is not dict or set(payload) not in ({"model","messages","expected_weight"},{"model","messages","expected_weight","qq_options"}):
+                raise ValueError("invalid_history_job")
+            result=self.run_llm_local_history(payload["model"],payload["messages"],cancel_event,
+                                              qq_options=payload.get("qq_options"),history_ticket=("local",payload["expected_weight"]))
+            answer,face,motion=result[:3]
+            ja,zh=answer.split("｜",1) if "｜" in answer else (answer,answer)
+            return {"ja":ja,"zh":zh,"face":face,"motion":motion,**({"qq":result[3]} if len(result)==4 else {})}
+        if kind == "memory_plan":
+            from .web_memory_plan import empty
+            if type(payload) is not dict or set(payload) != {"model","prompt"}:
+                return empty()
+            return self.run_memory_plan(payload["model"], payload["prompt"], cancel_event)
         if kind == "llm":
             args = payload["model"], payload["messages"], cancel_event
             if "qq_options" in payload:
@@ -830,6 +1029,8 @@ def main(argv=None):
     executor = LocalPCExecutor(ollama_port=args.ollama_port)
     instance = uuid4().hex
     seq = 0
+    send_window_catalog = False
+    send_plan_catalog = False  # negotiate additively; an old hub rejects unknown packet keys
     lock = Lock()
     active_job = {"ref": None, "cancel": None, "finish": None, "thread": None}
 
@@ -872,8 +1073,16 @@ def main(argv=None):
                 "finish": fin,
                 "pull": ref is None,
             }
+            if send_plan_catalog:
+                packet["memory_plan_models"] = cat.get("memory_plan_models",[])
+                if send_window_catalog:
+                    packet["history_window_models"] = cat.get("history_window_models",[])
+                    packet["history_window_weights"] = {m:executor._weight_proofs[m] for m in
+                        packet["history_window_models"] if m in executor._weight_proofs}
             try:
                 reply = _post_exchange(server, token, packet, ca_file=ca_file)
+                send_plan_catalog = reply.get("accept_memory_plan_catalog") is True
+                send_window_catalog = reply.get("accept_local_window_weights") is True
                 with lock:
                     if reply.get("finished") and active_job["finish"] is not None:
                         active_job["ref"] = None
@@ -891,6 +1100,7 @@ def main(argv=None):
                         active_job["thread"] = t
                         t.start()
             except Exception as exc:
+                send_plan_catalog = send_window_catalog = False
                 print(f"bridge_poll_warn: {exc}", file=sys.stderr, flush=True)
                 time.sleep(1.5)
                 continue

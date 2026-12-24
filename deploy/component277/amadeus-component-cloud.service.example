@@ -1,0 +1,23 @@
+# EXAMPLE ONLY. Do not install/enable/start this unit.
+# The current executable intentionally rejects formal-start before credential/state access.
+[Unit]
+Description=Amadeus s5 operator candidate (activation blocked)
+After=network.target
+
+[Service]
+Type=exec
+User=amadeus
+Group=amadeus
+WorkingDirectory=/opt/amadeus-s5/reviewed-release
+ExecStart=/usr/bin/python3 -B -X utf8 -m amadeus.web_component_operator_host formal-start --config /etc/amadeus-s5/operator.json
+Restart=no
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+# Actual validated writable paths, credentials, dual witness and lifecycle
+# must be separately approved and verified before a production unit exists.

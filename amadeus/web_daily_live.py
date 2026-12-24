@@ -862,12 +862,16 @@ class _LiveText(DashScopeTextBackend):
                 not callable(server_default_guard) or pc_only or qq_job is not None or image_bytes is not None)):
             raise ValueError("cloud_route_mismatch")
         image_b64 = self._image_b64(image_bytes)
-        ctx = self._context_provider(prompt) if callable(self._context_provider) else None
-        if qq_force_server_default and ctx is not None and ctx.private:
-            raise ValueError("cloud_not_authorized")
         settings_store = getattr(self, "_settings_store", None)
         cfg = settings_store.get()["llm"] if settings_store is not None and not qq_force_server_default else {}
         prov = cfg.get("provider", "server_default")
+        # Bind the same actual route used for dispatch. Old/custom/cloud/vision transports
+        # retain the pre-existing history policy and cannot receive the expanded local window.
+        ticket=self._history_ticket(prov,cfg,image_b64)
+        with self._history_scope(cfg,ticket) as history_scope:
+            ctx = self._context_provider(prompt) if callable(self._context_provider) else None
+        if qq_force_server_default and ctx is not None and ctx.private:
+            raise ValueError("cloud_not_authorized")
         qq_action = None
         # Only the adapter's local ordinary job can carry this ephemeral sidecar.
         if qq_job is not None and (
@@ -884,6 +888,18 @@ class _LiveText(DashScopeTextBackend):
             # validate and debit immediately before their one fixed-endpoint POST.
             if not qq_force_server_default:
                 server_default_guard(self._model, self._host, self._path)
+        if prov == "pc_local" and job is not None and image_bytes is None and ctx is not None and not ctx.private:
+            prepare=getattr(self,"_admin_memory_prepare",None)
+            if callable(prepare):ctx=prepare(ctx,prompt,job,cancel_event)
+            if cancel_event.is_set():raise ValueError("cancelled")
+        if history_scope:
+            if self._history_ticket(prov,cfg,image_b64)!=ticket:raise ValueError("pc_model_offline")
+            if qq_job is not None:
+                from .qq_intent import extend_prompt
+                suffix = [{"role":"system","content":""}]
+                extend_prompt(suffix,qq_job.options())
+                history_scope = (history_scope[0],suffix[0]["content"])
+            ctx = live_ctx.fit_local_history(ctx,prompt,history_scope)
         if prov != "server_default":
             if ctx is not None:
                 messages = self._build_messages(ctx, prompt, image_b64=image_b64, for_ollama=(prov == "pc_local"))
@@ -893,8 +909,19 @@ class _LiveText(DashScopeTextBackend):
                 messages = [{"role":"system", "content":_VISION_SYSTEM_NOTE}, {"role":"user", "content":prompt}]
             else:
                 messages = [{"role":"user", "content":prompt}]
+            if ctx is not None and ctx.memory_plan_augmented:
+                verify=getattr(self,"_admin_memory_verify",None)
+                if not callable(verify) or verify(ctx,prompt,job,cancel_event) is not True:
+                    raise ValueError("memory_plan_stale")
             run_qq = getattr(self._pc_executor(), "run_llm_qq", None) if qq_job is not None else None
-            if callable(run_qq):
+            if history_scope and getattr(ctx,"history_token_mode","legacy") != "legacy":
+                # A different job kind binds both the actual dequeuing PC instance and its
+                # verified model capability. Old bridges cannot receive widened history.
+                res = self._pc_executor().run_llm_local_history(cfg["model"],messages,cancel_event,
+                                         qq_options=qq_job.options() if qq_job is not None else None,history_ticket=ticket)
+                answer,face,motion=res[:3]
+                if qq_job is not None:qq_action=res[3]
+            elif callable(run_qq):
                 # Select before dispatch; a failed method must not trigger a second generation.
                 answer, face, motion, qq_action = run_qq(cfg.get("model", ""), messages, cancel_event,
                                                          qq_options=qq_job.options())
@@ -926,6 +953,19 @@ class _LiveText(DashScopeTextBackend):
             qq_job.attach(job, answer, qq_action)
         return answer
 
+    def _history_ticket(self, prov, cfg, image_b64):
+        if prov!="pc_local" or image_b64:return None
+        try:
+            backend=self._pc_executor()
+            fn=getattr(backend,"history_window_ticket",None)
+            return fn(cfg.get("model","")) if callable(fn) and callable(getattr(backend,"run_llm_local_history",None)) else None
+        except Exception:
+            return None
+
+    def _history_scope(self, cfg, ticket):
+        from .web_memory_window import local_scope
+        return local_scope(cfg.get("model","") if ticket else "",backend=self._pc_executor() if ticket else None)
+
     def _pc_executor(self):
         local = getattr(self, "_local_pc_executor", None)
         return local if local is not None else getattr(self, "_pc_bridge", None)
@@ -954,10 +994,16 @@ class _LiveText(DashScopeTextBackend):
         if cancel_event.is_set():
             raise ValueError("cancelled")
         image_b64 = self._image_b64(image_bytes)
-        ctx = live_ctx.build_private_context(ephemeral_turns, prompt, persona_version=self._persona)
+        snapshot=getattr(self,"_admin_persona_snapshot",None)
+        profile=snapshot() if callable(snapshot) else None
         settings_store = getattr(self, "_settings_store", None)
         cfg = settings_store.get()["llm"] if settings_store is not None else {}
         prov = cfg.get("provider", "server_default")
+        ctx = live_ctx.build_private_context(ephemeral_turns, prompt, persona_version=profile["personaId"] if profile is not None else self._persona)
+        if profile is not None:
+            from dataclasses import replace
+            from .web_admin_persona import apply_instructions
+            ctx=replace(ctx,system_prompt=apply_instructions(ctx.system_prompt,profile["instructions"]))
         if prov != "server_default":
             msgs = self._build_messages(ctx, prompt, image_b64=image_b64, for_ollama=(prov == "pc_local"))
             answer, face, motion = self._dispatch_override(prov, cfg, msgs, cancel_event, image_b64=image_b64)

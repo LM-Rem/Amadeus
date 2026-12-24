@@ -1,0 +1,38 @@
+{
+  "format": "amadeus-deploy-review-305-v1",
+  "layout": {
+    "format": "amadeus-deploy-layout-305-v1",
+    "node": "cloud",
+    "new_home": "/var/lib/amadeus-s5-305",
+    "pc_user_home": null,
+    "legacy_units": [
+      "amadeus-daily79.service",
+      "amadeus-daily79-init.service",
+      "amadeus-ip-edge.service"
+    ],
+    "pair": null,
+    "epoch": null,
+    "freeze_decision": null
+  },
+  "cold_approval": null,
+  "release": {
+    "slot": null,
+    "archive": null,
+    "sha256": null,
+    "bootstrap_sha256": null
+  },
+  "identity": {
+    "root_public": null,
+    "root_pin": null,
+    "device_identity": null,
+    "openssl": null,
+    "openssl_sha256": null
+  },
+  "tls": null,
+  "review": {
+    "retirement_sha256": null,
+    "classification_sha256": null,
+    "selection_sha256": null
+  },
+  "pc_model": null
+}

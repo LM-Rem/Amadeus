@@ -7,7 +7,7 @@ Private sessions never read from or write to SQLite and are wiped on toggle-off,
 from collections import OrderedDict
 from contextlib import closing
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -17,7 +17,7 @@ import time
 import unicodedata
 from uuid import NAMESPACE_URL, uuid5
 
-from . import persona, web_voice
+from . import persona, web_voice, web_memory_window as window
 from .web_private_pair import PrivatePair
 from .web_store import _text, _uuid
 
@@ -254,7 +254,7 @@ def _chat_rows(db, limit, *, anchor=None, source=None):
                       "e.counter DESC,e.node DESC,e.op_id DESC LIMIT ?", (*args, limit))
 
 
-def _read_recent_turns(db, max_turns, max_history_chars=None):
+def _read_recent_turns(db, max_turns, max_history_chars=None, *, complete=False):
     """Bounded prompt history remains recent only; do not feed explicit historical searches to a model."""
     collected, used, latest = [], 0, {}
     if max_turns <= 0:
@@ -263,8 +263,9 @@ def _read_recent_turns(db, max_turns, max_history_chars=None):
         turn = _live_turn(db, row, latest)
         if turn is None:
             continue
-        for k in ("assistant_ja", "assistant_zh"):
-            turn[k] = _excerpt(turn[k], 260)
+        if not complete:
+            for k in ("assistant_ja", "assistant_zh"):
+                turn[k] = _excerpt(turn[k], 260)
         cost = len(turn["user_text"]) + len(turn["assistant_zh"])
         if max_history_chars is not None and collected and used + cost > max_history_chars:
             break
@@ -334,6 +335,10 @@ class LiveContext:
     private: bool
     input_versions: tuple = ()    # Internal input dependencies, never a claim that the model cited them.
     input_turns: tuple = ()       # Ordinary turn IDs actually serialized, not model attribution.
+    persona_revision: int | None = None
+    memory_plan_augmented: bool = False
+    history_tokens: int = 0               # history only; excludes system/user/reserve
+    history_token_mode: str = "legacy"   # no usage/billing claims
 
 
 def _compose_persona_header(persona_version, prompt, *, has_context, now_fn=None):
@@ -355,7 +360,7 @@ def _compose_persona_header(persona_version, prompt, *, has_context, now_fn=None
 
 
 def build_live_context(pair, prompt, *, persona_version=DEFAULT_PERSONA, enabled=True,
-                       max_turns=6, max_history_chars=2400, max_agenda=12, now_fn=None):
+                       max_turns=None, max_history_chars=2400, max_agenda=12, now_fn=None):
     """Build bounded persona + optional verified memory/agenda context for one ordinary reply."""
     prompt_str = str(prompt or "").strip()
     if not enabled:
@@ -374,9 +379,14 @@ def build_live_context(pair, prompt, *, persona_version=DEFAULT_PERSONA, enabled
             private=False,
         )
 
+    scope = window.current()
+    cap = (window.MAX_TURNS if scope else 6) if max_turns is None else max_turns
+    if type(cap) is not int or cap < 0:
+        raise ValueError("invalid_history_limit")
+    cap = min(cap, window.MAX_TURNS if scope else 6)
     def _reader(db, meta):
         agendas = _read_active_agendas(db, min(max_agenda, 8), focus=prompt_str)
-        turns = _read_recent_turns(db, max_turns, max_history_chars=max_history_chars)
+        turns = _read_recent_turns(db, cap, None if scope else max_history_chars, complete=bool(scope))
         # AMF1 permits eight dependencies. Never include a turn if its inherited references
         # cannot all be represented. Prefer recent history within the remaining allowance.
         versions = {a["id"]: (a["id"], a["origin"], a["op_id"]) for a in agendas}
@@ -411,8 +421,19 @@ def build_live_context(pair, prompt, *, persona_version=DEFAULT_PERSONA, enabled
         lines.append("当前有效日程：暂无。")
     lines.append(_JSON_SPEC)
 
-    history = []
-    for t in turns:
+    history_tokens, token_mode = 0, "legacy"
+    if scope:
+        budget, extra = scope
+        history, history_tokens = window.select(
+            ((t["user_text"], t["assistant_ja"], t["assistant_zh"]) for t in reversed(turns)),
+            system="\n".join(lines), prompt=prompt_str, budget=budget, extra_system=extra)
+        turns = turns[-(len(history)//2):] if history else []
+        used = {a["id"] for a in agendas} | {v[0] for t in turns for v in t["input_versions"]}
+        versions = tuple(v for v in versions if v[0] in used)
+        token_mode = budget.mode
+    else:
+        history = []
+    for t in (() if scope else turns):
         history.append({"role": "user", "content": _excerpt(t["user_text"], 360)})
         if t.get("assistant_ja"):
             assistant_msg = json.dumps(
@@ -443,6 +464,7 @@ def build_live_context(pair, prompt, *, persona_version=DEFAULT_PERSONA, enabled
         revision=revision,
         context_mode="memory",
         private=False, input_versions=versions, input_turns=tuple(t["op_id"] for t in turns),
+        history_tokens=history_tokens, history_token_mode=token_mode,
     )
 
 
@@ -455,8 +477,20 @@ def build_private_context(ephemeral_turns, prompt, *, persona_version=DEFAULT_PE
     )
     lines.append(_PRIVATE_GUARD)
     lines.append(_JSON_SPEC)
-    history = []
-    for user_text, assistant_text in bounded:
+    scope = window.current()
+    history_tokens, token_mode = 0, "legacy"
+    if scope:
+        budget, extra = scope
+        items = []
+        for user, reply in reversed(bounded):
+            ja, zh = _split_bilingual_for_history(reply, max_chars=3000)
+            if user and zh:items.append((user,ja,zh))
+        history, history_tokens = window.select(items,system="\n".join(lines),prompt=prompt_str,
+                                                budget=budget,extra_system=extra)
+        token_mode = budget.mode
+    else:
+        history = []
+    for user_text, assistant_text in (() if scope else bounded):
         u = _excerpt(user_text, 360)
         ja_h, zh_h = _split_bilingual_for_history(assistant_text, max_chars=360)
         if not zh_h:
@@ -477,8 +511,27 @@ def build_private_context(ephemeral_turns, prompt, *, persona_version=DEFAULT_PE
         sources=(),
         revision=None,
         context_mode="private",
-        private=True,
+        private=True, history_tokens=history_tokens, history_token_mode=token_mode,
     )
+
+
+def fit_local_history(ctx, prompt, scope):
+    """Recheck the final serialized local prompt (owner persona and verified RAG may have grown).
+    If late evidence trims more turns, frozen source refs intentionally stay conservative.
+    """
+    if not scope or ctx is None or getattr(ctx,"history_token_mode","legacy") == "legacy":return ctx
+    budget, extra = scope
+    remaining=budget.headroom(({"role":"system","content":ctx.system_prompt+extra},
+                               {"role":"user","content":prompt}))
+    if remaining<0:
+        raise ValueError("memory_input_over_budget")  # never silently truncate mandatory input
+    saved=ctx.history_messages; start=len(saved); used=0
+    while start>=2:
+        cost=sum(budget.message_cost(m["role"],m["content"]) for m in saved[start-2:start])
+        if used+cost>remaining:break
+        start-=2;used+=cost
+    return replace(ctx,history_messages=saved[start:],history_turns=(len(saved)-start)//2,
+                   input_turns=ctx.input_turns[start//2:],history_tokens=used,history_token_mode=budget.mode)
 
 
 def query_memory_evidence(pair, query="", *, max_agenda=20, max_turns=20, cursor=None, details=True):
@@ -558,6 +611,7 @@ class FrozenInputJobs:
         if not callable(provider):
             raise ValueError("context_provider_required")
         self._provider = provider
+        self._persona_check = None
         self._scope = ContextVar("amadeus_frozen_input", default=None)
         self._lock = Lock()
         self._receipts = OrderedDict()
@@ -576,12 +630,25 @@ class FrozenInputJobs:
                     or ctx.context_mode not in ("memory", "stateless")):
                 raise ValueError("invalid_frozen_context")
             active["versions"] = ctx.input_versions
+            active["persona_revision"] = ctx.persona_revision
         return ctx
+
+    def extend_context(self,previous,updated,guard):
+        """Internal local planner may add only validated exact AMF1 agenda dependencies."""
+        active=self._scope.get()
+        if (active is None or not isinstance(previous,LiveContext) or not isinstance(updated,LiveContext)
+                or previous.private or updated.private or active["versions"]!=previous.input_versions
+                or previous.revision!=updated.revision or previous.persona_revision!=updated.persona_revision
+                or not callable(guard) or not updated.memory_plan_augmented
+                or len(updated.input_versions)>8 or not set(previous.input_versions).issubset(updated.input_versions)):
+            raise ValueError("invalid_frozen_context")
+        active["versions"]=updated.input_versions
+        active["memory_guard"]=guard
 
     def generate(self, job, model, prompt, cancel, runner):
         if cancel.is_set():
             raise ValueError("cancelled")
-        active = {"prompt": prompt.strip(), "versions": None}
+        active = {"prompt": prompt.strip(), "versions": None, "persona_revision": None, "memory_guard": None}
         previous = self._scope.set(active)
         try:
             answer = runner(model, prompt, cancel)
@@ -591,10 +658,15 @@ class FrozenInputJobs:
             raise ValueError("cancelled")
         if active["versions"] is None:
             raise ValueError("missing_frozen_context")
+        rev=active["persona_revision"]
+        if rev is not None and (self._persona_check is None or not self._persona_check(rev)):
+            raise ValueError("persona_revision_conflict")
+        guard=active["memory_guard"]
+        if guard is not None and guard() is not True:raise ValueError("memory_plan_stale")
         receipt = self._fingerprint(model, prompt, answer)
         with self._lock:
             self._prune()
-            self._receipts[job] = (time.monotonic() + 180, receipt, active["versions"])
+            self._receipts[job] = (time.monotonic() + 180, receipt, active["versions"], rev, guard)
             while len(self._receipts) > 256:
                 self._receipts.popitem(last=False)
         return answer
@@ -611,6 +683,9 @@ class FrozenInputJobs:
             saved = self._receipts.pop(job, None)
         if saved is None or self._fingerprint(model, prompt, answer) != saved[1]:
             raise ValueError("missing_frozen_context")
+        if saved[3] is not None and (self._persona_check is None or not self._persona_check(saved[3])):
+            raise ValueError("persona_revision_conflict")
+        if saved[4] is not None and saved[4]() is not True:raise ValueError("memory_plan_stale")
         return saved[2]
 
 

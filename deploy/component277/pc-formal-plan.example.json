@@ -1,0 +1,81 @@
+{
+  "format": "amadeus-s5-operator-launch-v1",
+  "purpose": "formal-plan",
+  "pair": "10000000-0000-4000-8000-000000000001",
+  "epoch": "10000000-0000-4000-8000-000000000002",
+  "node": "pc",
+  "platform": "windows",
+  "fixture_root": null,
+  "witness_mode": "dual-node-mutual",
+  "target": {
+    "state": "C:\\Amadeus-S5-Example\\state",
+    "floor": "C:\\Amadeus-S5-Example\\floor\\native.floor",
+    "witness": "C:\\Amadeus-S5-Example\\peer-witness\\peer.db",
+    "browser_cert": "C:\\Amadeus-S5-Example\\credentials\\browser.pem",
+    "browser_key": "C:\\Amadeus-S5-Example\\credentials\\browser.key",
+    "browser_port": 18453
+  },
+  "sync": {
+    "receipt": "C:\\Amadeus-S5-Example\\receipt\\peer.db",
+    "ca": "C:\\Amadeus-S5-Example\\credentials\\sync-ca.pem",
+    "cert": "C:\\Amadeus-S5-Example\\credentials\\sync.pem",
+    "key": "C:\\Amadeus-S5-Example\\credentials\\sync.key",
+    "local_pin": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "peer_pin": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "port": 18444,
+    "poll_seconds": 5
+  },
+  "legacy": {
+    "directory": "C:\\Amadeus-S5-Example\\old",
+    "business": "C:\\Amadeus-S5-Example\\old\\web-state.sqlite3",
+    "sync": "C:\\Amadeus-S5-Example\\old\\sync.sqlite3",
+    "cold_business": "C:\\Amadeus-S5-Example\\cold\\web-state.sqlite3",
+    "cold_sync": "C:\\Amadeus-S5-Example\\cold\\sync.sqlite3",
+    "freeze": "C:\\Amadeus-S5-Example\\old\\OLD_WRITERS_FENCED_277.json"
+  },
+  "qq": null,
+  "release": {
+    "artifact": "C:\\Amadeus-S5-Example\\reviewed-release.zip",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "selection": {
+    "policy": "all_eligible",
+    "classification_sha256": null,
+    "selection_sha256": null,
+    "manifest": null
+  },
+  "activation": {
+    "record": "C:\\Amadeus-S5-Example\\approval\\record.json",
+    "cold_backup_manifest": "C:\\Amadeus-S5-Example\\approval\\cold_backup_manifest.json",
+    "peer_readiness": "C:\\Amadeus-S5-Example\\approval\\peer_readiness.json",
+    "old_writer_proof": "C:\\Amadeus-S5-Example\\approval\\old_writer_proof.json"
+  },
+  "capabilities": {
+    "llm": {
+      "kind": "pc-local",
+      "model": "gemma4:12b-it-q4_K_M"
+    },
+    "speech": {
+      "kind": "pc-local-voice",
+      "voice": "F1"
+    },
+    "asr": {
+      "kind": "pc-local-sensevoice",
+      "model": "sensevoice-int8"
+    },
+    "vision": {
+      "kind": "pc-local-vision"
+    },
+    "avatar": {
+      "kind": "disabled",
+      "path": null,
+      "sha256": null
+    },
+    "memory": {
+      "planner": true,
+      "summary": true,
+      "semantic": false,
+      "token_meter": true
+    }
+  }
+}

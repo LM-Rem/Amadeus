@@ -1,0 +1,41 @@
+# REVIEW ONLY; do not copy, daemon-reload or start from this example automatically.
+# Install only after the exact #305 maintenance plan, credential and service
+# authorization. The actual unit name must be amadeus-component282.service.
+# Base/internal-only network. QQ features/paid egress/edge require a different
+# explicitly reviewed compatible policy; never remove the restrictions blindly.
+[Unit]
+Description=Amadeus s5 formal internal candidate
+After=network.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=exec
+# Values observed in #291; re-verify original service identity before use.
+User=999
+Group=983
+UMask=0077
+WorkingDirectory=/etc/amadeus-control282
+ExecStart=/usr/bin/python3 -I -S -B /etc/amadeus-control282/component_control_boot282.py run-internal
+# First acceptance must be an explicit startup. If a later approved run enables
+# Restart=on-failure, it still has the ordinary signed cold-peer gate.
+Restart=no
+TimeoutStopSec=60
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+# Existing original retired DBs need rw SQLite connection to hold BEGIN IMMEDIATE,
+# not permission to modify their contents; actual UID/GID and ACL are separately checked.
+ReadWritePaths=/var/lib/amadeus-s5-305/runtime-private
+ReadWritePaths=/var/lib/amadeus-s5-305/retired/cloud-business
+ReadWritePaths=/var/lib/amadeus-s5-305/retired/cloud-qq
+LoadCredentialEncrypted=node-passphrase:/etc/amadeus-control282/credentials/node-passphrase.cred
+LoadCredentialEncrypted=browser-password:/etc/amadeus-control282/credentials/browser-password.cred
+
+[Install]
+WantedBy=multi-user.target
+

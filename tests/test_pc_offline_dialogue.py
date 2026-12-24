@@ -19,7 +19,7 @@ UNLOADED = "synthetic-cold:1"
 
 
 @contextmanager
-def fake():
+def fake(*,weights=False):
     entered, release = Event(), Event()
     class Model(BaseHTTPRequestHandler):
         def log_message(self,*args): pass
@@ -32,12 +32,16 @@ def fake():
             if self.path not in ("/api/ps","/api/tags"): self.send_error(404); return
             rows=[{"name":m,"digest":m+"-digest"} for m in (MODEL,EMBED,REMOTE,UNLOADED)
                   if self.path!="/api/ps" or m!=UNLOADED and self.server.online]
+            if weights:
+                for row in rows:
+                    row.update(digest=getattr(self.server,"digest","a"*64),details={"format":"gguf"},size=2000000)
             self.send_obj({"models":rows})
         def do_POST(self):
             data=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             if self.path=="/api/show":
-                name=data["model"]
+                name=data.get("model",data.get("name"))
                 self.send_obj({"capabilities":["embedding" if name==EMBED else "completion"],
+                               **({"model_info":{"general.architecture":"fixture"}} if weights else {}),
                                **({"remote_model":"cloud_fixture"} if name==REMOTE else {})})
             elif self.path=="/api/chat":
                 self.server.calls.append(data)

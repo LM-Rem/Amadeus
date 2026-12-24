@@ -6,20 +6,33 @@ import time
 
 from . import web, web_compute, web_live_context as context, web_voice
 from .web_store import _text, _uuid
+from .web_memory_window import CONTEXT_LIMIT
 
 
 class LocalDialogueBackend(web_compute.OllamaComputeBackend):
     """Use the existing resident+installed local filter and cancellable, fixed-loopback HTTP."""
-    def reply(self, model, ctx, prompt, cancel):
+    def history_window_ticket(self, model):
+        from .web_memory_window import local_weight_identity
+        if model not in self.allowed:return None
+        try:
+            return local_weight_identity(model,self._call("/api/tags",None),self._call("/api/ps",None),
+                    self._call("/api/show",{"model":model,"verbose":False}),require_resident=True)
+        except (ValueError,OSError):
+            return None
+
+    def reply(self, model, ctx, prompt, cancel, *, history_ticket=None):
         if cancel.is_set():
             raise ValueError("cancelled")
-        if model not in self.models():
+        if getattr(ctx,"history_token_mode","legacy")!="legacy" and history_ticket is None:
+            raise ValueError("model_offline")
+        if ((history_ticket is not None and self.history_window_ticket(model)!=history_ticket)
+                or history_ticket is None and model not in self.models()):
             raise ValueError("model_offline")
         doc = self._call("/api/chat", {
             "model": model, "stream": False, "think": False, "format": "json",
             "messages": [{"role": "system", "content": ctx.system_prompt}, *ctx.history_messages,
                          {"role": "user", "content": prompt}],
-            "options": {"num_predict": 320},
+            "options": {"num_predict":320,**({"num_ctx":CONTEXT_LIMIT} if history_ticket else {})},
         }, cancel=cancel)
         msg = doc.get("message")
         if (cancel.is_set() or doc.get("done") is not True or doc.get("model") != model
@@ -68,6 +81,7 @@ class PCDialogue:
         self.server = server
         self.backend = LocalDialogueBackend(allowed)
         self.rooms = {}
+        self.context_hook = None  # optional per-server admin profile, never enabled by a normal PC launch
         self.slot = Lock()
         self.speech_slot = Lock()
 
@@ -204,15 +218,27 @@ class PCDialogue:
         room.seen.add(op)
         room.touched = time.monotonic()
         history = tuple(room.history)
+        hook = self.context_hook  # bind access policy and persona snapshot to this specific turn
         def work():
             try:
-                ctx = (context.build_private_context(history,prompt) if mode == "private"
-                       else context.build_live_context(pair,prompt))
-                answer, face, motion = self.backend.reply(model,ctx,prompt,turn.cancel)
+                from .web_memory_window import local_scope
+                probe=getattr(self.backend,"history_window_ticket",None)
+                ticket=probe(model) if mode=="ordinary" and callable(probe) else None
+                with local_scope(model if ticket else "",backend=self.backend) as scope:
+                    if hook is not None:
+                        ctx = hook.for_dialogue_turn(mode,history,prompt)
+                    else:
+                        ctx = (context.build_private_context(history,prompt) if mode == "private"
+                               else context.build_live_context(pair,prompt))
+                    ctx = context.fit_local_history(ctx,prompt,scope)
+                answer, face, motion = self.backend.reply(model,ctx,prompt,turn.cancel,
+                                        **({"history_ticket":ticket} if ticket else {}))
                 with self.server.gate:
                     self.server.prune(time.monotonic())
                     if turn.cancel.is_set() or self.rooms.get(owner) is not room or room.active is not turn:
                         return
+                    if self.context_hook is not hook or (hook is not None and not hook.is_current(ctx.persona_revision)):
+                        raise ValueError("stale_persona")
                     if mode == "ordinary":
                         pair.state("_computed_chat_with_sources", (model,{"op_id":op,"text":prompt},
                                                                   answer,ctx.input_versions))
@@ -226,7 +252,7 @@ class PCDialogue:
             except Exception as exc:
                 with self.server.gate:
                     turn.status = "cancelled" if turn.cancel.is_set() else "failed"
-                    turn.code = next((k for k in ("model_offline","stale_input_sources")
+                    turn.code = next((k for k in ("model_offline","stale_input_sources","stale_persona","memory_input_over_budget")
                                       if exc.args == (k,)), "local_generation_failed")
             finally:
                 self.slot.release()

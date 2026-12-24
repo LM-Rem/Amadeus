@@ -4,6 +4,8 @@ Importing this module has no effects. A caller must provide every identity and
 endpoint before a socket is opened. No discovery, redirects, system trust,
 browser cookies, stored credentials, private-LAN binding or plaintext option.
 """
+from contextlib import contextmanager
+from contextvars import ContextVar
 from hashlib import sha256
 from http.client import HTTPSConnection
 from http.server import ThreadingHTTPServer
@@ -22,6 +24,24 @@ _HOST = "127.0.0.1"
 _FILE_LIMIT = 64 * 1024
 _SERVER_TIMEOUT = 4.0
 _MAX_CLIENTS = 8
+
+# Only the installed formal cold-start loop asks to wait for a peer that
+# has not completed its transport handshake. Ordinary callers keep their
+# original error semantics, and all TLS/signature checks stay mandatory.
+_cold_peer_connect_wait = ContextVar("cold_peer_connect_wait", default=False)
+
+
+class ColdPeerUnavailable(ConnectionError):
+    """TCP or TLS handshake ended without an authenticated peer."""
+
+
+@contextmanager
+def cold_peer_connect_wait():
+    token = _cold_peer_connect_wait.set(True)
+    try:
+        yield
+    finally:
+        _cold_peer_connect_wait.reset(token)
 
 
 def _endpoint(host, port, *, ephemeral):
@@ -140,8 +160,17 @@ class _PeerConnection(HTTPSConnection):
         secured = None
         try:
             raw.settimeout(self.timeout)
-            raw.connect((_HOST, self._peer_port))
-            secured = self._context.wrap_socket(raw, server_hostname=_HOST)
+            try:
+                raw.connect((_HOST, self._peer_port))
+                secured = self._context.wrap_socket(raw, server_hostname=_HOST)
+            except (ConnectionRefusedError, ConnectionResetError,
+                    ConnectionAbortedError, TimeoutError, ssl.SSLEOFError) as e:
+                # SSH can accept the forwarded TCP socket before a peer starts
+                # listening. A bare EOF/reset at this boundary conveys no trust.
+                # Certificate errors and all other TLS alerts are NOT here.
+                if _cold_peer_connect_wait.get():
+                    raise ColdPeerUnavailable("cold_peer_transport_unavailable") from e
+                raise
             if ("IP Address", _HOST) not in secured.getpeercert().get("subjectAltName", ()):
                 raise ssl.SSLCertVerificationError("exact_loopback_ip_san_required")
             _check_leaf(secured, self._pin)

@@ -205,6 +205,10 @@ class _Routing:
                 meta = getattr(self.server, "live_meta", None)
                 if meta is not None:
                     meta.promote_job(turn.job, op_id, state["result"])
+                finalize=getattr(self.server,"memory_flow_finalize",None)
+                if callable(finalize):
+                    try:finalize(turn.job,op_id,turn.text)
+                    except Exception:pass
                 turn.finish("done")
             elif status in _TERMINAL:
                 turn.finish(status, state.get("error"))

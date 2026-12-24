@@ -5,7 +5,7 @@ receipt file once, separate from the AMF1 business DB. Receipt rows contain no m
 platform IDs and deliberately survive restart. A crash after admission burns that event rather
 than repeating model invocation, memory writes or a possible outbound delivery.
 """
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import datetime
 from hashlib import sha256
 import json
@@ -323,13 +323,13 @@ class QQConversation:
             answer = jobs.generate(job, model, words, self._stop,
                                    lambda m,p,c: s.live_text.generate(m,p,c,job=job,pc_only=not use_cloud,
                                                                       server_default_guard=guard, **extra))
-            refs = jobs.take(job, model, words, answer)
             ja, zh = context._split_bilingual_for_history(answer, max_chars=2000)
             if not (ja and zh):
                 return self._hold(op, "invalid_reply")
-            with self._admission:
+            with (getattr(s,"gate",None) or nullcontext()), self._admission:
                 if self._stop.is_set() or not _fresh(self._now(), sent):
                     return self._hold(op, "cancelled")
+                refs = jobs.take(job, model, words, answer)
                 snap = s.replica.state("_computed_chat_with_sources",
                                        (model, {"op_id": op, "text": words}, answer, refs))
                 if self._current(snap, op) != answer.strip():
@@ -337,6 +337,10 @@ class QQConversation:
                 s.live_meta.promote_job(job, op, answer)
                 meta = s.live_meta.get_completed(op, answer) or {}
                 self._mark(op, "done")
+                finalize=getattr(s,"memory_flow_finalize",None)
+                if callable(finalize):
+                    try:finalize(job,op,words)
+                    except Exception:pass
                 reply = {"status": "reply", "op_id": op, "ja": ja, "zh": zh,
                          "face": context.parse_face(meta.get("face")), "motion": context.parse_motion(meta.get("motion"))}
                 if media is not None:
@@ -348,6 +352,7 @@ class QQConversation:
             code = str(err) if type(err) is ValueError else ""
             if code not in ("local_route_required", "pc_offline", "stale_input_sources", "cancelled",
                             "cloud_not_authorized", "cloud_route_mismatch", "cloud_quota_exhausted",
-                            "cloud_request_already_spent", "cloud_clock_rollback", "cloud_budget_unavailable"):
+                            "cloud_request_already_spent", "cloud_clock_rollback", "cloud_budget_unavailable",
+                            "memory_plan_stale", "persona_revision_conflict"):
                 code = "held"
             return self._hold(op, code)

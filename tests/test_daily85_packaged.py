@@ -19,13 +19,34 @@ from tools import build_daily_service85 as kit,daily_bundle85 as rt
 from research.clients.web_host_smoke import Client,make_certificate,waiting
 
 
+# Historical released installation, never the evolving checkout. The separate
+# test_daily_provider85.Shape explicitly proves that rebuilding an unreviewed
+# current source is refused and the reviewed bytes are unchanged.
+FROZEN85_SHA="bbc07503d64836d60db04c02d8820ef4e70761a12568493e03c7efc0b6574acc"
+FROZEN85_RUNTIME="db72bdbf85ca9a8c1db5b4453fae8f1b1b95ddc554d0023f1b7e3a7d39a6d4c6"
+FROZEN85=kit.ROOT/"build/daily-service85"/FROZEN85_SHA[:16]/kit.OUT
+
+
+def frozen85(case):
+    if not FROZEN85.is_file():case.skipTest("historical reviewed #85 fixture missing: "+str(FROZEN85.relative_to(kit.ROOT)))
+    raw=kit.base._read(FROZEN85,kit.base.MAX_ZIP)
+    case.assertEqual(kit.base._sha(raw),FROZEN85_SHA,"historical #85 archive changed")
+    with zipfile.ZipFile(io.BytesIO(raw)) as outer:
+        inner=outer.read(rt.BUNDLE)
+        case.assertEqual(kit.base._sha(inner),FROZEN85_RUNTIME,"historical #85 runtime changed")
+        case.assertEqual(outer.read("runtime.sha256"),(FROZEN85_RUNTIME+"  "+rt.BUNDLE+"\n").encode("ascii"))
+        with zipfile.ZipFile(io.BytesIO(inner)) as archive:
+            case.assertEqual(set(archive.namelist()),set(rt.MEMBERS)|{rt.MANIFEST})
+    return raw,FROZEN85_RUNTIME
+
+
 @unittest.skipUnless(sys.platform.startswith("linux") and os.geteuid()!=0 and shutil.which("openssl"),"unprivileged Linux")
 class Shipped(unittest.TestCase):
     def test_installed_entry_and_checkpoint_after_creating_ledger(self):
         home=Path(self.enterContext(TemporaryDirectory()));app=home/"app";creds=home/"creds";state=home/"state"
         for d in (app,creds,state,home/"anchors",home/"backups"):d.mkdir(mode=0o700)
         (app/"releases").mkdir();(app/"maintenance.lock").touch(mode=0o600)
-        raw,sha=kit.package()
+        raw,sha=frozen85(self)
         with zipfile.ZipFile(io.BytesIO(raw)) as z:z.extractall(app)
         floor=home/"anchors/latest.json";floor.write_text('{"format":"amadeus-daily79-initial-floor"}');floor.chmod(0o600)
         pem,key=make_certificate(shutil.which("openssl"),home);password="synthetic-85-packaged-password"

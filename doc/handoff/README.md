@@ -6,6 +6,158 @@
 
 |记录|分支|执行方|范围|
 |---|---|---|---|
+|[前向升级操作规划 #334-ops](2026-12-25-334-release-ops.md)|feat/plan-history|Dot 子代理|进行中：阶段及交换验证|
+|[固定新槽离线计划 #334-prepare](2026-12-25-334-prepare.md)|feat/plan-history|Dot 子代理|进行中：新固定计划摘要|
+|[可信低交互安装准备 #334](2026-12-25-334-install-preparation.md)|feat/plan-history|Dot + 子代理|进行中：离线准备与阶段编排|
+|[严格候选构建 #333-package](2026-12-25-333-package.md)|feat/plan-history|Dot 子代理|已完成：固定基底、精确差异与独立验槽|
+|[可信前向运行宿主 #333-host](2026-12-25-333-release-host.md)|feat/plan-history|Dot 子代理|已完成：双平台2/2及双回执|
+|[固定前向升级选择器 #333-selector](2026-12-25-333-selector.md)|feat/plan-history|Dot 子代理|已完成：双平台实际合成运行|
+|[前向升级离线签发 #333-sign](2026-12-25-333-sign.md)|feat/plan-history|Dot 子代理|已完成：单恢复口令独立签发|
+|[严格双槽配置核验 #333-install](2026-12-25-333-install-review.md)|feat/plan-history|Dot 子代理|已完成：严格差异与哈希校验|
+|[2026-12-25 · 可信原位代码升级入口 #333](2026-12-25-333-trusted-release-upgrade.md)|feat/plan-history|Dot + 子代理|已完成：双平台冻结及真实合成回环|
+|[2026-12-24 · #321冻结基底与离线版本打包 #332-package](2026-12-24-332-package.md)|feat/plan-history|Dot 子代理|已完成：确定性双平台冻结|
+|[2026-12-24 · 已启用双端槽的原位前向升级评估 #332](2026-12-24-332-forward-upgrade-plan.md)|feat/plan-history|Dot 子代理|已完成：核心合成验证，host待集成|
+|[2026-12-24 · 正式冷启动传输竞态修复 #332-transport](2026-12-24-332-transport.md)|feat/plan-history|Dot 子代理|已完成：冷启传输合成21/21|
+|[2026-12-24 · 正式双端签名消息时钟偏差 #332-clock](2026-12-24-332-clock-skew.md)|feat/plan-history|Dot 子代理|已完成：时钟专项及旧互证17/17|
+|[2026-12-24 · 实际互证稳定性修复与前向升级评估 #332](2026-12-24-332-stable-peer-upgrade-assessment.md)|feat/plan-history|Dot + 子代理|已完成：离线修复、前向核心与冻包|
+|[2026-12-24 · 正式双端首次内部启动 #331](2026-12-24-331-real-internal-start.md)|feat/plan-history|Dot|待用户：真实互证通过后时钟漂移退出|
+|[2026-12-24 · 实际内部签发及登记 #330](2026-12-24-330-real-signed-enrollment.md)|feat/plan-history|Dot|已完成：双端签发与日用凭据绑定|
+|[2026-12-24 · 正式双端候选及运行证据 #329](2026-12-24-329-real-candidate-and-evidence.md)|feat/plan-history|Dot|已完成：双端候选及真实身份准备证据|
+|[2026-12-24 · 双端正式固定信任及候选计划 #328](2026-12-24-328-real-trust-and-plan.md)|feat/plan-history|Dot|已完成：实际双端固定信任及计划|
+|[2026-12-24 · 正式旧库退休与候选准备 #327](2026-12-24-327-real-retirement-preparation.md)|feat/plan-history|Dot|已完成：双端正式原件退休及配置审阅|
+|[2026-12-24 · 实际离线选择与转换 #326](2026-12-24-326-real-offline-conversion.md)|feat/plan-history|Dot|已完成：双端真实离线转换与独立重演一致|
+|[2026-12-24 · 实际双端审核副本与来源核验 #325](2026-12-24-325-real-shadow-inspection.md)|feat/plan-history|Dot|已完成：真实双端来源核验一致|
+|[2026-12-24 · 实际双端停写及冷备 #324](2026-12-24-324-real-paired-cold-capture.md)|feat/plan-history|Dot|已完成：双端八库停写封存|
+|[2026-12-24 · 正式安装非停机准备 #323](2026-12-24-323-formal-install-preparation.md)|feat/plan-history|Dot|已完成：双端安装准备、权限和回环|
+|[2026-12-24 · 真实双口令身份与证书准备 #322](2026-12-24-322-real-managed-identity-preparation.md)|feat/plan-history|Dot|已完成：真实双口令身份及通信证书|
+|[2026-12-24 · 双端前向续期 #320](2026-12-24-320-forward-renewal.md)|feat/plan-history|Dot 子代理|已完成：合成核心，实际入口待接|
+|[2026-12-24 · ECS 自动凭据托管 #317](2026-12-24-317-ecs-managed-credentials.md)|feat/plan-history|Dot 子代理|已完成：WSL七项及真实systemd|
+|[2026-12-24 · PC 自动凭据托管 #316](2026-12-24-316-managed-pc-credentials.md)|feat/plan-history|Dot 子代理|已完成：真实DPAPI与互证|
+|[2026-12-24 · 个人双口令离线恢复控制面 #315](2026-12-24-315-personal-recovery.md)|feat/plan-history|Dot 子代理|已完成：双平台4/4|
+|[2026-12-24 · 两口令简化独立验收 #318](2026-12-24-318-two-password-acceptance.md)|feat/plan-history|Dot 子代理|已完成：双端联合专项|
+|[2026-12-24 · 个人版安全操作简化 #319](2026-12-24-319-personal-security-simplification.md)|feat/plan-history|Dot|待用户：#321双平台候选通过|
+|[2026-12-24 · 真实双端TLS证书准备 #314](2026-12-24-314-real-tls-preparation.md)|feat/plan-history|Dot|暂缓：简化个人凭据|
+|[2026-12-24 · 正式成品日用衔接候选 #312](2026-12-24-312-formal-feature-parity-candidate.md)|feat/plan-history|Dot|已完成：293文件双平台冻结及空槽|
+|[2026-12-24 · 公网ASR与手动云确认 #313](2026-12-24-313-formal-edge-optin.md)|feat/plan-history|Dot|已完成：WSL真实边缘10/10|
+|[2026-12-24 · 共用Web独立云文字 #311](2026-12-24-311-shared-web-paid.md)|feat/plan-history|Dot 子代理|已完成：独立手动云文字与WSL15项|
+|[2026-12-24 · 离线TLS证书工具 #304](2026-12-24-304-offline-tls-workflow.md)|feat/plan-history|Dot|已完成：双平台TLS准备专项|
+|[2026-12-24 · 真实部署编排 #305](2026-12-24-305-formal-cutover-runbook.md)|feat/plan-history|Dot|已完成：双平台4/4运维规划|
+|[2026-12-24 · 正式IP HTTPS边缘 #306](2026-12-24-306-formal-ip-edge.md)|feat/plan-history|Dot|已完成：WSL实际反代7/7，Win3+4平台跳过
+|[2026-12-24 · 正式本机长期记忆 #307](2026-12-24-307-formal-memory-runtime.md)|feat/plan-history|Dot|已完成：正式本机长期记忆双平台51/51|
+|[2026-12-24 · 可信双端语义召回 #308](2026-12-24-308-remote-semantic-recall.md)|feat/plan-history|Dot|进行中：完整日用部署准备|
+|[2026-12-24 · 正式Live2D与感知 #309](2026-12-24-309-formal-media.md)|feat/plan-history|Dot|进行中：完整日用部署准备|
+|[2026-12-24 · TLS准备工具冻结 #310](2026-12-24-310-tls-preparation-candidate.md)|feat/plan-history|Dot|已完成：双平台TLS准备专项|
+|[2026-12-24 · ECS节点身份登记 #303](2026-12-24-303-ecs-cloud-identity.md)|feat/plan-history|Dot|已完成：ECS本机身份及ACL公开验证|
+|[2026-12-24 · OWNER RIGHTS兼容 #300](2026-12-24-300-owner-rights-identity.md)|feat/plan-history|Dot|已完成：身份ACL专项|
+|[2026-12-24 · 身份ACL修复候选冻结 #301](2026-12-24-301-identity-acl-candidate.md)|feat/plan-history|Dot|已完成：身份ACL专项|
+|[2026-12-24 · 原生整仓两项纠错 #302](2026-12-24-302-native-regression-fix.md)|feat/plan-history|Dot|已完成：两项纠错专项通过|
+|[2026-12-24 · 本机身份登记 #299](2026-12-24-299-pc-identity-enrollment.md)|feat/plan-history|Dot|已完成：三身份与ACL公开核验|
+|[2026-12-24 · 独立新版OpenSSL #298](2026-12-24-298-trusted-openssl-preparation.md)|feat/plan-history|Dot|已完成：官方归档SHA及合成签验通过|
+|[2026-12-24 · 正式日用功能衔接候选 #297](2026-12-24-297-daily-parity-candidate.md)|feat/plan-history|Dot|已完成：279文件双平台冻结，另有2项整仓纠错|
+|[2026-12-24 · 语义回归和冻结包审计 #296](2026-12-24-296-semantic-regression-audit.md)|feat/plan-history|Dot 子代理|已完成：双平台55/55及历史冻结包专项|
+|[2026-12-24 · Web+QQ同一算力桥 #293](2026-12-24-293-shared-web-qq-worker.md)|feat/plan-history|Dot 子代理|已完成：共用计算与独立撤权|
+|[2026-12-24 · QQ旧自动媒体与主动跟进恢复 #294](2026-12-24-294-formal-qq-media-proactive.md)|feat/plan-history|Dot 子代理|已完成：媒体、跟进、费用及固定安装专项|
+|[2026-12-24 · 初始机主身份操作助手 #295](2026-12-24-295-identity-workflow.md)|feat/plan-history|Dot 子代理|已完成：机主身份简化与双平台专项|
+|[2026-12-24 · 正式QQ入口候选冻结 #292](2026-12-24-292-qq-entry-candidate.md)|feat/plan-history|Dot|已完成：274文件双平台冻结与空槽|
+|[2026-12-24 · 正式安装只读预检 #291](2026-12-24-291-production-install-preflight.md)|feat/plan-history|Dot|已完成：两端52事件、原权限及OpenSSL检查|
+|[2026-12-24 · QQ日用入口装配 #290](2026-12-24-290-formal-qq-entry.md)|feat/plan-history|Dot 子代理|已完成：双平台专项与WSL联合5/5|
+|[2026-12-24 · QQ双域额度与去重水位 #289](2026-12-24-289-dual-qq-checkpoint.md)|feat/plan-history|Dot 子代理|已完成：双平台3/3+1/1，QQ独立双域水位|
+|[2026-12-24 · 正式本地与云通道 #286](2026-12-24-286-formal-web-routes.md)|feat/plan-history|Dot 子代理|已完成：双平台10/10，明确可选桥接云文字|
+|[2026-12-24 · 联合验收 #287](2026-12-24-287-joint-acceptance.md)|feat/plan-history|Dot 子代理|已完成：真双进程联合与非root专项|
+|[2026-12-24 · 迁移成品候选装配 #288](2026-12-24-288-candidate-provision.md)|feat/plan-history|Dot 子代理|已完成：双平台18/18及3/3，冷源重演独立装配|
+|[2026-12-24 · QQ正式接管 #285](2026-12-24-285-qq-formal-takeover.md)|feat/plan-history|Dot 子代理|已完成：双平台16/16，原QQ四账本保留|
+|[2026-12-24 · 正式分量记忆迁移与上线准备 #284](2026-12-24-284-formal-component-transition.md)|feat/plan-history|Dot|已完成：双平台核心冻结与独立空槽|
+|[2026-12-24 · 正式操作入口 #282](2026-12-24-282-formal-operator-entry.md)|feat/plan-history|Dot 子代理|已完成：双平台11/11与日用内部入口|
+|[2026-12-24 · 正式迁移验收审计 #283](2026-12-24-283-migration-acceptance-review.md)|feat/plan-history|Dot 子代理|已完成：Win6+1跳过/WSL7，旧路径栅栏与故障恢复|
+|[2026-12-24 · 正式双域运行门禁 #280](2026-12-24-280-formal-dual-runtime.md)|feat/plan-history|Dot 子代理|已完成：加强双平台12/12，正式签发、恢复同步与互证|
+|[2026-12-24 · 双端冷备与影子移交 #281](2026-12-24-281-paired-cold-capture.md)|feat/plan-history|Dot 子代理|已完成：双平台22/22，持锁采集与影子转换|
+|[2026-12-24 · 真实日语与负例复验 #279](2026-12-24-279-targeted-memory-acceptance.md)|feat/plan-history|Dot|已完成：人工3/3，目标第2候选入模|
+|[2026-12-24 · 两端操作启动候选 #277](2026-12-24-277-component-operator-start.md)|feat/plan-history|Dot 子代理|已完成：双平台11/11及正式干跑，启动硬拒|
+|[2026-12-24 · 终身记忆成品双域过渡候选 #278](2026-12-24-278-component-ready-candidate.md)|feat/plan-history|Dot|已完成：双平台离线冻结与验收，按本人要求暂停|
+|[2026-12-24 · 回忆证据预算优先 #275](2026-12-24-275-recall-evidence-budget-priority.md)|feat/plan-history|Dot 子代理|已完成：双平台48/48，真实日语复验通过|
+|[2026-12-24 · 在线见证协议 #273](2026-12-24-273-online-independent-witness.md)|feat/plan-history|Dot 子代理|已完成：双平台7/7，双域互证与独立域备选|
+|[2026-12-24 · 空闲语义索引维护 #274](2026-12-24-274-semantic-idle-maintenance.md)|feat/plan-history|Dot 子代理|已完成：双平台10/10，空闲索引与撤回|
+|[2026-12-24 · 原正式双端补齐同步 #276](2026-12-24-276-production-amf1-sync-preflight.md)|feat/plan-history|Dot|已完成：两端52事件，原配对确认齐，QQ额度未重置|
+|[2026-12-24 · 多模态有据来源原型 #272](2026-12-24-272-component-media-source.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL25/25，独立图片加密/撤回原型|
+|[2026-12-24 · 正式激活验证器 #270](2026-12-24-270-formal-activation-verifier.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL27/27，生产激活仍硬拒|
+|[2026-12-24 · 可信Token计量 #268](2026-12-24-268-verified-token-meter.md)|feat/plan-history|Dot 子代理|已完成：双平台9/9，默认保守|
+|[2026-12-24 · 分量语义与成品许可候选 #271](2026-12-24-271-component-semantic-candidate.md)|feat/plan-history|Dot|已完成：Win/WSL同摘要及完整空槽，真实联合人工4/5|
+|[2026-12-24 · 多语义端到端验收准备 #269](2026-12-24-269-semantic-end-to-end-acceptance.md)|feat/plan-history|Dot|已完成：真实联合人工4/5，日语源选择仍待优化|
+|[2026-12-24 · Web 当前云端候选 #267](2026-12-24-267-component-web-current-cloud.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL31/31，明确拒用旧无限账本和QQ额度|
+|[2026-12-24 · 旧史只读审核 #264](2026-12-24-264-legacy-archive-review.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL24/24，旧档独立保守审阅|
+|[2026-12-24 · 多语种本机向量召回 #265](2026-12-24-265-component-multilingual-semantic.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL7/7，增量与覆盖提示|
+|[2026-12-24 · 本机真实多语义向量验收 #266](2026-12-24-266-real-embedding-acceptance.md)|feat/plan-history|Dot|已完成：CPU实测三正例Top1，候选需事实核验|
+|[2026-12-24 · 分量跨端持久候选 #263](2026-12-24-263-component-synced-candidate.md)|feat/plan-history|Dot|已完成：Win/WSL同摘要及完整空槽通过|
+|[2026-12-24 · 可抢占空闲离窗压缩 #261](2026-12-24-261-preemptible-idle-compression.md)|feat/plan-history|Dot 子代理|已完成：双平台37+36+1，先回复再空闲压缩|
+|[2026-12-24 · 分量云有据许可候选 #262](2026-12-24-262-component-cloud-evidence.md)|feat/plan-history|Dot 子代理|已完成：Win66+1skip/WSL67/67，默认关且未外发|
+|[2026-12-24 · 分量持久双端同步宿主 #260](2026-12-24-260-component-synced-host.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL16/16，真实两合成进程|
+|[2026-12-24 · 双端切换控制面 #258](2026-12-24-258-amf1-cutover-runbook.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL22/22，停写前运行清单|
+|[2026-12-24 · 分量真实离窗压缩 #253](2026-12-24-253-actual-departure-compression.md)|feat/plan-history|Dot 子代理|已完成：双平台专项39及20/20，合成五问5/5|
+|[2026-12-24 · 终身记忆成品接入候选 #257](2026-12-24-257-component-product-integration.md)|feat/plan-history|Dot|已完成：r2双平台通过，整仓2042无失败|
+|[2026-12-24 · 分量 QQ 自动媒体 #255](2026-12-24-255-component-qq-auto-media.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL56/56，同轮自动媒体|
+|[2026-12-24 · 正式双端只读预检 #256](2026-12-24-256-amf1-metadata-live-preflight.md)|feat/plan-history|Dot|已完成：PC40/ECS52事件，云未同步12，QQ计数正常|
+|[2026-12-24 · 分量角色表现接线 #254](2026-12-24-254-component-avatar.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL46/46，真实Edge空壳角色协议|
+|[2026-12-24 · AMF1 离线转换入口 #252](2026-12-24-252-amf1-offline-conversion.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL21/21，隔离冷备转换|
+|[2026-12-24 · 持久 QQ 统一宿主 #249](2026-12-24-249-persistent-qq-host.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL40/40，同库与假通信协议|
+|[2026-12-24 · 分量记忆持久成品候选 #251](2026-12-24-251-component-persistent-candidate.md)|feat/plan-history|Dot|已完成：双平台冻结与持久恢复空槽通过|
+|[2026-12-24 · 自然记忆唤回 #248](2026-12-24-248-natural-memory-recall.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL25/25，实际HTTPS自然问日程|
+|[2026-12-24 · 分量见证受控修复 #250](2026-12-24-250-component-witness-recovery.md)|feat/plan-history|Dot|已完成：Win/WSL3/3，精确已有撤回恢复|
+|[2026-12-24 · 分量双端切换协调 #247](2026-12-24-247-component-cutover.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL19/19，双进程栅栏与拒旧回退|
+|[2026-12-24 · 分量日用感知接线 #246](2026-12-24-246-component-perception.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL30/30，Edge草稿与确认单帧|
+|[2026-12-24 · 分量日用维护后台 #242](2026-12-24-242-component-admin.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL19/19，真实回环后台与人格|
+|[2026-12-24 · 分量持久日用宿主 #245](2026-12-24-245-component-persistent-host.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL7/7，实进程重启与见证|
+|[2026-12-24 · 分量记忆日用候选 #244](2026-12-24-244-component-daily-candidate.md)|feat/plan-history|Dot|已完成：双平台同冻结，整仓旧回环单测复验4/4|
+|[2026-12-24 · 分量日用容量门禁 #243](2026-12-24-243-component-capacity-gate.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL78/78，原生容量/外发门禁|
+|[2026-12-24 · 分量日用真实算力接线 #241](2026-12-24-241-component-daily-compute.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL19/19与Edge，模拟本机算力及语音|
+|[2026-12-24 · 分量日用语音与表现 #240](2026-12-24-240-component-speech.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL 34/34，源绑定静音协议与打断|
+|[2026-12-24 · 分量仅当前云端回退 #239](2026-12-24-239-component-current-cloud.md)|feat/plan-history|Dot 子代理|已完成：Win39+1跳过/WSL40，旧16次配额测试|
+|[2026-12-24 · 新组件电脑算力桥 #238](2026-12-24-238-component-bridge-model.md)|feat/plan-history|Dot|已完成：Win/WSL4/4，云角色本机桥|
+|[2026-12-24 · 分量独立撤回见证 #237](2026-12-24-237-component-external-witness.md)|feat/plan-history|Dot|已完成：双平台5/5，多文件回退拒读|
+|[2026-12-24 · 语义候选上下文 #233](2026-12-24-233-semantic-context.md)|feat/plan-history|Dot 子代理|已完成：双平台48/48，受控候选与日期|
+|[2026-12-24 · 长期容量预警 #234](2026-12-24-234-component-capacity.md)|feat/plan-history|Dot 子代理|已完成：Win/WSL5/5，长期容量与预留|
+|[2026-12-24 · QQ普通组件会话 #235](2026-12-24-235-component-qq-dialogue.md)|feat/plan-history|Dot 子代理|已完成：Win66+1跳过/WSL67，真实协议假发送|
+|[2026-12-24 · 真实本机记忆验收准备 #236](2026-12-24-236-real-local-memory-acceptance.md)|feat/plan-history|Dot|已完成：真实本机3/5，跨语言检索待优化|
+|[2026-12-24 · 组件日用Web接入 #232](2026-12-24-232-component-daily-ui.md)|feat/plan-history|Dot 子代理|已完成：双平台5/5，独立双日用页面|
+|[2026-12-24 · 组件主动QQ适配 #230](2026-12-24-230-component-qq-proactive.md)|feat/plan-history|Dot 子代理|已完成：Windows67+1跳过/WSL68，QQ候选不发送|
+|[2026-12-24 · 本机语义检索融合 #229](2026-12-24-229-local-semantic-rag.md)|feat/plan-history|Dot 子代理|已完成：双平台42/42，语义仅候选|
+|[2026-12-24 · 分量终身记忆与体验候选 #231](2026-12-24-231-component-memory-candidate.md)|feat/plan-history|Dot|已完成：冻结双平台通过，#232并行中间态失败已定向复验|
+|[2026-12-24 · 本机自然对话有据压缩 #228](2026-12-24-228-component-extractive-summary.md)|feat/plan-history|Dot|已完成：双端8/8，实际离窗与完整句|
+|[2026-12-24 · 本机终身记忆体验 #225](2026-12-24-225-memory-lab.md)|feat/plan-history|Dot 子代理|已完成：真实Edge 8项，双平台HTTPS|
+|[2026-12-24 · 分量跨独立进程验收 #226](2026-12-24-226-component-cross-process.md)|feat/plan-history|Dot|已完成：Win/WSL独立进程冷重启与撤回|
+|[2026-12-24 · 分量记忆和动态遗忘 #222](2026-12-24-222-component-lifetime.md)|feat/plan-history|Dot 子代理|已完成：两端30/30，动态遗忘与真实离窗|
+|[2026-12-24 · 分量全库增量 RAG #223](2026-12-24-223-component-incremental-rag.md)|feat/plan-history|Dot 子代理|已完成：双端37/37，10万分量增量RAG|
+|[2026-12-24 · 新分量 mTLS 同步 #224](2026-12-24-224-component-mtls.md)|feat/plan-history|Dot|已完成：双端4/4，实际回环mTLS|
+|[2026-12-24 · 下一代分量迁移准备 #221](2026-12-24-221-component-migration-prepare.md)|feat/plan-history|Dot|已完成：双端6/6，原定与现定、旧原话受控导入|
+|[2026-12-24 · 长时记忆回放 #220](2026-12-24-220-lifetime-replay.md)|feat/plan-history|Dot 子代理|已完成：双端36轮回放及9质量问题|
+|[2026-12-24 · 自动认知投影 #219](2026-12-24-219-cognition-projection.md)|feat/plan-history|Dot 子代理|已完成：两端35/35，认知与权威来源|
+|[2026-12-24 · 记忆证据统一预算 #218](2026-12-24-218-evidence-context.md)|feat/plan-history|Dot 子代理|已完成：两端43/43，真实组合与自动规划|
+|[2026-12-24 · 分量来源持久事件 #217](2026-12-24-217-component-store.md)|feat/plan-history|Dot 子代理|已完成：双平台22/22，真SQLite万轮与撤回|
+|[2026-12-24 · 终身记忆第一轮候选 #216](2026-12-24-216-memory-candidate.md)|feat/plan-history|Dot|已完成：Win/WSL同摘要空槽，整仓1742无失败|
+|[2026-12-24 · 终身记忆开发恢复与压缩统筹 #215](2026-12-24-215-memory-resume.md)|feat/plan-history|Dot|已完成：#216冻结及后续四路|
+|[2026-12-23 · 终身认知与自然淡忘 #214](2026-12-23-214-lifetime-cognition.md)|feat/plan-history|Dot 子代理|已完成：Windows/WSL 32/32，增量摘要与撤回|
+|[2026-12-23 · AMF2 日用运行 #213](2026-12-23-213-amf2-runtime.md)|feat/plan-history|Dot 子代理|已完成：Windows/WSL 17/17，真实回环与105轮|
+|[2026-12-23 · AMF2 全库增量索引 #212](2026-12-23-212-amf2-incremental-index.md)|feat/plan-history|Dot 子代理|已完成：Windows/WSL 42/42，十万干扰与撤回|
+|[2026-12-23 · Token 短期记忆滑窗 #211](2026-12-23-211-short-memory-window.md)|feat/plan-history|Dot 子代理|已完成：Windows/WSL 73/73，本机动态窗口与权重门禁|
+|[2026-12-23 · 终身记忆系统统筹 #210](2026-12-23-210-lifetime-memory-main.md)|feat/plan-history|Dot|已完成：#216冻结与后续开发|
+|[2026-12-23 · QQ表情草稿发布审阅 #205](2026-12-23-205-sticker-publication-review.md)|feat/plan-history|Dot 子代理|已完成：双平台8/8|
+|[2026-12-23 · 独立候选安全审查 #204](2026-12-23-204-candidate-security-review.md)|feat/plan-history|Dot 子代理|已完成：识别并发和会话门禁加固点|
+|[2026-12-23 · AMF2正式双端切换门禁 #203](2026-12-23-203-amf2-cutover-plan.md)|feat/plan-history|Dot 子代理|已完成：只读预检及迁移批准方案|
+|[2026-12-23 · AMF2全库候选检索索引 #202](2026-12-23-202-amf2-retrieval-index.md)|feat/plan-history|Dot 子代理|已完成：双平台18/18、十万合成压力|
+|[2026-12-23 · 软件设置式后台候选 #209](2026-12-23-209-admin-settings-candidate.md)|feat/plan-history|Dot|已完成：双平台冻结验收，待本人视觉确认|
+|[2026-12-23 · 软件设置式后台视觉改版 #208](2026-12-23-208-admin-settings-shell.md)|feat/plan-history|Dot 子代理|已完成：真实桌面与移动设置式视觉改版|
+|[2026-12-23 · 后台权限加固与索引候选 #207](2026-12-23-207-admin-hardening-release.md)|feat/plan-history|Dot|已完成：双平台冻结空目录、定向41/41|
+|[2026-12-23 · 长期索引与上线边界后续统筹 #206](2026-12-23-206-memory-index-hardening-main.md)|feat/plan-history|Dot|已完成：索引、AMF2迁移、安全与表情发布准备|
+|[2026-12-23 · 独立后台与本机自主记忆候选 #201](2026-12-23-201-admin-candidate.md)|feat/plan-history|Dot|已完成：双平台冻结、1643整仓无失败|
+|[2026-12-23 · 独立PC后台 #200](2026-12-23-200-pc-admin.md)|feat/plan-history|Dot 子代理|已完成：双平台17/17、独立PC Edge|
+|[2026-12-23 · AMF2有据历史检索 #199](2026-12-23-199-amf2-memory-rag.md)|feat/plan-history|Dot 子代理|已完成：双平台33/33|
+|[2026-12-23 · 本机自主记忆编排 #198](2026-12-23-198-memory-flow.md)|feat/plan-history|Dot 子代理|已完成：双平台30/30|
+|[2026-12-23 · 本机桥记忆规划协议 #197](2026-12-23-197-local-memory-planner.md)|feat/plan-history|Dot 子代理|已完成：双平台48/48|
+|[2026-12-23 · 私人表情草稿管理 #196](2026-12-23-196-admin-stickers.md)|feat/plan-history|Dot|已完成：合成实窗上传/预览、未修改现用|
+|[2026-12-23 · 模型记忆工具与有据提议 #195](2026-12-23-195-model-memory-agent.md)|feat/plan-history|Dot 子代理|已完成：双平台15/15|
+|[2026-12-23 · 本机有据 RAG #194](2026-12-23-194-memory-rag.md)|feat/plan-history|Dot 子代理|已完成：双平台15/15|
+|[2026-12-23 · 节点人格版本及固定提示词 #193](2026-12-23-193-admin-persona.md)|feat/plan-history|Dot 子代理|已完成：Win8+1skip、WSL9/9|
+|[2026-12-23 · 独立后台与普通记忆管理 #192](2026-12-23-192-admin-console.md)|feat/plan-history|Dot 子代理|已完成：双平台8/8|
+|[2026-12-23 · 维护后台与长期认知统筹 #191](2026-12-23-191-admin-memory-main.md)|feat/plan-history|Dot|已完成：两批八路后台与长期记忆候选|
 |[2026-12-23 · #189 QQ 每日额度正式更新 #190](2026-12-23-190-qq-budget-release.md)|feat/plan-history|Dot|已完成：#189 正式上线，两个日额度生效|
 |[2026-12-23 · QQ 日额度独立集成审查 #188](2026-12-23-188-qq-cloud-audit.md)|feat/plan-history|Dot 子代理|已完成：双平台7/7|
 |[2026-12-23 · QQ 固定云文字与主动判断路由 #187](2026-12-23-187-qq-cloud-route.md)|feat/plan-history|Dot 子代理|已完成：双平台11/11及相关回归|

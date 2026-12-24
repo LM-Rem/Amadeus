@@ -61,6 +61,21 @@ class OfflineIpEdgeChecks(unittest.TestCase):
         self.assertNotIn("ssl_reject_handshake", conf)
         self.assertNotIn("X-Forwarded", conf)
 
+    def test_admin_is_explicit_exact_method_only(self):
+        default=ip_edge.render_ip("47.92.0.1",18443)
+        self.assertNotIn("/api/admin/",default)
+        enabled=ip_edge.render_ip("47.92.0.1",18443,enable_admin=True)
+        for path in ip_edge.ADMIN_GET:
+            self.assertIn("~^GET "+path.replace(".","[.]")+" HTTP/1[.][01]$",enabled)
+        for path in ip_edge.ADMIN_POST:
+            self.assertIn("~^POST "+path+" HTTP/1[.][01]$",enabled)
+        self.assertIn("location = /api/admin/stickers {",enabled)
+        self.assertIn("client_max_body_size 3m;",enabled)
+        self.assertIn("proxy_request_buffering off;",enabled)
+        self.assertIn("/api/admin/unlock $binary_remote_addr;",enabled)
+        self.assertNotIn("location /api/admin/",enabled)
+        self.assertNotIn("X-Forwarded",enabled)
+
     def test_rejects_invalid_ips_and_ports(self):
         for bad_ip in ("127.0.0.1", "10.0.0.1", "192.168.1.1", "172.16.0.1", "203.0.113.1",
                        "0.0.0.0", "224.0.0.1", "::1", "not-an-ip", "47.92.0.1;", ""):
@@ -100,14 +115,14 @@ def _make_ip_cert(directory, name):
 
 
 @contextmanager
-def _running_ip_edge(work, upstream_port, upstream_ca):
+def _running_ip_edge(work, upstream_port, upstream_ca, *, enable_admin=False):
     port = _freeport()
     for sub in ("client-temp", "proxy-temp", "fastcgi-temp", "uwsgi-temp", "scgi-temp"):
         (work / sub).mkdir(mode=0o700, exist_ok=True)
     _make_ip_cert(work, "edge")
     shutil.copy2(upstream_ca, work / "upstream-ca.pem")
     (work / "nginx.conf").write_text(
-        ip_edge.render_ip("127.0.0.1", port, upstream_port, loopback_rehearsal=True), encoding="utf-8"
+        ip_edge.render_ip("127.0.0.1", port, upstream_port, loopback_rehearsal=True, enable_admin=enable_admin), encoding="utf-8"
     )
     proc = subprocess.Popen([NGINX, "-p", str(work), "-c", "nginx.conf", "-g", "daemon off;"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
